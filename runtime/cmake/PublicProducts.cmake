@@ -38,6 +38,14 @@ endfunction()
 function(mkw_apply_translated_compile_options target)
     target_compile_options(${target} PRIVATE
         -O2 ${MKW_TRANSLATED_PPC_FP_OPTIONS} -fno-slp-vectorize -w -pipe)
+    if(ANDROID)
+        # No debug info (after -gline-tables-only in CMakeLists.txt, so it wins).
+        target_compile_options(${target} PRIVATE -g0)
+        # No stack canaries in the translated code: the NDK's -fstack-protector-strong put a canary
+        # load and check in every func_* with a local array, and the guest's own stack lives in
+        # guest RAM, not in these frames. The runtime keeps its protection.
+        target_compile_options(${target} PRIVATE -fno-stack-protector)
+    endif()
 endfunction()
 
 function(mkw_configure_object_target target)
@@ -253,7 +261,17 @@ function(mkw_configure_product target)
         # exported SDL_main (runtime/src/main.cpp). 16 KiB pages keep it loadable on Android 15+
         # devices that use them.
         target_link_libraries(${target} PRIVATE android log aaudio ${CMAKE_DL_LIBS})
-        target_link_options(${target} PRIVATE "LINKER:-z,max-page-size=16384" "LINKER:--no-undefined")
+        # -Bsymbolic-functions binds the library's calls to its own functions directly: the translated
+        # code's func_* and the runtime are exported (default visibility), so every call between them
+        # otherwise goes through the PLT (SB3Utage, same runtime: 4.5% of the game thread in PLT stubs
+        # on an Adreno 710 phone).
+        target_link_options(${target} PRIVATE "LINKER:-z,max-page-size=16384" "LINKER:--no-undefined"
+            "LINKER:-Bsymbolic-functions")
+        # Only the JNI and SDL entry points are exported (android_exports.map): with every func_* and
+        # runtime function exported, ThinLTO kept each one and --gc-sections could drop next to nothing.
+        set(_mkw_exports "${MKW_RUNTIME_SOURCE_DIR}/cmake/android_exports.map")
+        target_link_options(${target} PRIVATE "LINKER:--version-script=${_mkw_exports}")
+        set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${_mkw_exports}")
         set_target_properties(${target} PROPERTIES OUTPUT_NAME main)
     endif()
     if(MKW_PLATFORM_WINDOWS)
@@ -415,7 +433,14 @@ option(MKW_THINLTO "ThinLTO across the translated code and the runtime" OFF)
 # hot/unlikely/split prefixes as their own groups, so a battle's code sits in a few MB of the
 # ~100 MB library instead of spread over all of it (fewer i-cache and iTLB misses).
 option(MKW_SPLIT_CODE "Hot/cold code layout from the PGO profile (MKW_PGO=use)" ON)
+# aurora's GX command processor, Vulkan backend, frame worker and matrix code too: the GX HLE runs on
+# the game thread (GX Thread is off by default) and the render worker is all aurora, and both were
+# left out of PGO and ThinLTO. OFF for an A/B build pair.
+option(MKW_OPT_AURORA "Include aurora_core/gx/vk/mtx in MKW_OPT_TARGETS for PGO and ThinLTO" ON)
 set(MKW_OPT_TARGETS mkw_runtime_common mkw_base_shared mkw_base_sensitive WiiCompiled)
+if(MKW_OPT_AURORA)
+    list(APPEND MKW_OPT_TARGETS aurora_core aurora_gx aurora_vk aurora_mtx)
+endif()
 if(MKW_PGO STREQUAL "generate")
     set(MKW_PGO_FLAGS -fprofile-generate)
     target_compile_definitions(mkw_runtime_common PRIVATE MKW_PGO_GENERATE=1)
@@ -448,6 +473,10 @@ if(TARGET WiiCompiled)
         # Every backend job holds a share of a ~1 GB library: all cores at once runs a 16 GB PC dry.
         set(MKW_THINLTO_JOBS 4 CACHE STRING "Parallel ThinLTO backend jobs at link time")
         target_link_options(WiiCompiled PRIVATE -flto=thin "-Wl,--thinlto-jobs=${MKW_THINLTO_JOBS}")
+        # Incremental links: unchanged modules' code comes back from this cache. Pruned past 40 GB
+        # or two weeks unused.
+        target_link_options(WiiCompiled PRIVATE "-Wl,--thinlto-cache-dir=${CMAKE_BINARY_DIR}/thinlto-cache"
+                            "-Wl,--thinlto-cache-policy=cache_size_bytes=40g:prune_after=1209600s")
         if(MKW_SPLIT_CODE AND MKW_PGO STREQUAL "use")
             # ThinLTO generates code at link time, so the splitter is set on the linker's codegen.
             target_link_options(WiiCompiled PRIVATE "-Wl,-mllvm,-enable-split-machine-functions")

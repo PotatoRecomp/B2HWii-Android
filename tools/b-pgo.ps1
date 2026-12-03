@@ -1,15 +1,17 @@
 # Profile-guided build of libmain.so (Android).
 #   -Step gen    instrumented build in generated\android-build-pgogen, staged for the APK
-#                (install it, play the battle you want optimized; counters go to
-#                /sdcard/basara2heroes-beta/libmain.profraw every 30 s, or the app's data dir)
+#                (install it, play the battle you want optimized; counters go to the run's log
+#                folder, Basara2Heroes[-Beta]/Logs/<run>/log/libmain.profraw, every 30 s)
 #   -Step pull   adb pull of every profraw given/found, merged into generated\b\pgo\libmain.profdata
+#                (several phones, weighted: tools/b-pgo-collect.sh)
 #   -Step use    reconfigures generated\android-build with that profile (+ ThinLTO) and builds it
 #   -Step off    reconfigures generated\android-build back to a plain build
 param(
     [ValidateSet('gen', 'pull', 'use', 'off')][string]$Step,
     [string]$Serial = $env:BASARA_ADB_SERIAL,
-    [string[]]$Profraw = @('/sdcard/basara2heroes-beta/libmain.profraw',
-        '/sdcard/Android/data/com.shiinobu.basara.beta/files/libmain.profraw'),
+    # Empty: every run's libmain.profraw on the phone (pgo_dump.cpp writes it to BASARA_LOG_DIR, the
+    # run's log folder, or to the data dir when the app has no "All files access").
+    [string[]]$Profraw = @(),
     [switch]$NoLto,
     [int]$Jobs = 6,
     [int]$TranslatedJobs = 3,
@@ -35,6 +37,12 @@ switch ($Step) {
         $adb = @(); if ($Serial) { $adb = @('-s', $Serial) }
         $raws = @()
         $i = 0
+        if (-not $Profraw) {
+            $globs = '/sdcard/Basara2Heroes*/Logs/*/log/libmain.profraw /sdcard/Android/data/com.shiinobu.basara*/files/Logs/*/log/libmain.profraw /sdcard/Android/data/com.shiinobu.basara*/files/libmain.profraw'
+            $ErrorActionPreference = 'Continue'
+            $Profraw = @(& adb @adb shell "ls $globs 2>/dev/null" 2>$null | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+            $ErrorActionPreference = 'Stop'
+        }
         foreach ($remote in $Profraw) {
             $local = Join-Path $pgoDir ("libmain-$i.profraw"); ++$i
             if (Test-Path $remote) { Copy-Item $remote $local -Force; $raws += $local; continue }
@@ -47,6 +55,19 @@ switch ($Step) {
         $tool = Join-Path $Ndk 'toolchains\llvm\prebuilt\windows-x86_64\bin\llvm-profdata.exe'
         & $tool merge -o $profdata @raws
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        # A file-local function's key starts with its source file, and the runtime's unity files are
+        # in the instrumented tree (android-build-pgogen), so those keys never matched the release
+        # tree (android-build) and the functions built without the profile (SB3Utage, same scripts:
+        # 723 of 825 such keys). The unity files are identical in both trees: move the keys over.
+        $text = "$profdata.txt"
+        & $tool merge --text $profdata -o $text
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        $body = [IO.File]::ReadAllText($text)
+        $body = $body.Replace('/generated/android-build-pgogen/', '/generated/android-build/').Replace('\generated\android-build-pgogen\', '\generated\android-build\')
+        [IO.File]::WriteAllText($text, $body)
+        & $tool merge $text -o $profdata
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        Remove-Item $text
         Get-Item $profdata | ForEach-Object { '{0:N1} MB {1}' -f ($_.Length / 1MB), $_.FullName }
     }
     'use' {

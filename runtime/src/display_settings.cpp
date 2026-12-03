@@ -1,6 +1,7 @@
 #include "det_clock.h"
 #include "display_settings.h"
 #include "hle_stubs.h"
+#include "host_suspend.h"
 
 #include "memory.h"
 #include "runtime_config.h"
@@ -17,6 +18,7 @@
 #include <string>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <mutex>
 
 #include <aurora/aurora.h>
@@ -59,6 +61,22 @@ constexpr float kDynMinLines = 240.0f;
 constexpr float kDynEmergencyLines = 336.0f;
 constexpr double kDynEmergencyGpuMs = 22.0;   // per 60 fps frame; doubled under the 30 FPS Lock
 constexpr uint64_t kDynEmergencyDrops = 6;    // presenter drops in one window (a tenth of the frames)
+// A spike also jumps to the step predicted to fit, down to the 240-line floor (the emergency lines, 336,
+// date from the 480-line floor and now stop above it). The frame time is split into a part that stays at
+// any render size (the surface-size passes, the encode) and a part that follows the pixels, the square
+// of the line factor; the aim is a share of the frame period. An OPPO A54 (GE8320, 30 FPS Lock) on the
+// 3D main menu at 1x went 100% -> 70% at "prepare 66.8 ms", then 70 -> 60 -> 50 a step per five
+// windows: 14-20 fps for ~18 s (1.0.7-dev22). Its worker time there fit ~13 ms + 51 ms x the pixel
+// share, which this model puts at 50% in one jump. BASARA_DYNRES_JUMP=0: the emergency lines only.
+constexpr double kDynJumpShare = 0.8;         // of the frame period (26.7 ms under the 30 FPS Lock)
+constexpr double kDynJumpFixedShare = 0.25;   // of the measured frame time, kept at any render size
+bool DynJump() {
+    static const bool on = [] {
+        const char* v = std::getenv("BASARA_DYNRES_JUMP");
+        return v == nullptr || v[0] != '0';
+    }();
+    return on;
+}
 // Under 480 lines already (Ultra Low: 360) the emergency floor is 70% of the player's lines, never
 // below 240: 336 sat above 360 x 0.9, so dynamic resolution could not move there at all.
 constexpr float kDynEmergencyMinLines = 240.0f;
@@ -68,6 +86,10 @@ float EmergencyLines(float lines) {
     return std::min(kDynEmergencyLines, std::max(kDynEmergencyMinLines, lines * 0.7f));
 }
 constexpr uint32_t kDynWindowFrames = 60;     // one decision a second at 60 fps
+// ...or after this long, with this many frames: a Mali-G57 MC2 at 2x drew a battle at 11 fps, where 60
+// frames took 5.5 s before the GPU spike jump. 30 fps keeps its 60 frames in 2 s.
+constexpr double kDynWindowMaxSeconds = 2.0;
+constexpr uint32_t kDynWindowMinFrames = 10;
 constexpr double kDynDownBusyMs = 15.0;       // worker this busy a cycle: it is the limit
 constexpr double kDynDownWaitMs = 2.0;        // ...or the game waits this long a frame for it
 constexpr double kDynDownWaitBusyMs = 13.0;  //    while the worker is at least this busy
@@ -94,6 +116,16 @@ int g_dynSinceUp = 1 << 20;                   // windows since the last step up
 uint32_t g_dynFrames = 0;
 bool g_dynSkipWindow = true;                  // the window after a resize carries its stall
 AuroraFrameWorkerTotals g_dynLast{};
+// The GPU timestamps fill the frame period at any resolution, the clock lowered to fit: under the 30 FPS
+// Lock (an OPPO A18, Mali-G52 MC2: 29.9 ms a frame at 1128x504 and at 967x432) and at 60 fps (an Infinix
+// X6882, Mali-G57 MC2: 16.0-16.6 ms a frame from 100% down to 50% in the menus, at 59.6 fps with no
+// frame late). So the GPU time alone took a steady picture down a step after another. A step down also
+// needs frames that came late, from the window's wall time: its game frames in that many seconds, the
+// background left out.
+std::chrono::steady_clock::time_point g_dynWindowStart{};
+uint64_t g_dynWindowPaused = 0;               // HostSuspend::PausedNanoseconds() at g_dynWindowStart
+constexpr double kDynMissShare = 0.95;        // a window this far under the target fps (57, 28.5) missed frames
+constexpr double kDynHoldShare = 59.0 / 60.0; // ...and this close to it (59, 29.5) held every one
 
 // Basara's cameras are all 4:3 and widescreen is the host's (ApplyGuestCameraAspect, aurora's wide
 // projection), so every aspect applies while playing: 4:3 writes the stock camera aspect back.
@@ -150,6 +182,7 @@ bool DynamicResolutionTick() {
     if (!dynamic && !hot && g_dynStep == 0) {
         g_dynFrames = 0;
         g_dynSkipWindow = true;  // the worker totals since now are stale when this wakes up
+        g_dynWindowStart = {};
         return false;
     }
     if (!dynamic && !hot) {
@@ -158,6 +191,7 @@ bool DynamicResolutionTick() {
             return false;
         }
         g_dynFrames = 0;
+        g_dynWindowStart = {};
         RT_LOGF(RT_TAG_VI, "dynamic resolution: %.0f%% -> %.0f%% (cool again)\n", kDynSteps[g_dynStep] * 100.0f,
                 kDynSteps[g_dynStep - 1] * 100.0f);
         g_dynStep -= 1;
@@ -165,14 +199,24 @@ bool DynamicResolutionTick() {
         if (g_dynStep == 0) g_dynEmergency = false;
         return true;
     }
-    if (++g_dynFrames < kDynWindowFrames) {
+    ++g_dynFrames;
+    // The window's wall time, the background left out (unknown, -1, for the first one).
+    const auto windowNow = std::chrono::steady_clock::now();
+    const uint64_t pausedNow = HostSuspend::PausedNanoseconds();
+    double secs = -1.0;
+    if (g_dynWindowStart != std::chrono::steady_clock::time_point{}) {
+        secs = std::chrono::duration<double>(windowNow - g_dynWindowStart).count() -
+               static_cast<double>(pausedNow - g_dynWindowPaused) / 1e9;
+    }
+    if (g_dynFrames < kDynWindowFrames && (g_dynFrames < kDynWindowMinFrames || secs < kDynWindowMaxSeconds)) {
         return false;
     }
+    const uint32_t frames = g_dynFrames;
     AuroraFrameWorkerTotals now{};
     aurora_get_frame_worker_totals(&now);
     const uint64_t cycles = now.cycles - g_dynLast.cycles;
     const double busyMs = cycles ? (now.busyNanos - g_dynLast.busyNanos) / 1e6 / cycles : 0.0;
-    const double waitMs = (now.producerWaitNanos - g_dynLast.producerWaitNanos) / 1e6 / g_dynFrames;
+    const double waitMs = (now.producerWaitNanos - g_dynLast.producerWaitNanos) / 1e6 / frames;
     const uint64_t gpuFrames = now.gpuFrames - g_dynLast.gpuFrames;
     // Per frame the worker rendered, not per present: the GPU time of frames the presenter dropped
     // lands on the next present, and a Mali-G57 MP1 then read 80-140 ms "a frame" and went to 50%.
@@ -185,6 +229,9 @@ bool DynamicResolutionTick() {
     const uint64_t dropped = now.droppedPresents - g_dynLast.droppedPresents;
     g_dynLast = now;
     g_dynFrames = 0;
+    const double fps = secs > 0.1 ? frames / secs : -1.0;  // frames a second over the window
+    g_dynWindowStart = windowNow;
+    g_dynWindowPaused = pausedNow;
     if (g_dynSinceUp < (1 << 20)) {
         ++g_dynSinceUp;
         if (g_dynSinceUp % 30 == 0 && g_dynUpNeed > kDynUpWindows) {
@@ -205,6 +252,8 @@ bool DynamicResolutionTick() {
     // worker and the GPU get twice the time: a GPU at 16-22 ms there costs no frame, and the 60 fps
     // thresholds took a Mali-G52 MC2 at a steady 30 fps from 720 down to 360 lines for nothing.
     const double budget = BasaraFrameskip_Mode() == 2 ? 2.0 : 1.0;
+    const double targetFps = 60.0 / budget;
+    const bool missed = (fps > 0.0 && fps < targetFps * kDynMissShare) || dropped > 0 || waitMs > kDynDownWaitMs;
     static const bool s_cycleTest = [] {
         const char* v = std::getenv("BASARA_DYNRES");
         return v && *v == '2';
@@ -219,15 +268,38 @@ bool DynamicResolutionTick() {
         while (target + 1 < kDynStepCount && curLines * kDynSteps[target + 1] >= emergencyLines - 0.5f) {
             ++target;
         }
-        if (target > g_dynStep && (!g_dynEmergency || curLines * kDynSteps[g_dynStep] > emergencyLines)) {
+        // ...or deeper, to the step predicted to fit (kDynJumpShare), never under the 240-line floor. The
+        // frame time is the worker's cycle when the GPU holds it in prepare (no timestamps on tier 0).
+        int predicted = -1;
+        double frameMs = 0.0;
+        if (DynJump()) {
+            frameMs = std::max(std::max(gpuMs, busyMs), prepareMs);
+            const double wantMs = kDynJumpShare * (1000.0 / 60.0) * budget;
+            const double share = (wantMs / std::max(frameMs, 1.0) - kDynJumpFixedShare) / (1.0 - kDynJumpFixedShare);
+            const float want = kDynSteps[g_dynStep] * static_cast<float>(std::sqrt(std::clamp(share, 0.0, 1.0)));
+            const float floorLines = std::min(emergencyLines, kDynMinLines);
+            predicted = g_dynStep;
+            while (predicted + 1 < kDynStepCount && kDynSteps[predicted] > want + 0.001f &&
+                   curLines * kDynSteps[predicted + 1] >= floorLines - 0.5f) {
+                ++predicted;
+            }
+            target = std::max(target, predicted);
+        }
+        if (target > g_dynStep &&
+            (predicted >= 0 || !g_dynEmergency || curLines * kDynSteps[g_dynStep] > emergencyLines)) {
             g_dynEmergency = true;
             g_dynCalm = 0;
             g_dynSinceChange = 0;
+            char predictedNote[64] = "";
+            if (predicted >= 0) {
+                std::snprintf(predictedNote, sizeof(predictedNote), ", %.1f ms a frame predicts %.0f%%", frameMs,
+                              kDynSteps[predicted] * 100.0f);
+            }
             RT_LOGF(RT_TAG_VI,
                     "dynamic resolution: %.0f%% -> %.0f%% (gpu spike: gpu %.2f ms, prepare %.2f ms a frame, %llu "
-                    "dropped, emergency %.0f lines)\n",
+                    "dropped, emergency %.0f lines%s)\n",
                     kDynSteps[g_dynStep] * 100.0f, kDynSteps[target] * 100.0f, gpuMs, prepareMs,
-                    static_cast<unsigned long long>(dropped), curLines * kDynSteps[target]);
+                    static_cast<unsigned long long>(dropped), curLines * kDynSteps[target], predictedNote);
             g_dynStep = target;
             g_dynSkipWindow = true;
             return true;
@@ -238,8 +310,10 @@ bool DynamicResolutionTick() {
         static int s_dir = 1;
         if (step + s_dir < 0 || step + s_dir >= kDynStepCount) s_dir = -s_dir;
         step += s_dir;
-    } else if (dynamic && (busyMs > kDynDownBusyMs * budget || gpuMs > kDynDownGpuMs * budget ||
-                           (waitMs > kDynDownWaitMs && busyMs > kDynDownWaitBusyMs * budget))) {
+    } else if (dynamic &&
+               (busyMs > kDynDownBusyMs * budget || gpuMs > kDynDownGpuMs * budget ||
+                (waitMs > kDynDownWaitMs && busyMs > kDynDownWaitBusyMs * budget)) &&
+               missed) {
         g_dynCalm = 0;
         step = std::min(step + 1, kDynStepCount - 1);
         if (step != g_dynStep && g_dynSinceUp <= kDynBounceWindows) {
@@ -262,7 +336,14 @@ bool DynamicResolutionTick() {
         // Linear like the worker's: on the Redmi (Adreno 618) a calm battle took 12.8 ms at 100% and still
         // 10.5 ms at 60%, most of it in passes at the display's size. The square kept it at 60% for good.
         const double predictedGpu = gpuMs * ratio;
-        const bool fits = predicted < kDynUpBusyMs * budget && predictedGpu < kDynUpGpuMs * budget;
+        bool fits = predicted < kDynUpBusyMs * budget && predictedGpu < kDynUpGpuMs * budget;
+        // A GPU that fills the frame period reads near it at any resolution, so its prediction never
+        // fits: with every frame on time, step up anyway. A step up that does not hold is a bounce and
+        // doubles the calm windows needed (g_dynUpNeed).
+        if (!fits && predicted < kDynUpBusyMs * budget && fps >= targetFps * kDynHoldShare && waitMs < 1.0 &&
+            dropped == 0) {
+            fits = true;
+        }
         if (fits && ++g_dynCalm >= g_dynUpNeed) {
             g_dynCalm = 0;
             step -= 1;
@@ -288,8 +369,9 @@ bool DynamicResolutionTick() {
     g_dynSinceChange = 0;
     RT_LOGF(RT_TAG_VI,
             "dynamic resolution: %.0f%% -> %.0f%% (worker %.2f ms a cycle, gpu %.2f ms a frame, game waited %.2f ms a "
-            "frame%s)\n",
-            kDynSteps[g_dynStep] * 100.0f, kDynSteps[step] * 100.0f, busyMs, gpuMs, waitMs, reason);
+            "frame, prepare %.2f ms, %llu dropped, %.1f fps%s)\n",
+            kDynSteps[g_dynStep] * 100.0f, kDynSteps[step] * 100.0f, busyMs, gpuMs, waitMs, prepareMs,
+            static_cast<unsigned long long>(dropped), fps, reason);
     g_dynStep = step;
     g_dynSkipWindow = true;
     // Back at or above the normal floor: the emergency is over.

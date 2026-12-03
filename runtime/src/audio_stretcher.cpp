@@ -11,9 +11,24 @@ constexpr float kMaxTempo = 2.5f;
 // VI-batched bursts, so the backlog swings by a frame's worth of audio even at full speed; the dead
 // band keeps those swings at tempo 1 (no splices at all).
 constexpr float kTempoSmoothing = 0.2f;
-// The game's audio rate (input per real time), averaged over about 400 ms of bursts.
-constexpr float kRateSmoothing = 0.05f;
-constexpr float kBurstDecay = 0.995f;
+// The game's audio rate (input per real time) is measured over the last two seconds: a slow phone
+// (OPPO A54) delivers in lumps up to 250 ms apart, which swung a 400 ms average past the dead band at
+// full speed, and the tempo went 0.8-1.24 in 40% of its full-rate seconds (heard as a warble in movies).
+constexpr int64_t kRateWindowMs = 2000;
+// The backlog the decisions read, averaged over about 200 ms: between two lumps it drains by a whole
+// lump, and acting on that swing stretched audio that was arriving at full rate.
+constexpr float kBacklogSmoothing = 0.1f;
+// The largest lump lately is held for about 15 s: on a slow phone the long ones come every several
+// seconds, and a cushion that shrank in between ran dry at the next (OPPO A54 movies).
+constexpr float kBurstDecay = 0.999f;
+// A phone whose lumps are hitches (a load, a long frame) holds its cushion only about a second past one: held for
+// 15 s, one load on a Poco X6 kept the sound 140-165 ms behind the picture (1.0.7-dev18test2, the latency line).
+// Lumps over two segments (40 ms) counted with a 4 s memory: about one every 2.7 s or more is a slow phone's
+// regular delivery (OPPO A54: lumps 70-250 ms apart), which keeps the long hold.
+constexpr float kBurstFastDecay = 0.98f;
+constexpr float kLumpDecay = 0.995f;
+constexpr float kRegularLumps = 1.5f;
+constexpr float kPullDecay = 0.995f;
 constexpr float kTempoDeadBand = 0.12f;
 
 int16_t ToSample(float value) {
@@ -38,8 +53,14 @@ void AudioStretcher::Reset(uint32_t sampleRate) {
     m_playing = false;
     m_tempo = 1.0f;
     m_inputRate = 1.0f;
+    m_rateHops.assign(static_cast<size_t>(std::max<int64_t>(1, kRateWindowMs * sampleRate / 1000 / m_hop)), m_hop);
+    m_rateAt = 0;
+    m_rateSum = m_hop * static_cast<int64_t>(m_rateHops.size());  // full rate until measured
+    m_avgBacklog = 0.0f;
     m_pushedFrames = 0;
     m_burstPeak = 0.0f;
+    m_burstFast = 0.0f;
+    m_lumpRate = 0.0f;
     m_pullPeak = 0.0f;
     m_draining = false;
     m_out.clear();
@@ -124,11 +145,19 @@ bool AudioStretcher::MakeSegment() {
     }
     const float backlogMs = static_cast<float>(backlog) * 1000.0f / static_cast<float>(m_rate);
     m_stats.minBacklogMs = m_stats.minBacklogMs < 0.0f ? backlogMs : std::min(m_stats.minBacklogMs, backlogMs);
+    m_avgBacklog = resync ? static_cast<float>(backlog)
+                          : m_avgBacklog + (static_cast<float>(backlog) - m_avgBacklog) * kBacklogSmoothing;
 
-    m_inputRate += (static_cast<float>(m_pushedFrames) / static_cast<float>(m_hop) - m_inputRate) * kRateSmoothing;
-    // The largest burst lately (decays over a few seconds): at 30 fps a G99 delivers full-rate audio
+    m_rateSum += m_pushedFrames - m_rateHops[m_rateAt];
+    m_rateHops[m_rateAt] = m_pushedFrames;
+    m_rateAt = (m_rateAt + 1) % m_rateHops.size();
+    m_inputRate = static_cast<float>(m_rateSum) / static_cast<float>(m_hop * static_cast<int64_t>(m_rateHops.size()));
+    // The largest burst lately (held about 15 s, kBurstDecay): at 30 fps a G99 delivers full-rate audio
     // in lumps big enough to drain a 40 ms cushion between them.
     m_burstPeak = std::max(static_cast<float>(m_pushedFrames), m_burstPeak * kBurstDecay);
+    m_burstFast = std::max(static_cast<float>(m_pushedFrames), m_burstFast * kBurstFastDecay);
+    m_lumpRate = m_lumpRate * kLumpDecay + (m_pushedFrames > 2 * m_hop ? 1.0f : 0.0f);
+    const float burstPeak = m_lumpRate >= kRegularLumps ? m_burstPeak : m_burstFast;
     m_pushedFrames = 0;
     // Between two bursts the backlog drains by about one burst whatever the speed, and a slow game
     // pushes bigger ones (several frames of audio at once): hold a deeper cushion when it runs slow.
@@ -139,7 +168,7 @@ bool AudioStretcher::MakeSegment() {
         m_maxBacklog / 2,
         static_cast<int64_t>(std::max(base *
                                           std::clamp(1.0f + (1.0f - m_inputRate) * 1.5f, 1.0f, 2.0f),
-                                      std::max(m_burstPeak, m_pullPeak) * 1.25f)));
+                                      std::max(burstPeak, m_pullPeak) * 1.25f)));
 
     if (!m_playing) {
         // Start (or restart after running dry) only with a full backlog, so a slow game does not
@@ -148,6 +177,10 @@ bool AudioStretcher::MakeSegment() {
             SilentSegment();
             return false;
         }
+        // The game is back (after a load, say): taken at full rate, and the average starts from here.
+        std::fill(m_rateHops.begin(), m_rateHops.end(), m_hop);
+        m_rateSum = m_hop * static_cast<int64_t>(m_rateHops.size());
+        m_avgBacklog = static_cast<float>(backlog);
         const int64_t c = static_cast<int64_t>(m_nominal);
         const size_t start = m_out.size();
         m_out.resize(start + static_cast<size_t>(m_hop) * 2);
@@ -165,16 +198,25 @@ bool AudioStretcher::MakeSegment() {
     // Follow the game's rate, corrected toward a full cushion.
     const float rawFill = static_cast<float>(backlog - m_need) / static_cast<float>(cushion);
     const float fill = std::clamp(rawFill, 0.5f, 2.0f);
+    // Whether to stretch at all is judged on the averaged backlog: between two lumps it drains by a
+    // whole lump, and acting on that swing stretched audio that was arriving at full rate.
+    const float avgFill = (m_avgBacklog - static_cast<float>(m_need)) / static_cast<float>(cushion);
     // At full speed the bursts alone swing the fill by half a cushion or more (a movie on a G81 decodes
     // a picture every other frame): leave those at tempo 1, the stretching was audible as a warble.
     // A backlog past 1.4 cushions (left over from a load) is drained back to about one, instead of
-    // sitting there with the voice late behind the picture.
-    if (rawFill >= 1.4f) {
+    // sitting there with the voice late behind the picture. The backlog dips half a lump below its
+    // average before the next lump: lumps longer than two segments (a slow phone's, 70-250 ms on an
+    // OPPO A54) raise its average by their excess, which is no backlog to drain.
+    const float halfBurst = 0.5f * burstPeak / static_cast<float>(cushion);
+    const float excess = 0.5f * std::max(0.0f, burstPeak - 2.0f * static_cast<float>(m_hop)) / static_cast<float>(cushion);
+    if (avgFill >= 1.4f + excess) {
         m_draining = true;
-    } else if (rawFill <= 1.05f) {
+    } else if (avgFill <= 1.05f + excess) {
         m_draining = false;
     }
-    const bool fullSpeed = std::fabs(m_inputRate - 1.0f) < kTempoDeadBand && rawFill > 0.3f && !m_draining;
+    // Tempo 1 only while that dip still clears the segment's need.
+    const bool fullSpeed = std::fabs(m_inputRate - 1.0f) < kTempoDeadBand && avgFill > std::max(0.3f, halfBurst + 0.15f) &&
+                           !m_draining;
     const float raw = fullSpeed ? 1.0f : std::clamp(m_inputRate * fill, kMinTempo, kMaxTempo);
     m_tempo += (raw - m_tempo) * kTempoSmoothing;
     const float tempo = std::fabs(m_tempo - 1.0f) < kTempoDeadBand ? 1.0f : m_tempo;
@@ -240,7 +282,7 @@ void AudioStretcher::Pull(int16_t* out, size_t frameCount) {
     // A device on the shared (non low-latency) path pulls a large burst at once (1365 frames = 43 ms
     // at 32 kHz on a Helio G85 with Recording-Friendly Audio). A cushion smaller than one pull runs
     // dry inside it and restarts from silence every few pulls: crackle. Size the cushion to it.
-    m_pullPeak = std::max(static_cast<float>(frameCount), m_pullPeak * kBurstDecay);
+    m_pullPeak = std::max(static_cast<float>(frameCount), m_pullPeak * kPullDecay);
     while ((m_out.size() - m_outPos) / 2 < frameCount) {
         MakeSegment();
         Compact();
@@ -259,4 +301,95 @@ AudioStretcher::Stats AudioStretcher::TakeStats() {
     m_stats = {};
     m_statsFresh = true;
     return stats;
+}
+
+float AudioStretcher::BufferedMs() const {
+    if (m_rate == 0) {
+        return 0.0f;
+    }
+    const double backlog = static_cast<double>(m_in.size() / 2) - m_nominal;
+    const double made = static_cast<double>((m_out.size() - m_outPos) / 2);
+    return static_cast<float>((std::max(0.0, backlog) + made) * 1000.0 / m_rate);
+}
+
+void AudioRateConverter::Reset(uint32_t inRate, uint32_t outRate) {
+    constexpr double kPi = 3.14159265358979323846;
+    constexpr int taps = 2 * kHalfTaps;
+    m_step = static_cast<double>(inRate) / static_cast<double>(outRate);
+    // A little under the lower Nyquist: 14.7 kHz for 32 -> 48 kHz (flat to 13 kHz).
+    const double cutoff = 0.92 * std::min(1.0, 1.0 / m_step);
+    m_table.assign(static_cast<size_t>(kPhases + 1) * taps, 0.0f);
+    for (int p = 0; p <= kPhases; ++p) {
+        const double frac = static_cast<double>(p) / kPhases;
+        double row[taps];
+        double sum = 0.0;
+        for (int t = 0; t < taps; ++t) {
+            // Tap t reads input frame floor(pos) + t - kHalfTaps + 1, x frames from the output position.
+            const double x = static_cast<double>(t - kHalfTaps + 1) - frac;
+            const double w = x / kHalfTaps;
+            const double window = std::fabs(w) >= 1.0 ? 0.0
+                                                     : 0.42 + 0.5 * std::cos(kPi * w) + 0.08 * std::cos(2.0 * kPi * w);
+            const double arg = kPi * cutoff * x;
+            row[t] = (x == 0.0 ? 1.0 : std::sin(arg) / arg) * window;
+            sum += row[t];
+        }
+        for (int t = 0; t < taps; ++t) {
+            m_table[static_cast<size_t>(p) * taps + t] = static_cast<float>(row[t] / sum);
+        }
+    }
+    // A silent history before the first input, so the first output frame is the first input frame.
+    m_in.assign(static_cast<size_t>(kHalfTaps) * 2, 0.0f);
+    m_pos = kHalfTaps;
+}
+
+size_t AudioRateConverter::InputNeeded(size_t frameCount) const {
+    if (frameCount == 0) {
+        return 0;
+    }
+    const double last = m_pos + static_cast<double>(frameCount - 1) * m_step;
+    const int64_t need = static_cast<int64_t>(last) + kHalfTaps + 1;
+    const int64_t have = static_cast<int64_t>(m_in.size() / 2);
+    return need > have ? static_cast<size_t>(need - have) : 0;
+}
+
+void AudioRateConverter::Push(const int16_t* frames, size_t frameCount) {
+    const size_t at = m_in.size();
+    m_in.resize(at + frameCount * 2);
+    for (size_t i = 0; i < frameCount * 2; ++i) {
+        m_in[at + i] = static_cast<float>(frames[i]);
+    }
+}
+
+void AudioRateConverter::Convert(int16_t* out, size_t frameCount) {
+    constexpr int taps = 2 * kHalfTaps;
+    const int64_t have = static_cast<int64_t>(m_in.size() / 2);
+    for (size_t i = 0; i < frameCount; ++i) {
+        const int64_t base = static_cast<int64_t>(m_pos);
+        if (m_table.empty() || base + kHalfTaps >= have) {
+            std::fill(out + i * 2, out + frameCount * 2, int16_t{0});
+            break;
+        }
+        const double phase = (m_pos - static_cast<double>(base)) * kPhases;
+        const int p = std::min(static_cast<int>(phase), kPhases - 1);
+        const float mix = static_cast<float>(phase - p);
+        const float* c0 = &m_table[static_cast<size_t>(p) * taps];
+        const float* c1 = c0 + taps;
+        const float* src = &m_in[static_cast<size_t>(base - kHalfTaps + 1) * 2];
+        float left = 0.0f;
+        float right = 0.0f;
+        for (int t = 0; t < taps; ++t) {
+            const float c = c0[t] + (c1[t] - c0[t]) * mix;
+            left += src[t * 2] * c;
+            right += src[t * 2 + 1] * c;
+        }
+        out[i * 2] = ToSample(left);
+        out[i * 2 + 1] = ToSample(right);
+        m_pos += m_step;
+    }
+    // Drop the input no later output frame reads, in chunks so the erase stays rare.
+    const int64_t drop = static_cast<int64_t>(m_pos) - kHalfTaps + 1;
+    if (drop >= 4096) {
+        m_in.erase(m_in.begin(), m_in.begin() + drop * 2);
+        m_pos -= static_cast<double>(drop);
+    }
 }

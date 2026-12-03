@@ -56,6 +56,13 @@
 #include <unistd.h>
 #endif
 #if defined(__ANDROID__)
+#include <android/fdsan.h>
+#include <dlfcn.h>
+#include <elf.h>
+#include <fcntl.h>
+#include <link.h>
+#include <sys/prctl.h>
+#include <sys/stat.h>
 #include <sys/system_properties.h>
 #if defined(__aarch64__)
 #include <dlfcn.h>
@@ -832,8 +839,15 @@ void WriteFatalLogImpl(std::string_view reason, std::string_view extraDetails = 
     // Written once per process: several fatal paths can fire in sequence
     // (e.g. an exception followed by the exit-code report) and the snapshots
     // are large.
+    // On Android only with BASARA_CRASH_MEMDUMP=1: ~152 MB on the phone's storage at every crash, and
+    // slow to write from a crashed process (the backbone audit, M4).
+    bool wantSnapshot = true;
+#if defined(__ANDROID__)
+    const char* memDump = std::getenv("BASARA_CRASH_MEMDUMP");
+    wantSnapshot = memDump != nullptr && memDump[0] == '1';
+#endif
     static std::atomic_bool s_memorySnapshotWritten{false};
-    if (!s_memorySnapshotWritten.exchange(true, std::memory_order_acq_rel)) {
+    if (wantSnapshot && !s_memorySnapshotWritten.exchange(true, std::memory_order_acq_rel)) {
         SystemBridge::WriteGuestMemorySnapshot(out, runDirectory / "mem1.bin");
     }
 
@@ -1295,6 +1309,256 @@ void ReportUnhandledSignalFault(int sig, void* faultAddress) {
     std::cerr.flush();
 }
 
+#if defined(__ANDROID__)
+// The native crash record (crash/crash_native.txt): written first in the fault and abort handlers with
+// open() and write() alone, so it is there even when the fuller report after it (iostreams, dladdr,
+// malloc) hangs on a heap the crash corrupted, which the OPPO A54's PowerVR driver crash looks like. It
+// names the build (libmain's GNU build id, the app's version), so the matching libmain.so symbolizes it,
+// and carries /proc/self/maps for every other library. Then the signal goes on to the handler that was
+// there before ours (debuggerd's, through ART's sigchain), so Android writes its tombstone and records a
+// native crash, where ours used to end the process with _Exit and leave nothing (backbone audit C1/C2,
+// 2026-11-28). Everything is prepared at start; nothing here runs outside a crash.
+char g_crashDir[512] = "";
+char g_crashRecordPath[600] = "";
+char g_libmainBuildId[48] = "unknown";
+char g_appVersion[48] = "unknown";
+uintptr_t g_libmainBase = 0;
+struct sigaction g_previousSegv {};
+struct sigaction g_previousBus {};
+struct sigaction g_previousAbrt {};
+std::atomic<bool> g_previousSaved{false};
+volatile sig_atomic_t g_crashSignal = 0;
+
+struct BuildIdSearch {
+    uintptr_t address;
+    char* out;
+    size_t outSize;
+};
+
+// dl_iterate_phdr: the GNU build id of the module whose PT_LOAD holds `address` (libmain.so).
+int FindBuildId(dl_phdr_info* info, size_t, void* data) {
+    auto* search = static_cast<BuildIdSearch*>(data);
+    bool mine = false;
+    for (int i = 0; i < info->dlpi_phnum && !mine; ++i) {
+        const ElfW(Phdr)& ph = info->dlpi_phdr[i];
+        const uintptr_t start = info->dlpi_addr + ph.p_vaddr;
+        mine = ph.p_type == PT_LOAD && search->address >= start && search->address < start + ph.p_memsz;
+    }
+    if (!mine) return 0;
+    for (int i = 0; i < info->dlpi_phnum; ++i) {
+        const ElfW(Phdr)& ph = info->dlpi_phdr[i];
+        if (ph.p_type != PT_NOTE) continue;
+        const auto* note = reinterpret_cast<const uint8_t*>(info->dlpi_addr + ph.p_vaddr);
+        const uint8_t* end = note + ph.p_memsz;
+        while (note + sizeof(ElfW(Nhdr)) <= end) {
+            const auto* header = reinterpret_cast<const ElfW(Nhdr)*>(note);
+            const uint8_t* name = note + sizeof(ElfW(Nhdr));
+            const uint8_t* desc = name + ((header->n_namesz + 3u) & ~3u);
+            if (header->n_type == NT_GNU_BUILD_ID && header->n_namesz == 4 && std::memcmp(name, "GNU", 4) == 0) {
+                const size_t bytes = std::min<size_t>(header->n_descsz, (search->outSize - 1) / 2);
+                for (size_t k = 0; k < bytes; ++k) std::snprintf(search->out + k * 2, 3, "%02x", desc[k]);
+                return 1;
+            }
+            note = desc + ((header->n_descsz + 3u) & ~3u);
+        }
+    }
+    return 1;
+}
+
+// At start: the build id, the app's version and the record's path, all kept in fixed buffers.
+void PrepareCrashRecord() {
+    Dl_info dl{};
+    if (dladdr(reinterpret_cast<void*>(&PrepareCrashRecord), &dl) != 0) {
+        g_libmainBase = reinterpret_cast<uintptr_t>(dl.dli_fbase);
+    }
+    BuildIdSearch search{reinterpret_cast<uintptr_t>(&PrepareCrashRecord), g_libmainBuildId, sizeof(g_libmainBuildId)};
+    dl_iterate_phdr(FindBuildId, &search);
+    if (const char* version = std::getenv("BASARA_APP_VERSION"); version != nullptr && version[0] != '\0') {
+        std::snprintf(g_appVersion, sizeof(g_appVersion), "%s", version);
+    }
+    // The run's crash/ folder next to log/ (GetRunCrashDirectory), without making it now: an empty one
+    // would sit in every run.
+    std::filesystem::path crash = GetRunLogDirectory();
+    if (SharedLogDirectory() != nullptr && crash == std::filesystem::path(SharedLogDirectory())) {
+        crash = crash.parent_path() / "crash";
+    }
+    const std::string dir = RuntimeConfigFile::PathToUtf8(crash);
+    if (!dir.empty() && dir.size() + 20 < sizeof(g_crashDir)) {
+        std::snprintf(g_crashDir, sizeof(g_crashDir), "%s", dir.c_str());
+        std::snprintf(g_crashRecordPath, sizeof(g_crashRecordPath), "%s/crash_native.txt", dir.c_str());
+    }
+    RT_LOG(RT_TAG_RUNTIME) << "crash handler: chained to the system's (tombstones), libmain build id "
+                           << g_libmainBuildId << ", app " << g_appVersion << std::endl;
+}
+
+// A line put together in a fixed buffer and written with write(): nothing that can take a lock.
+struct CrashText {
+    char buf[768];
+    size_t len = 0;
+    void str(const char* s) {
+        while (s != nullptr && *s != '\0' && len + 1 < sizeof(buf)) buf[len++] = *s++;
+    }
+    void hex(uintptr_t value) {
+        str("0x");
+        char digits[16];
+        int n = 0;
+        do {
+            digits[n++] = "0123456789abcdef"[value & 15u];
+            value >>= 4;
+        } while (value != 0 && n < 16);
+        while (n > 0 && len + 1 < sizeof(buf)) buf[len++] = digits[--n];
+    }
+    void dec(long value) {
+        if (value < 0) {
+            str("-");
+            value = -value;
+        }
+        char digits[20];
+        int n = 0;
+        do {
+            digits[n++] = static_cast<char>('0' + value % 10);
+            value /= 10;
+        } while (value != 0 && n < 20);
+        while (n > 0 && len + 1 < sizeof(buf)) buf[len++] = digits[--n];
+    }
+    void flush(int fd) {
+        for (size_t off = 0; off < len;) {
+            const ssize_t wrote = write(fd, buf + off, len - off);
+            if (wrote <= 0) break;
+            off += static_cast<size_t>(wrote);
+        }
+        len = 0;
+    }
+};
+
+void WriteCrashRecord(int sig, const siginfo_t* info, void* ucontextVoid) {
+    if (g_crashRecordPath[0] == '\0') return;
+    mkdir(g_crashDir, 0775);
+    const int fd = open(g_crashRecordPath, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0664);
+    if (fd < 0) return;
+    CrashText text;
+    text.str("reason: native crash (signal ");
+    text.dec(sig);
+    text.str(sig == SIGSEGV ? " SIGSEGV" : sig == SIGBUS ? " SIGBUS" : sig == SIGABRT ? " SIGABRT" : "");
+    text.str(")\napp: ");
+    text.str(g_appVersion);
+    text.str("\nlibmain build id: ");
+    text.str(g_libmainBuildId);
+    text.str("\nlibmain base: ");
+    text.hex(g_libmainBase);
+    text.str("\nthread: ");
+    text.dec(gettid());
+    char threadName[17] = {};
+    if (prctl(PR_GET_NAME, threadName) == 0) {
+        text.str(" ");
+        text.str(threadName);
+    }
+    text.str("\n");
+    if (info != nullptr) {
+        text.str("si_code ");
+        text.dec(info->si_code);
+        text.str(", fault address ");
+        text.hex(reinterpret_cast<uintptr_t>(info->si_addr));
+        text.str("\n");
+    }
+#if defined(__aarch64__)
+    if (ucontextVoid != nullptr) {
+        const auto& mc = static_cast<ucontext_t*>(ucontextVoid)->uc_mcontext;
+        text.str("pc ");
+        text.hex(mc.pc);
+        text.str(" (libmain+");
+        text.hex(mc.pc - g_libmainBase);
+        text.str("), lr ");
+        text.hex(mc.regs[30]);
+        text.str(" (libmain+");
+        text.hex(mc.regs[30] - g_libmainBase);
+        text.str("), sp ");
+        text.hex(mc.sp);
+        text.str("\n");
+    }
+#endif
+    text.str("The tombstone (Android 12+: last_crash_tombstone.pb) has the full backtrace.\n--- /proc/self/maps ---\n");
+    text.flush(fd);
+    const int maps = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+    if (maps >= 0) {
+        char chunk[4096];
+        for (ssize_t got; (got = read(maps, chunk, sizeof(chunk))) > 0;) {
+            for (ssize_t off = 0; off < got;) {
+                const ssize_t wrote = write(fd, chunk + off, static_cast<size_t>(got - off));
+                if (wrote <= 0) break;
+                off += wrote;
+            }
+        }
+        close(maps);
+    }
+    close(fd);
+}
+
+// Back to the handler that was there before ours: a fault runs its instruction again when this returns,
+// now with that handler; a signal sent with kill/raise (si_code <= 0) or an abort is raised again and
+// delivered when this returns.
+void ChainToPreviousHandler(int sig, const siginfo_t* info) {
+    if (!g_previousSaved.load(std::memory_order_acquire)) {
+        signal(sig, SIG_DFL);
+        raise(sig);
+        return;
+    }
+    const struct sigaction* previous = sig == SIGSEGV ? &g_previousSegv : sig == SIGBUS ? &g_previousBus : &g_previousAbrt;
+    sigaction(sig, previous, nullptr);
+    if (sig == SIGABRT || info == nullptr || info->si_code <= 0) raise(sig);
+}
+
+// The fuller report took over 10 s (a lock held by the crashed code): hand the crash on from here.
+void CrashReportTimedOut(int) {
+    const int sig = g_crashSignal != 0 ? g_crashSignal : SIGABRT;
+    if (g_previousSaved.load(std::memory_order_acquire)) {
+        const struct sigaction* previous = sig == SIGSEGV ? &g_previousSegv : sig == SIGBUS ? &g_previousBus : &g_previousAbrt;
+        sigaction(sig, previous, nullptr);
+    } else {
+        signal(sig, SIG_DFL);
+    }
+    raise(sig);
+}
+
+void ArmCrashReportTimeout(int sig) {
+    g_crashSignal = sig;
+    struct sigaction timeout {};
+    timeout.sa_handler = CrashReportTimedOut;
+    sigemptyset(&timeout.sa_mask);
+    sigaction(SIGALRM, &timeout, nullptr);
+    alarm(10);
+}
+#endif
+
+#if defined(__ANDROID__) && defined(__aarch64__)
+// A host code address as module+offset, so a tester's crash can be symbolized against the same
+// build's libmain.so.
+std::string HostCodeLocation(uintptr_t address) {
+    std::ostringstream text;
+    text << "0x" << std::hex << address;
+    Dl_info dl{};
+    if (address != 0 && dladdr(reinterpret_cast<void*>(address), &dl) != 0 && dl.dli_fname != nullptr) {
+        const char* slash = std::strrchr(dl.dli_fname, '/');
+        text << " " << (slash != nullptr ? slash + 1 : dl.dli_fname) << "+0x"
+             << (address - reinterpret_cast<uintptr_t>(dl.dli_fbase));
+    }
+    return text.str();
+}
+
+// The frame-pointer chain from `fp` (a stack at or above `sp`), each return address on its own line.
+void LogHostFrames(uintptr_t fp, uintptr_t sp) {
+    for (int depth = 0; depth < 32 && fp != 0 && (fp & 0xF) == 0 && fp >= sp && fp - sp < (8u << 20); ++depth) {
+        const auto* frame = reinterpret_cast<const uintptr_t*>(fp);
+        const uintptr_t next = frame[0];
+        const uintptr_t ret = frame[1];
+        if (ret == 0) break;
+        RT_LOG(RT_TAG_RUNTIME) << "host #" << depth << " " << HostCodeLocation(ret) << std::endl;
+        if (next <= fp) break;
+        fp = next;
+    }
+}
+#endif
+
 void PosixMemoryFaultHandler(int sig, siginfo_t* info, void* ucontextVoid) {
     void* faultAddress = info != nullptr ? info->si_addr : nullptr;
     bool isWrite = false;
@@ -1336,38 +1600,27 @@ void PosixMemoryFaultHandler(int sig, siginfo_t* info, void* ucontextVoid) {
     // Guard against re-entrancy: if we crash while reporting, don't recurse.
     static std::atomic_flag s_inCrashHandler = ATOMIC_FLAG_INIT;
     if (s_inCrashHandler.test_and_set()) {
+#if defined(__ANDROID__)
+        ChainToPreviousHandler(sig, info);
+        return;
+#else
         std::_Exit(EXIT_FAILURE);
+#endif
     }
 
+#if defined(__ANDROID__)
+    WriteCrashRecord(sig, info, ucontextVoid);
+    ArmCrashReportTimeout(sig);
+#endif
     ReportUnhandledSignalFault(sig, faultAddress);
 #if defined(__ANDROID__) && defined(__aarch64__)
     // Android has no host stack trace: log the faulting pc, lr and the frame-pointer chain, each as
     // module+offset, so a tester's crash can be symbolized against the same build's libmain.so.
     if (ucontextVoid != nullptr) {
         const auto& mc = static_cast<ucontext_t*>(ucontextVoid)->uc_mcontext;
-        const auto where = [](uintptr_t address) {
-            std::ostringstream text;
-            text << "0x" << std::hex << address;
-            Dl_info dl{};
-            if (address != 0 && dladdr(reinterpret_cast<void*>(address), &dl) != 0 && dl.dli_fname != nullptr) {
-                const char* slash = std::strrchr(dl.dli_fname, '/');
-                text << " " << (slash != nullptr ? slash + 1 : dl.dli_fname) << "+0x"
-                     << (address - reinterpret_cast<uintptr_t>(dl.dli_fbase));
-            }
-            return text.str();
-        };
-        RT_LOG(RT_TAG_RUNTIME) << "host pc " << where(mc.pc) << ", lr " << where(mc.regs[30]) << std::endl;
-        uintptr_t fp = mc.regs[29];
-        const uintptr_t sp = mc.sp;
-        for (int depth = 0; depth < 32 && fp != 0 && (fp & 0xF) == 0 && fp >= sp && fp - sp < (8u << 20); ++depth) {
-            const auto* frame = reinterpret_cast<const uintptr_t*>(fp);
-            const uintptr_t next = frame[0];
-            const uintptr_t ret = frame[1];
-            if (ret == 0) break;
-            RT_LOG(RT_TAG_RUNTIME) << "host #" << depth << " " << where(ret) << std::endl;
-            if (next <= fp) break;
-            fp = next;
-        }
+        RT_LOG(RT_TAG_RUNTIME) << "host pc " << HostCodeLocation(mc.pc) << ", lr " << HostCodeLocation(mc.regs[30])
+                               << std::endl;
+        LogHostFrames(mc.regs[29], mc.sp);
     }
 #endif
     std::ostringstream popupDetails;
@@ -1390,7 +1643,12 @@ void PosixMemoryFaultHandler(int sig, siginfo_t* info, void* ucontextVoid) {
     std::cout.flush();
     std::fflush(stdout);
     std::fflush(stderr);
+#if defined(__ANDROID__)
+    alarm(0);
+    ChainToPreviousHandler(sig, info);
+#else
     std::_Exit(EXIT_FAILURE);
+#endif
 }
 
 void InstallPosixMemoryFaultHandler() {
@@ -1398,19 +1656,44 @@ void InstallPosixMemoryFaultHandler() {
     action.sa_sigaction = PosixMemoryFaultHandler;
     action.sa_flags = SA_SIGINFO;
     sigemptyset(&action.sa_mask);
+#if defined(__ANDROID__)
+    sigaction(SIGSEGV, &action, &g_previousSegv);
+    sigaction(SIGBUS, &action, &g_previousBus);
+    g_previousSaved.store(true, std::memory_order_release);
+    PrepareCrashRecord();
+#else
     sigaction(SIGSEGV, &action, nullptr);
     // A touch beyond a memfd-backed mapping's ftruncate()'d size raises SIGBUS rather than
     // SIGSEGV on Linux; region sizing should make this unreachable, but routing it to the same
     // handler costs nothing and avoids a silent gap if it ever isn't.
     sigaction(SIGBUS, &action, nullptr);
+#endif
 }
 #endif
 
 void AbortSignalHandler(int signum) {
     // Guard against re-entrancy if multiple aborts are raised in quick succession
     if (g_abortSignalHandled.test_and_set()) {
+#if defined(__ANDROID__)
+        ChainToPreviousHandler(SIGABRT, nullptr);
+        return;
+#else
         std::_Exit(EXIT_FAILURE);
+#endif
     }
+#if defined(__ANDROID__)
+    WriteCrashRecord(SIGABRT, nullptr, nullptr);
+    ArmCrashReportTimeout(SIGABRT);
+#endif
+
+#if defined(__ANDROID__) && defined(__aarch64__)
+    // Who called abort: this handler runs on the aborting thread, and the kernel's signal frame keeps
+    // the frame-pointer chain going into the interrupted code (abort, then its caller).
+    {
+        uintptr_t here = 0;
+        LogHostFrames(reinterpret_cast<uintptr_t>(__builtin_frame_address(0)), reinterpret_cast<uintptr_t>(&here));
+    }
+#endif
 
     // abort() bypasses atexit, so the guest-memory fault summary has to be
     // emitted here too. It is idempotent, so a later AtExitHandler is a no-op.
@@ -1425,14 +1708,25 @@ void AbortSignalHandler(int signum) {
     if (g_fatalErrorReported.load(std::memory_order_acquire)) {
         std::fflush(stderr);
         std::fflush(stdout);
+#if defined(__ANDROID__)
+        alarm(0);
+        ChainToPreviousHandler(SIGABRT, nullptr);
+        return;
+#else
         std::_Exit(EXIT_FAILURE);
+#endif
     }
 
     WriteFatalLogImpl("sigabrt");
 
     std::fflush(stderr);
     std::fflush(stdout);
+#if defined(__ANDROID__)
+    alarm(0);
+    ChainToPreviousHandler(SIGABRT, nullptr);
+#else
     std::_Exit(EXIT_FAILURE);
+#endif
 }
 
 } // namespace
@@ -1524,7 +1818,24 @@ int RuntimeMain(int argc, char** argv) {
     InstallPosixMemoryFaultHandler();
 #endif
     InitializeProcessTranscript(argc, argv);
+#if defined(__ANDROID__)
+    {
+        struct sigaction abortAction {};
+        abortAction.sa_handler = AbortSignalHandler;
+        sigemptyset(&abortAction.sa_mask);
+        sigaction(SIGABRT, &abortAction, &g_previousAbrt);
+    }
+#else
     std::signal(SIGABRT, AbortSignalHandler);
+#endif
+#if defined(__ANDROID__)
+    // fdsan warns instead of ending the game. On an ADVAN S50 (MT6855, PowerVR BXM-8-256, Android
+    // 15) something closed a descriptor a second time after a Binder Parcel had taken its number
+    // ("expected to be unowned, actually owned by Parcel"), and fdsan stopped the game at the title
+    // screen (1.0.6.2 test). None of the runtime's own closes does that twice; a system graphics or
+    // audio library is the likely one.
+    android_fdsan_set_error_level(ANDROID_FDSAN_ERROR_LEVEL_WARN_ONCE);
+#endif
     // Install exit/terminate handlers to ensure we get crash info
     std::atexit(AtExitHandler);
     std::set_terminate(TerminateHandler);
@@ -1633,12 +1944,15 @@ int RuntimeMain(int argc, char** argv) {
                 start = end + 1;
             }
             // Phones whose SELinux keeps debug.* properties from apps: env.txt in BASARA_LOG_DIR (the
-            // run's folder) or a folder above it, e.g. /sdcard/Basara2Heroes-Beta/env.txt (adb push),
-            // one NAME=value a line, applied before the GPU driver loads.
+            // run's log/ folder) or a folder above it up to the app's own (Logs/<run>/log, Logs/<run>,
+            // Logs, Basara2Heroes), e.g. /sdcard/Basara2Heroes-Beta/env.txt (adb push), one NAME=value a
+            // line, applied before the GPU driver loads. It used to be looked for up to /, so a stray
+            // /sdcard/env.txt changed the game too.
             std::FILE* envFile = nullptr;
             if (const char* logDir = std::getenv("BASARA_LOG_DIR"); logDir != nullptr) {
-                for (std::filesystem::path dir(logDir); envFile == nullptr && !dir.empty() && dir != dir.parent_path();
-                     dir = dir.parent_path()) {
+                std::filesystem::path dir(logDir);
+                for (int level = 0; level < 4 && envFile == nullptr && !dir.empty() && dir != dir.parent_path();
+                     ++level, dir = dir.parent_path()) {
                     envFile = std::fopen((dir / "env.txt").c_str(), "r");
                 }
             }
@@ -1651,7 +1965,17 @@ int RuntimeMain(int argc, char** argv) {
                             item.pop_back();
                         }
                         if (const size_t eq = item.find('='); eq != std::string::npos && eq > 0 && item[0] != '#') {
-                            setenv(item.substr(0, eq).c_str(), item.substr(eq + 1).c_str(), 1);
+                            const std::string name = item.substr(0, eq);
+                            // The folders and files the app hands the game stay the app's.
+                            const auto endsWith = [&name](std::string_view tail) {
+                                return name.size() >= tail.size() && name.compare(name.size() - tail.size(), tail.size(), tail) == 0;
+                            };
+                            if (endsWith("_DIR") || endsWith("_FILE") || endsWith("_MARKER") || name == "BASARA_DVD_IMAGE" ||
+                                name == "BASARA_GPU_DRIVER" || name == "BASARA_TEXTURE_PACKS") {
+                                RT_LOG(RT_TAG_RUNTIME) << "env.txt: " << name << " left as the app set it" << std::endl;
+                                continue;
+                            }
+                            setenv(name.c_str(), item.substr(eq + 1).c_str(), 1);
                             RT_LOG(RT_TAG_RUNTIME) << "env.txt: " << item << std::endl;
                         }
                     }

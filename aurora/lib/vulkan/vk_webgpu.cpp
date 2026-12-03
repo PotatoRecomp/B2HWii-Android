@@ -956,7 +956,9 @@ struct WGPUDeviceImpl : Object {
   VkSemaphore timeline = VK_NULL_HANDLE;
   VkPipelineCache pipelineCache = VK_NULL_HANDLE;
   std::filesystem::path pipelineCachePath;
-  std::atomic<uint32_t> pipelinesSinceSave{0};
+  std::atomic<uint32_t> pipelinesSinceSave{0};  // pipelines built since the last save
+  std::mutex pipelineCacheSaveMutex;             // one save at a time (SavePipelineCache)
+  std::chrono::steady_clock::time_point pipelineCacheSavedAt{};
   VkPhysicalDeviceProperties props{};
   bool hasBC = false;
   bool hasAnisotropy = false;
@@ -2499,7 +2501,8 @@ VkShaderModule MakeModule(WGPUDeviceImpl* dev, const std::vector<uint32_t>& spir
   return module;
 }
 
-void SavePipelineCache(WGPUDeviceImpl* dev) {
+// With pipelineCacheSaveMutex held.
+void SavePipelineCacheLocked(WGPUDeviceImpl* dev) {
   if (dev == nullptr || dev->device == VK_NULL_HANDLE || dev->pipelineCache == VK_NULL_HANDLE) {
     return;
   }
@@ -2520,13 +2523,38 @@ void SavePipelineCache(WGPUDeviceImpl* dev) {
   std::filesystem::rename(tmp, dev->pipelineCachePath, ec);
 }
 
+void SavePipelineCache(WGPUDeviceImpl* dev) {
+  if (dev == nullptr) {
+    return;
+  }
+  std::lock_guard lock(dev->pipelineCacheSaveMutex);
+  // Nothing built since the last save (or the load): the file holds it all already, and leaving the
+  // screen would write the whole cache (tens of MB) again.
+  std::error_code ec;
+  if (dev->pipelinesSinceSave.load() == 0 && std::filesystem::exists(dev->pipelineCachePath, ec)) {
+    return;
+  }
+  SavePipelineCacheLocked(dev);
+  dev->pipelinesSinceSave.store(0);
+  dev->pipelineCacheSavedAt = std::chrono::steady_clock::now();
+}
+
+// Persists the driver's pipeline cache now and then, not only at shutdown, so a crash keeps it: after
+// 64 builds, at most every 30 s, by one thread. Before, whichever pipeline worker crossed the count saved
+// all of it, several at once into the same .tmp file (SB3Utage, same renderer: about 12 GB written
+// during a full shader build, and the game's own saves held up behind it).
 void NotePipelineCreated(WGPUDeviceImpl* dev) {
-  // Persist the driver's pipeline cache now and then, not only at shutdown, so a crash keeps it.
   if (dev->pipelinesSinceSave.fetch_add(1) + 1 < 64) {
     return;
   }
+  std::unique_lock lock(dev->pipelineCacheSaveMutex, std::try_to_lock);
+  const auto now = std::chrono::steady_clock::now();
+  if (!lock.owns_lock() || now - dev->pipelineCacheSavedAt < std::chrono::seconds(30)) {
+    return;
+  }
   dev->pipelinesSinceSave.store(0);
-  SavePipelineCache(dev);
+  dev->pipelineCacheSavedAt = now;
+  SavePipelineCacheLocked(dev);
 }
 
 std::filesystem::path PipelineCachePath() {
@@ -3156,6 +3184,11 @@ WGPUDeviceImpl* CreateDevice() {
 #endif
 
   dev->pipelineCachePath = PipelineCachePath();
+  {
+    // A save cut off when the process ended (SavePipelineCacheLocked writes .tmp, then renames).
+    std::error_code ec;
+    std::filesystem::remove(dev->pipelineCachePath.string() + ".tmp", ec);
+  }
   std::vector<char> cacheData;
   if (std::ifstream in{dev->pipelineCachePath, std::ios::binary | std::ios::ate}) {
     cacheData.resize(static_cast<size_t>(in.tellg()));

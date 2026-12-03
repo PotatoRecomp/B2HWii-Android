@@ -1198,19 +1198,34 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
         s_lastPacedRetraceCount = g_vi.retraceCount;
     }
     // The work this frame took: from the previous frame's end to this present, minus the scheduler's
-    // idle waits (the game waiting for the retrace or a sleep).
+    // idle waits (the game waiting for the retrace or a sleep), per game step: with a skipped draw (the
+    // 30 FPS Lock, Frameskip) a presented frame holds two steps, and reported whole against the
+    // session's 16.7 ms target it asked for a boost the game did not need. BASARA_CPU_BOOST_PER_STEP=0:
+    // the whole frame, as before.
     if (presentedXfb) {
         static Clock::time_point s_boostLastEnd{};
         static uint64_t s_boostLastIdle = 0;
+        static uint32_t s_boostLastRetrace = 0;
         const uint64_t idle = g_schedulerIdleNanos.load(std::memory_order_relaxed);
+        uint32_t retrace = 0;
+        {
+            std::lock_guard<std::mutex> lock(g_viMutex);
+            retrace = g_vi.retraceCount;
+        }
         if (s_boostLastEnd != Clock::time_point{}) {
             const int64_t span =
                 std::chrono::duration_cast<std::chrono::nanoseconds>(paceStart - s_boostLastEnd).count();
             const int64_t work = span - static_cast<int64_t>(idle - s_boostLastIdle);
-            CpuBoost::ReportFrameWork(work > 0 ? static_cast<uint64_t>(work) : 0);
+            static const bool s_perStep = [] {
+                const char* v = std::getenv("BASARA_CPU_BOOST_PER_STEP");
+                return v == nullptr || v[0] != '0';
+            }();
+            const uint32_t steps = s_perStep ? std::clamp<uint32_t>(retrace - s_boostLastRetrace, 1u, 4u) : 1u;
+            CpuBoost::ReportFrameWork(work > 0 ? static_cast<uint64_t>(work) / steps : 0);
         }
         s_boostLastEnd = Clock::now();
         s_boostLastIdle = idle;
+        s_boostLastRetrace = retrace;
     }
     // Always on: a frame that took over 20 ms (a dropped frame at 60) goes to the log with where the
     // time went, so a report of drops on someone's machine comes with its cause. At most 30 a minute.

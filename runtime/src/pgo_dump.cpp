@@ -2,10 +2,15 @@
 // Android, so the profile runtime's atexit dump never runs. A background thread writes the
 // counters every BASARA_PGO_DUMP seconds (30 by default) to <log or data dir>/libmain.profraw;
 // the counters are cumulative, so the last write holds the whole session.
+// The profile runtime merges a write into the file already there (-fprofile-generate's default name
+// has %m), which added the whole session again at every dump: a run of 47 dumps counted its first
+// minutes 47 times and its last ones once. Each dump goes to a fresh file, renamed over the last, so
+// libmain.profraw is always one complete write that can be pulled at any time.
 #if defined(MKW_PGO_GENERATE)
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <thread>
@@ -32,12 +37,16 @@ struct PgoDumper {
                 std::this_thread::sleep_for(std::chrono::seconds(1));
             }
             static std::string path = std::string(dir ? dir : "/data/local/tmp") + "/libmain.profraw";
-            __llvm_profile_set_filename(path.c_str());
+            static std::string temp = path + ".tmp";
+            __llvm_profile_set_filename(temp.c_str());
             int seconds = 30;
             if (const char* v = std::getenv("BASARA_PGO_DUMP")) seconds = std::max(5, std::atoi(v));
             for (;;) {
                 std::this_thread::sleep_for(std::chrono::seconds(seconds));
-                __llvm_profile_write_file();
+                std::remove(temp.c_str());
+                if (__llvm_profile_write_file() == 0) {
+                    std::rename(temp.c_str(), path.c_str());
+                }
             }
         }).detach();
     }

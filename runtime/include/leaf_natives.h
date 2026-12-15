@@ -15,12 +15,16 @@
 // BASARA_LEAF_NATIVES=0 sends them back through the registry.
 // Basara's own additions, from the PGO profile of 2026-12-15: OSDisableInterrupts (59 million calls
 // through the registry; it flips the interrupt flag and the current OSContext's mode bit and never
-// switches threads, unlike OSRestoreInterrupts, which services pending interrupts and stays out),
+// switches threads, unlike OSRestoreInterrupts, which services pending interrupts: see below),
 // and three that take the context: BasaraAngleWrap_HLE_802bf564 (hle/basara_angle.cpp, 42 million
 // calls; reads f1, writes f0-f3), Memcpy_HLE_80004338 (hle/c_string.cpp; also sets the scratch
 // registers the guest's loop leaves: r0, r4-r6, cr0, XER[CA]) and Sqrt_HLE_803952ec (hle/c_math.cpp;
 // reads and writes f1, and runs the translated sqrt, translated code that only computes, for the
-// inputs it leaves to the guest).
+// inputs it leaves to the guest). Then OSRestoreInterrupts (59 million calls): the flag and mode bit
+// here, and on the few calls that pump retraces, alarms and audio, the registry path's guard and
+// scope around the pump (OS__RestoreInterrupts_Leaf_8035ff64, hle/os/os_interrupt.cpp); and OSGetTime
+// (9 million calls; it reads the time base into r3/r4). Basara has no preemption at either (SB3Utage
+// added it in 0fc74c6, the reason they stay out there).
 // From the GX-thread round (2026-12-15 POCO F4 profile, calls through the registry a frame):
 // GXGetProjectionv (417) and GXGetViewportv (60), which copy the HLE's projection and viewport into
 // the caller's array, and GXLoadNrmMtxImm (GXLoadPosMtxImm's twin for the normal matrix).
@@ -81,6 +85,8 @@ void BasaraAngleWrap_HLE_802bf564(CpuContext*);
 void GX__GetProjectionv_801730cc(uint32_t);
 void GX__GetViewportv_801733e0(uint32_t);
 void GX__LoadNrmMtxImm_80173188(uint32_t, uint32_t);
+void OS__RestoreInterrupts_Leaf_8035ff64(CpuContext*);
+void OS__GetTime_HLE(CpuContext*);
 }
 
 #define MKW_GUARD_FREE_NATIVE(addr, invoke)                       \
@@ -90,6 +96,7 @@ void GX__LoadNrmMtxImm_80173188(uint32_t, uint32_t);
         static inline void Invoke(CpuContext* c) { invoke }       \
     };
 
+MKW_GUARD_FREE_NATIVE(8035FF64, OS__RestoreInterrupts_Leaf_8035ff64(c);)  // 798 call sites
 MKW_GUARD_FREE_NATIVE(8035FF3C, c->gpr[3] = static_cast<uint32_t>(OS__DisableInterrupts_801a65ac());)  // 648 call sites
 MKW_GUARD_FREE_NATIVE(80004338, Memcpy_HLE_80004338(c);)  // 528 call sites
 MKW_GUARD_FREE_NATIVE(802BF564, BasaraAngleWrap_HLE_802bf564(c);)  // 351 call sites
@@ -101,6 +108,7 @@ MKW_GUARD_FREE_NATIVE(8035BE50, DCInvalidateRange_801a1600(static_cast<uint32_t>
 MKW_GUARD_FREE_NATIVE(80380C78, GX__ClearVtxDesc_8016dc34();)  // 38 call sites
 MKW_GUARD_FREE_NATIVE(803810E0, GX__SetTexCoordGen2_8016e37c(static_cast<uint32_t>(c->gpr[3]), static_cast<uint32_t>(c->gpr[4]), static_cast<uint32_t>(c->gpr[5]), static_cast<uint32_t>(c->gpr[6]), static_cast<uint32_t>(c->gpr[7]), static_cast<uint32_t>(c->gpr[8]));)  // 38 call sites
 MKW_GUARD_FREE_NATIVE(803952EC, Sqrt_HLE_803952ec(c);)  // 38 call sites
+MKW_GUARD_FREE_NATIVE(80363BF0, OS__GetTime_HLE(c);)  // 38 call sites
 MKW_GUARD_FREE_NATIVE(803835F8, GX__LoadTexObj_80170f2c(static_cast<uint32_t>(c->gpr[3]), static_cast<uint32_t>(c->gpr[4]));)  // 34 call sites
 MKW_GUARD_FREE_NATIVE(80381090, GX__SetArray_8016e32c(static_cast<uint32_t>(c->gpr[3]), static_cast<uint32_t>(c->gpr[4]), static_cast<uint32_t>(c->gpr[5]));)  // 33 call sites
 MKW_GUARD_FREE_NATIVE(80381308, GX__SetNumTexGens_8016e5a4(static_cast<uint32_t>(c->gpr[3]));)  // 32 call sites

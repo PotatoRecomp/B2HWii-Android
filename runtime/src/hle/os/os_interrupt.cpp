@@ -60,23 +60,29 @@ thread_local bool g_inEnablePump = false;
 thread_local std::chrono::steady_clock::time_point g_nextEnablePump{};
 thread_local uint32_t g_enablePumpCalls = 0;
 
-void ServicePendingInterruptsOnEnable()
+// The checks in front of the pump: true when it is due now (the call count and the clock), with the
+// next pump time taken. Most calls end here, as a leaf (OS__RestoreInterrupts_Leaf_8035ff64).
+bool EnablePumpDue()
 {
     if (g_inEnablePump || DetClock::Enabled() || !Fiber::GuestFiberManager::IsInitialized() ||
         ::Memory::Read32(kSchedulerIdleFlagAddr) != 0) {
-        return;
+        return false;
     }
     // Battles call OSRestoreInterrupts tens of thousands of times a frame; a clock read on each was
     // several percent of the frame on a phone. A polling loop still reaches the clock within 16 calls.
     if ((++g_enablePumpCalls & 15u) != 0) {
-        return;
+        return false;
     }
     const auto now = std::chrono::steady_clock::now();
     if (now < g_nextEnablePump) {
-        return;
+        return false;
     }
     g_nextEnablePump = now + std::chrono::milliseconds(1);
+    return true;
+}
 
+void RunEnablePump()
+{
     g_inEnablePump = true;
     try {
         VI_HLE_ProcessRetracesDeferred(8);
@@ -89,6 +95,13 @@ void ServicePendingInterruptsOnEnable()
         throw;
     }
     g_inEnablePump = false;
+}
+
+void ServicePendingInterruptsOnEnable()
+{
+    if (EnablePumpDue()) {
+        RunEnablePump();
+    }
 }
 } // namespace
 
@@ -115,6 +128,29 @@ extern "C" int32_t OS__RestoreInterrupts_Guest_8035ff64(int32_t level)
         ServicePendingInterruptsOnEnable();
     }
     return previous;
+}
+
+// The same call for translated callers without the registry (leaf_natives.h): OSRestoreInterrupts sets a
+// flag and the context's mode bit, as OSDisableInterrupts does, and only the pump runs guest callbacks
+// (on a copy of the registers, thread switches deferred). When the pump is due, it runs inside what the
+// registry path puts around a native: the r14-r31 guard, the context scope, the address for the crash
+// report (natives have no FPR guard): at most every 16th call and once a millisecond. 59 million calls in
+// the PGO profile of 2026-12-15. A preemption point here (SB3Utage 0fc74c6) would belong in EnablePumpDue.
+extern "C" void OS__RestoreInterrupts_Leaf_8035ff64(CpuContext* ctx)
+{
+    const int32_t level = static_cast<int32_t>(ctx->gpr[3]);
+    const int32_t previous = OS__RestoreInterrupts_801a65d4(level);
+    if (level != 0 && EnablePumpDue()) [[unlikely]] {
+        RecompMod::ScopedTranslatedExecutionAddress translatedExecution(0x8035FF64u);
+        PpcNonvolatileGprGuard gprGuard(ctx);
+        if (TryGetCpuContext() != ctx) {
+            CpuContextScope scope(ctx);
+            RunEnablePump();
+        } else {
+            RunEnablePump();
+        }
+    }
+    ctx->gpr[3] = static_cast<uint32_t>(previous);
 }
 
 extern "C" int32_t OS__EnableInterrupts_801a65c0()

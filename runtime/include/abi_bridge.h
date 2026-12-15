@@ -19,7 +19,30 @@
 #include <tuple>
 #include <type_traits>
 
+// Translated shards (MKW_TRANSLATED_TU, set by the build for their targets) call other translated
+// code through their own copies of the dispatch entry points below, which skip the thread-local
+// context check and the thread-local memo: translated code always runs inside the scope of the
+// context it is given, and libmain is dlopen'ed, so every thread-local access is a call into the
+// dynamic TLS resolver (three a bctrl before 1.0.7). The copies live in an inline namespace, so
+// their names differ and the linker can never hand one to a runtime caller, which keeps the checked
+// path (nand callbacks, fiber entries and the like call in without a scope of their own).
+// MKW_FAST_INDIRECT=0 compiles the checked path into the shards as well, for an A/B pair.
+#ifndef MKW_FAST_INDIRECT
+#define MKW_FAST_INDIRECT 1
+#endif
+#if defined(MKW_TRANSLATED_TU) && MKW_FAST_INDIRECT
+#define MKW_TRANSLATED_FAST_DISPATCH 1
+#define MKW_TRANSLATED_DISPATCH_BEGIN inline namespace mkw_translated_dispatch {
+#define MKW_TRANSLATED_DISPATCH_END }
+#else
+#define MKW_TRANSLATED_FAST_DISPATCH 0
+#define MKW_TRANSLATED_DISPATCH_BEGIN
+#define MKW_TRANSLATED_DISPATCH_END
+#endif
+
+MKW_TRANSLATED_DISPATCH_BEGIN
 inline void InvokeIndirectCpu(uint32_t target, CpuContext* ctx);
+MKW_TRANSLATED_DISPATCH_END
 
 // Some game-facing runtime options alter arguments at well-defined ABI
 // boundaries. Keep this independent of the dispatch mechanism: generated
@@ -161,6 +184,15 @@ inline const RawDispatchRecord* FindStaticIndirectDispatchEntry(
 }
 
 void RegisterStaticIndirectDispatchTable(const StaticIndirectDispatchTable* table);
+// FindStaticIndirectDispatchEntry through the rank bitmap InitializeIndirectDispatchFastPaths builds
+// (indirect_dispatch_fast.cpp): one block load, a popcount and the entry, where the search reads a
+// page descriptor and then about ten entries 24 bytes apart, a likely cache miss each. The same
+// answer for every address; the search itself without the bitmap (BASARA_DISPATCH_EXACT=0) or for
+// another table.
+const RawDispatchRecord* FindStaticIndirectDispatchEntryFast(const StaticIndirectDispatchTable* table,
+                                                             uint32_t address) noexcept;
+// Called by Finalize with the generated table (or null), before the registry is published.
+void InitializeIndirectDispatchFastPaths(const StaticIndirectDispatchTable* table);
 inline std::atomic<const StaticIndirectDispatchTable*> g_publishedStaticIndirectDispatchTable{nullptr};
 
 class StaticIndirectDispatchTableRegistrar {
@@ -324,7 +356,39 @@ struct KnownTypedNativeCpuCall {
     static constexpr bool kAvailable = false;
 };
 
+// Natives that read and write only volatile registers of the context they are given (r0, r3-r12, f0-f13,
+// cr0/1/5-7, xer, ctr), never call guest code and never look up the current context: InvokeDirectCpu
+// calls them straight, without the non-volatile register guards or the context scope (those cost more
+// than such a small function). Basara has none yet (SB3Utage's one, __cvt_sll_dbl, has no Basara
+// counterpart); a specialization gives `static constexpr bool kAvailable = true` and an Entry.
+template <uint32_t Target>
+struct KnownLeafNativeCpuCall {
+    static constexpr bool kAvailable = false;
+};
+
+// Typed natives on the same terms, listed in leaf_natives.h (which ones and why); unlike the trait
+// above, BASARA_LEAF_NATIVES=0 sends them back through the registry at run time, for an A/B.
+template <uint32_t Target>
+struct KnownGuardFreeNativeCpuCall {
+    static constexpr bool kAvailable = false;
+};
+// -1 until the first such call reads BASARA_LEAF_NATIVES (leaf_natives.cpp), then 1 on, 0 off.
+#if defined(__ELF__)
+__attribute__((visibility("hidden")))
+#endif
+inline std::atomic<int8_t> g_guardFreeNatives{-1};
+MKW_PPC_COLD bool GuardFreeNativesInit() noexcept;
+inline bool GuardFreeNativesOn() noexcept {
+    const int8_t on = g_guardFreeNatives.load(std::memory_order_relaxed);
+    return on > 0 || (on < 0 && GuardFreeNativesInit());
+}
+#include "leaf_natives.h"
+
+// The native call catalog, keyed to Basara's GX addresses. MKW_NO_NATIVE_CPU_CALL_CATALOG leaves it
+// out (every such call then takes the registry path), for an A/B.
+#if !defined(MKW_NO_NATIVE_CPU_CALL_CATALOG)
 #include "native_cpu_calls.inc"
+#endif
 
 // Direct-mapped thread-local memo in front of the sorted registry lookup every bctrl performs;
 // a miss just re-runs the sorted lookup. 512 entries (12 KiB) covers the per-frame indirect
@@ -349,6 +413,31 @@ struct IndirectRawDispatchMemoEntry {
 };
 inline thread_local IndirectRawDispatchMemoEntry
     g_indirectRawDispatchMemo[kIndirectDispatchCacheEntries]{};
+
+// The translated code's memo (MKW_TRANSLATED_FAST_DISPATCH): one for the process instead of one a
+// thread, so reaching it costs no TLS call. An entry packs {guest address, index in the generated
+// table} into one 64-bit word, loaded and stored whole (relaxed), so a reader on any thread sees a
+// whole entry or an older one, checks it by its address and indexes an immutable table: never a
+// torn or wrong target. Only generated-table entries are memoized; an empty entry reads as address
+// 0, which never is one. 4096 entries, 32 KiB; a power of two, as the slot is the hash's top bits.
+inline constexpr unsigned kTranslatedIndirectMemoBits = 12;
+inline constexpr size_t kTranslatedIndirectMemoEntries = size_t{1} << kTranslatedIndirectMemoBits;
+inline constexpr uint32_t TranslatedIndirectMemoSlot(uint32_t address) noexcept {
+    return ((address >> 2) * 2654435761u) >> (32 - kTranslatedIndirectMemoBits);
+}
+// Hidden, so the stub reaches both with no GOT load in front.
+#if defined(__ELF__)
+__attribute__((visibility("hidden")))
+#endif
+extern std::atomic<uint64_t> g_translatedIndirectMemo[kTranslatedIndirectMemoEntries];
+// The generated table's entries, which the memo's indexes refer to (set before Finalize publishes).
+#if defined(__ELF__)
+__attribute__((visibility("hidden")))
+#endif
+extern const RawDispatchRecord* g_translatedIndirectEntries;
+// The memo missed (or BASARA_DISPATCH_CHECK=1 bypasses it): resolve, memoize and call, or hand any
+// target that is not a generated-table entry to the runtime's checked InvokeIndirectCpu/Jump.
+MKW_PPC_COLD void InvokeIndirectFromTranslatedMiss(uint32_t target, CpuContext* ctx, bool jump);
 
 class TranslatedFunctionRegistry {
 public:
@@ -402,14 +491,35 @@ public:
     static void SetRuntimeRedirect(const RawDispatchRecord* record) noexcept {
         if (runtimeRedirectCount_ < kMaxRuntimeRedirects) {
             runtimeRedirects_[runtimeRedirectCount_++] = record;
+            // The translated code's memo is shared, so an entry made before the redirect is dropped
+            // here; its miss path checks the redirects first as well.
+            g_translatedIndirectMemo[TranslatedIndirectMemoSlot(record->address)].store(
+                0, std::memory_order_relaxed);
         }
     }
+
+    // Indirect calls and jumps that missed the memo since start (the BASARA_LOG_FPS dispatch line).
+    static uint64_t RawDispatchMissCount() noexcept {
+        return rawDispatchMisses_.load(std::memory_order_relaxed);
+    }
+
+    // The generated-table index an indirect call to `address` goes to, for the translated code's
+    // shared memo: the entry FindRawByAddressPtr returns when that is a generated-table entry, else
+    // kNoGeneratedIndirectIndex (a runtime redirect, a native or registry-only target, a missing one,
+    // or a lookup before Finalize). Counted as a memo miss. In indirect_dispatch_fast.cpp.
+    static constexpr uint32_t kNoGeneratedIndirectIndex = UINT32_MAX;
+    static uint32_t ResolveGeneratedIndirectIndex(uint32_t address) noexcept;
 
 private:
     // Memo miss: resolve against the header-inline generated table first; only dynamically
     // registered records or a not-yet-published table fall through to the slow path.
     static MKW_PPC_NO_INLINE MKW_PPC_COLD const RawDispatchRecord* FindRawByAddressPtrMiss(
         uint32_t address, IndirectRawDispatchMemoEntry& cached) {
+        // Counted here and not on the inline hit path, which every bctrl runs. A load and a store,
+        // not an atomic add (a call on the A53): guest code runs on one thread, and a count lost to
+        // a rare miss elsewhere only blurs a statistic.
+        rawDispatchMisses_.store(rawDispatchMisses_.load(std::memory_order_relaxed) + 1,
+                                 std::memory_order_relaxed);
         const RawDispatchRecord* record = nullptr;
         for (size_t i = 0; i < runtimeRedirectCount_; ++i) {
             if (runtimeRedirects_[i]->address == address) {
@@ -419,7 +529,7 @@ private:
         }
         if (const auto* table =
                 g_publishedStaticIndirectDispatchTable.load(std::memory_order_acquire)) {
-            record = FindStaticIndirectDispatchEntry(table, address);
+            record = FindStaticIndirectDispatchEntryFast(table, address);
         }
         if (record == nullptr) {
             record = FindRawByAddressPtrSlow(address);
@@ -438,6 +548,7 @@ private:
     static constexpr size_t kMaxRuntimeRedirects = 4;
     inline static const RawDispatchRecord* runtimeRedirects_[kMaxRuntimeRedirects]{};
     inline static size_t runtimeRedirectCount_ = 0;
+    inline static std::atomic<uint64_t> rawDispatchMisses_{0};
 };
 
 // Cold, profile-owned registration data is emitted in compact table shards.
@@ -586,11 +697,38 @@ inline bool IsBaseTranslatedCpuTargetActive() {
     return active;
 }
 
+MKW_TRANSLATED_DISPATCH_BEGIN
+
+#if MKW_TRANSLATED_FAST_DISPATCH
+// InvokeDirectCpu of translated code to a statically bound translated callee (one with a trait: a
+// measured FPR writer): the FPR guard and the call. DispatchKnownTranslatedCpuTargetStatic's
+// context check is always true for a translated caller, and cost a TLS call at each such site.
+template <uint32_t Target>
+inline void DispatchKnownTranslatedCpuTargetFromTranslated(CpuContext* cpu) {
+    if constexpr (KnownTranslatedCpuCall<Target>::kNonvolatileFprWriteMask == 0) {
+        KnownTranslatedCpuCall<Target>::Entry(cpu);
+    } else {
+        PpcNonvolatileFprGuard fprGuard(cpu, KnownTranslatedCpuCall<Target>::kNonvolatileFprWriteMask);
+        KnownTranslatedCpuCall<Target>::Entry(cpu);
+    }
+}
+#endif
+
 template <uint32_t Target>
 inline void InvokeDirectCpu(CpuContext* ctx) {
     static_assert(Target != 0, "InvokeDirectCpu cannot target address 0");
     CpuContext* cpu = ctx ? ctx : &GetPersistentCpuContext();
     ApplyRuntimeCallOptions(Target, cpu);
+    if constexpr (KnownLeafNativeCpuCall<Target>::kAvailable) {
+        KnownLeafNativeCpuCall<Target>::Entry(cpu);
+        return;
+    }
+    if constexpr (KnownGuardFreeNativeCpuCall<Target>::kAvailable) {
+        if (GuardFreeNativesOn()) {
+            KnownGuardFreeNativeCpuCall<Target>::Invoke(cpu);
+            return;
+        }
+    }
     if constexpr (KnownNativeCpuCall<Target>::kAvailable) {
         const auto invokeKnownNative = [&]() {
             PpcNonvolatileGprGuard gprGuard(cpu);
@@ -622,7 +760,11 @@ inline void InvokeDirectCpu(CpuContext* ctx) {
     }
 
     if constexpr (KnownTranslatedCpuCall<Target>::kAvailable) {
+#if MKW_TRANSLATED_FAST_DISPATCH
+        DispatchKnownTranslatedCpuTargetFromTranslated<Target>(cpu);
+#else
         DispatchKnownTranslatedCpuTargetStatic<Target>(cpu);
+#endif
         return;
     }
 
@@ -634,6 +776,60 @@ inline void InvokeDirectCpu(CpuContext* ctx) {
     ReportMissingCpuTarget(Target, cpu);
 }
 
+#if MKW_TRANSLATED_FAST_DISPATCH
+// A memoized target whose record keeps nonvolatile registers (a measured FPR writer's mask, a
+// native's GPRs): the guards need a stack frame, so they stay out of the stub.
+MKW_PPC_NO_INLINE inline void InvokeRawRecordFromTranslated(const RawDispatchRecord& record, CpuContext* ctx) {
+    PpcNonvolatileGprGuard gprGuard(ctx, record.preserveNonvolatileGprs);
+    PpcNonvolatileFprGuard fprGuard(ctx, record.nonvolatileFprWriteMask);
+    record.entry(ctx);
+}
+
+// A hit in the shared memo: a load, a compare and the call, a tail call when no guard is needed.
+// ctx->pc takes the target for the crash and fault reports, in place of the thread-local
+// ScopedTranslatedExecutionAddress of the checked path (nothing else reads either).
+template <bool kCall>
+MKW_PPC_FORCE_INLINE bool TryInvokeMemoizedIndirect(uint32_t target, CpuContext* ctx) {
+    const uint64_t memo =
+        g_translatedIndirectMemo[TranslatedIndirectMemoSlot(target)].load(std::memory_order_relaxed);
+    if (target == 0 || static_cast<uint32_t>(memo >> 32) != target) {
+        return false;
+    }
+    if constexpr (kCall) {
+        ApplyRuntimeCallOptions(target, ctx);
+    }
+    const RawDispatchRecord& record = g_translatedIndirectEntries[static_cast<uint32_t>(memo)];
+    ctx->pc = target;
+    if (record.nonvolatileFprWriteMask != 0 || record.preserveNonvolatileGprs) {
+        InvokeRawRecordFromTranslated(record, ctx);
+    } else {
+        record.entry(ctx);
+    }
+    return true;
+}
+
+// bctrl and bctr: one small stub each, out of line (a copy at each of the 25,000 sites would bloat
+// the largest functions), with everything but a memo hit in the cold miss path.
+MKW_PPC_NO_INLINE inline void InvokeIndirectFromTranslated(uint32_t target, CpuContext* ctx) {
+    if (!TryInvokeMemoizedIndirect<true>(target, ctx)) {
+        InvokeIndirectFromTranslatedMiss(target, ctx, false);
+    }
+}
+
+MKW_PPC_NO_INLINE inline void InvokeIndirectJumpFromTranslated(uint32_t target, CpuContext* ctx) {
+    if (!TryInvokeMemoizedIndirect<false>(target, ctx)) {
+        InvokeIndirectFromTranslatedMiss(target, ctx, true);
+    }
+}
+
+inline void InvokeIndirectJump(uint32_t target, CpuContext* ctx) {
+    InvokeIndirectJumpFromTranslated(target, ctx);
+}
+
+inline void InvokeIndirectCpu(uint32_t target, CpuContext* ctx) {
+    InvokeIndirectFromTranslated(target, ctx);
+}
+#else
 // Indirect jump (bctr without link) - used for switch tables.
 inline void InvokeIndirectJump(uint32_t target, CpuContext* ctx) {
     // Use the caller's context, not the persistent global context!
@@ -703,6 +899,9 @@ inline void InvokeIndirectCpu(uint32_t target, CpuContext* ctx) {
     }
     ReportMissingCpuTarget(target, cpu);
 }
+#endif
+
+MKW_TRANSLATED_DISPATCH_END
 
 template <typename Signature>
 class AbiTrampoline;

@@ -72,6 +72,10 @@ struct RuntimeUserConfig {
     std::optional<bool> cheatUnlockAll;
     std::optional<std::string> gamepadMap;  // [input] gamepad_map: VirtualRemote::SetGamepadMap
     std::optional<float> cheatCameraDistance;  // [cheats] camera_distance: 1 = the game's camera, up to 2 farther
+    // [cheats] top_camera_angle (degrees above the horizon, 0 = off) and top_camera_distance (metres, 10 battle units
+    // each): the top-down battle camera (hle/basara_topcam.cpp).
+    std::optional<int32_t> cheatTopCameraAngle;
+    std::optional<int32_t> cheatTopCameraDistance;
     std::optional<bool> showFps;
     std::optional<bool> spinningCoins;  // NSMBW: [video] spinning_coins, animated tiles
     std::optional<bool> frameGraph;     // NSMBW: [video] frame_graph, frame times under the FPS counter
@@ -643,6 +647,12 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.gamepadMap = FindConfigValue<std::string>(document, "input", "gamepad_map");
     if (auto value = FindConfigFloat(document, "cheats", "camera_distance"); value && *value >= 1.0f && *value <= 2.0f) {
         config.cheatCameraDistance = *value;
+    }
+    if (auto value = FindConfigInt(document, "cheats", "top_camera_angle"); value && *value >= 0 && *value < 90) {
+        config.cheatTopCameraAngle = *value;
+    }
+    if (auto value = FindConfigInt(document, "cheats", "top_camera_distance"); value && *value >= 0 && *value <= 100) {
+        config.cheatTopCameraDistance = *value;
     }
     if (auto value = FindConfigUint(document, "video", "disabled_post_processing_paths");
         value && (*value & ~0x10u) == 0) {
@@ -1288,6 +1298,8 @@ inline bool CheatInfiniteBasara() { return Get().cheatInfiniteBasara.value_or(fa
 inline bool CheatUnlockAll() { return Get().cheatUnlockAll.value_or(false); }
 inline std::string GamepadMap() { return Get().gamepadMap.value_or(std::string()); }
 inline float CheatCameraDistance() { return Get().cheatCameraDistance.value_or(1.0f); }
+inline int CheatTopCameraAngle() { return Get().cheatTopCameraAngle.value_or(0); }
+inline int CheatTopCameraDistance() { return Get().cheatTopCameraDistance.value_or(0); }
 
 inline int HdTextures() {
     return Get().hdTextures.value_or(0);

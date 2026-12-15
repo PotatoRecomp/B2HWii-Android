@@ -5,6 +5,7 @@
 #include "ppc_runtime.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
+#include "topcam.h"
 
 #include <algorithm>
 #include <atomic>
@@ -244,12 +245,14 @@ void BasaraCheats_BeforeShopRefresh(CpuContext* ctx) {
 // farther back: tan(fov'/2) = k * tan(fov/2). The eye itself stays where the game's camera collision
 // put it: moving it back (1.1) went into rising ground or walls, and the field vanished (Mali-G57 tester).
 // Culling follows the game's projection matrix, so the wider view culls correctly.
+// The top-down camera (hle/basara_topcam.cpp) takes the distance as its own (it pulls its eye back), so the
+// wider view gives way to it as it eases in.
 void BasaraCheats_BeforePerspective(CpuContext* ctx) {
-    const float k = Cheats::CameraDistance();
+    const uint32_t cam = ctx->gpr[31];
+    const float k = 1.0f + (Cheats::CameraDistance() - 1.0f) * (1.0f - TopCam::Blend(cam));
     if (k == 1.0f) {
         return;
     }
-    const uint32_t cam = ctx->gpr[31];
     if (ctx->gpr[3] != cam + 0xA2Cu) {
         return;  // not the main camera update's call (8004FF48)
     }

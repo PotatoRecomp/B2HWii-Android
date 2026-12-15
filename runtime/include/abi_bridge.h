@@ -5,6 +5,7 @@
 #include "game_graphics_options.h"
 #include "runtime_log.h"
 #include "cheats.h"
+#include "topcam.h"
 
 #include <array>
 #include <atomic>
@@ -58,7 +59,7 @@ inline void ApplyRuntimeCallOptions(uint32_t target, CpuContext* ctx) {
     }
 #else
     // Basara cheats (cheats.cpp). The target is a constant at every static call site, so these fold
-    // away everywhere else; indirect calls pay four compares.
+    // away everywhere else; indirect calls pay six compares.
     // The shop's purchase (0x80048B20) stores money - price, then refreshes the shop through 0x80158650.
     if (target == 0x80158650u) {
         BasaraCheats_BeforeShopRefresh(ctx);
@@ -75,9 +76,15 @@ inline void ApplyRuntimeCallOptions(uint32_t target, CpuContext* ctx) {
     if (target == 0x8022D4D8u) {
         BasaraCheats_BeforeGaugeCalc(ctx);
     }
-    // The cameras' MTXPerspective wrapper: camera distance widens the main camera's field of view.
+    // The cameras' lookAt wrapper: the top-down camera gives the main camera update's call another eye.
+    if (target == 0x802BF3ACu) {
+        BasaraTopCam_BeforeLookAt(ctx);
+    }
+    // The cameras' MTXPerspective wrapper: camera distance widens the main camera's field of view, and the
+    // top-down camera moves its near plane out (the cutaway).
     if (target == 0x802BF3F4u) {
         BasaraCheats_BeforePerspective(ctx);
+        BasaraTopCam_BeforePerspective(ctx);
     }
 #endif
 }

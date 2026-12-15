@@ -204,6 +204,10 @@ final class DeviceProfile {
             if (cores >= 3 || model >= 600) return 1f;              // G57 MC3, G68 MC4, G610/G615
             return model == 57 && cores <= 1 ? 0.75f : 1f;          // G57 MP1 (itel) vs MC2 (G99)
         }
+        // PowerVR B-Series (BXM-8-256): 0.75 here, so the Low-End preset renders at 1x of its 480 lines
+        // instead of 0.5x (240 lines). One drew plain battle scenes in 25-31 ms of GPU at 1707x960 (2x,
+        // 2026-12-15 tester log), about 3.2 times 1x's pixels; Rogue (GE8320) stays at 0.5x.
+        if (g.contains("powervr b-series") || g.contains("bxm")) return 0.75f;
         if (g.contains("mali-t") || g.contains("powervr") || g.contains("ge8")) return 0.5f;
         return 1f;
     }

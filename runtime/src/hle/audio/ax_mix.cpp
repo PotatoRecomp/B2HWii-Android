@@ -39,8 +39,8 @@ namespace {
 std::atomic<uint64_t> g_mixNanos{0}, g_mixWaitNanos{0};
 std::atomic<uint32_t> g_mixes{0};
 std::atomic<int> g_mixCpu{-1};
-// BASARA_LOG_FPS: mixed voice frames that came out as near-Nyquist noise, and the last such voice
-// (sample format << 48 | SRC ratio << 16 | rms).
+// BASARA_AUDIO_NOISE_DETECT=1: mixed voice frames that came out as near-Nyquist noise, and the last
+// such voice (sample format << 48 | SRC ratio << 16 | rms), for the fps log's "noisy voice frames".
 std::atomic<uint32_t> g_noisyVoiceFrames{0};
 std::atomic<uint64_t> g_noisyVoiceKind{0};
 
@@ -1150,7 +1150,9 @@ private:
             Resample(accel, pb, samples.data(), count, coeffs);
         }
         accel.Flush();
-        static const bool s_stats = std::getenv("BASARA_LOG_FPS") != nullptr;
+        // Its own switch: under BASARA_LOG_FPS it summed two energies in doubles over every mixed voice of
+        // every measured run.
+        static const bool s_stats = std::getenv("BASARA_AUDIO_NOISE_DETECT") != nullptr;
         if ((s_prefix && *s_prefix) || s_stats) {
             // Near-Nyquist detector: first-difference energy against signal energy (about 4x for a
             // signal at 16 kHz, well under 1 for normal audio). A loud voice above 2.5 is noise, as

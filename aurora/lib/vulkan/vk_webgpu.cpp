@@ -850,6 +850,7 @@ struct SlotTiming {
     uint32_t draws;
     uint32_t width;
     uint32_t height;
+    char label[24];  // the pass descriptor's label, cut short (the pass list line)
   };
   VkQueryPool pool = VK_NULL_HANDLE;
   uint32_t capacity = kQueries;
@@ -879,6 +880,12 @@ struct GpuTimingStats {
   double worstFrameMs = 0;
   double heaviestPassMs = 0;
   SlotTiming::Pass heaviestPass{};
+  // The passes of the frame being added up, and of the last presented one, with their times: every
+  // fifth log window names them in order (the "gpu passes" line).
+  std::vector<std::pair<SlotTiming::Pass, double>> framePasses;
+  std::vector<std::pair<SlotTiming::Pass, double>> lastFramePasses;
+  double lastFrameMs = 0;
+  uint64_t windows = 0;
   struct PipelineCost {
     double ms = 0;
     uint64_t draws = 0;
@@ -1699,6 +1706,9 @@ void AddGpuTiming(WGPUDeviceImpl* dev, SlotTiming& timing) {
       s.heaviestPassMs = passMs;
       s.heaviestPass = pass;
     }
+    if (s.framePasses.size() < 64) {
+      s.framePasses.emplace_back(pass, passMs);
+    }
   }
   for (const SlotTiming::Draw& draw : timing.draws) {
     const double drawMs = ms(draw.before, draw.after);
@@ -1721,6 +1731,9 @@ void AddGpuTiming(WGPUDeviceImpl* dev, SlotTiming& timing) {
     aurora::g_gpuFrames.fetch_add(1, std::memory_order_relaxed);
   }
   s.worstFrameMs = std::max(s.worstFrameMs, s.frameMs);
+  s.lastFrameMs = s.frameMs;
+  s.lastFramePasses.swap(s.framePasses);
+  s.framePasses.clear();
   s.frameMs = 0;
   const auto now = std::chrono::steady_clock::now();
   if (s.windowStart.time_since_epoch().count() == 0) {
@@ -1748,6 +1761,20 @@ void AddGpuTiming(WGPUDeviceImpl* dev, SlotTiming& timing) {
       s.busyMs / frames, s.worstFrameMs, s.passMs / frames, s.passes / frames, s.draws / frames,
       (s.busyMs - s.passMs) / frames, s.heaviestPassMs, s.heaviestPass.width, s.heaviestPass.height,
       s.heaviestPass.draws);
+  // Every fifth window (10 s), the last presented frame's passes in order, named by their labels
+  // ("Render pass N" are EFB passes, gfx/common.cpp; the snapshot, FSR/SGSR and presentation copy
+  // passes are aurora.cpp's and webgpu/fsr.cpp's), so the heaviest pass and the pass count can be
+  // matched to what draws them. Time between and around passes (copies, uploads) is not listed.
+  if (s.windows++ % 5 == 0 && !s.lastFramePasses.empty()) {
+    std::string list;
+    char item[96];
+    for (const auto& [pass, passMs] : s.lastFramePasses) {
+      std::snprintf(item, sizeof(item), "%s%s %ux%u %ud %.2f", list.empty() ? "" : "; ",
+                    pass.label[0] != '\0' ? pass.label : "?", pass.width, pass.height, pass.draws, passMs);
+      list += item;
+    }
+    Log("gpu passes, last frame %.2f ms: %s", s.lastFrameMs, list.c_str());
+  }
   if (!s.pipelines.empty()) {
     std::vector<std::pair<uint32_t, GpuTimingStats::PipelineCost>> costs(s.pipelines.begin(), s.pipelines.end());
     std::sort(costs.begin(), costs.end(), [](const auto& a, const auto& b) { return a.second.ms > b.second.ms; });
@@ -4870,6 +4897,12 @@ WGPURenderPassEncoder wgpuCommandEncoderBeginRenderPass(WGPUCommandEncoder encod
   encoder->AddRef();
   pass->cb = cb;
   pass->timed = {startQuery, 0, width, height};
+  if (startQuery != UINT32_MAX) {
+    const std::string_view label = ToView(descriptor->label);
+    const size_t n = std::min(label.size(), sizeof(pass->timed.label) - 1);
+    std::memcpy(pass->timed.label, label.data(), n);
+    pass->timed.label[n] = '\0';
+  }
   return pass;
 }
 

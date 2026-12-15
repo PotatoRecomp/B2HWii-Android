@@ -1,6 +1,7 @@
 #include <absl/container/flat_hash_set.h>
 #include <array>
 #include "command_processor.hpp"
+#include "fill2d.hpp"
 #include "gx_thread.hpp"
 
 #include "../gfx/common.hpp"
@@ -19,6 +20,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cstdlib>
 #include <chrono>
 #include <cmath>
@@ -460,8 +462,13 @@ static void apply_xf_viewport() {
 
 // NSMBW: the screen's aspect while the game's view is widened past 16:9 (0 = off). See below.
 std::atomic<float> g_widePerspectiveAspect{0.0f};
-// Basara: squeeze screen-sized 2D back to 16:9 while the picture fills a wider screen (see below).
-std::atomic<bool> g_fill2D{false};
+// Basara, Proportional HUD (Fill 2D): the picture's aspect on the screen (0 = off) and the shape the game drew its
+// 2D for, the whole 2D view's aspect on the console's TV (AuroraSetFill2DAspect). See below.
+std::atomic<float> g_fill2DScreen{0.0f};
+std::atomic<float> g_fill2DShape{4.0f / 3.0f};
+// The current projection is squeezed by Fill 2D (see fill2d_screen_layer), by this factor.
+static bool g_fill2DSqueezed = false;
+static float g_fill2DSqueeze = 1.0f;
 static const bool g_logOrtho = std::getenv("BASARA_LOG_ORTHO") != nullptr;
 
 static void apply_xf_projection() {
@@ -475,22 +482,38 @@ static void apply_xf_projection() {
   // the levels are drawn with; small orthographic views (render-to-texture work) are skipped.
   float widen = 1.0f;
   const float wide = g_widePerspectiveAspect.load(std::memory_order_relaxed);
+  const float fill2DScreen = g_fill2DScreen.load(std::memory_order_relaxed);
   if (wide > 0.0f && raw[0] != 0.0f && raw[2] != 0.0f) {
     const float aspect = raw[2] / raw[0];
     const bool screenSized = g_gxState.projType != GX_ORTHOGRAPHIC || 2.0f / raw[2] > 150.0f;
     // Basara: a 4:3-only game (it never reads IPL.AR); every camera is 4:3 and is widened the same way.
     const bool wideCamera = (aspect > 1.68f && aspect < 1.88f) || (aspect > 1.30f && aspect < 1.37f);
-    if (wideCamera && screenSized && aspect < wide) {
+    // Under Fill 2D an orthographic view is 2D, never a camera: the game's 608x456 one (80053FD8, used at
+    // 802BCCE4) has the 4:3 camera's aspect and was narrowed like one, so nothing drawn across it reached the
+    // screen's edges. Fill 2D squeezes it by the same factor and maps its wide draws to the edges. Without
+    // Fill 2D it is narrowed as before.
+    const bool ortho2D = g_gxState.projType == GX_ORTHOGRAPHIC && fill2DScreen > 0.0f;
+    if (wideCamera && screenSized && aspect < wide && !ortho2D) {
       widen = aspect / wide;
     }
   }
-  // Basara: its 2D (HUD, text, menus) is drawn with screen-sized orthographic views made for the
-  // Wii's anamorphic 16:9 (a 4:3-shaped view the TV stretched). Filling a screen wider than 16:9
-  // stretches it further; with Fill 2D on it is squeezed back to 16:9 around the centre instead.
-  if (wide > 0.0f && widen == 1.0f && g_fill2D.load(std::memory_order_relaxed) &&
-      g_gxState.projType == GX_ORTHOGRAPHIC && raw[0] != 0.0f && raw[2] != 0.0f && 2.0f / std::fabs(raw[2]) > 150.0f &&
-      wide > 16.0f / 9.0f + 0.01f) {
-    widen = (16.0f / 9.0f) / wide;
+  // Basara: its 2D (HUD, text, menus, movies) is drawn with screen-sized orthographic views over the whole
+  // 448x392 frame, made for a 4:3 TV. Not Utage's anamorphic 16:9: the game is 4:3 only, its cameras are 4:3
+  // (802BF3F4: aspect 10/7 with m11 x 448/480, the only MTXPerspective caller), and of its three 2D views
+  // (C_MTXOrtho in 80053DC4) 80053F78's is the frame's own 448x392 pixels, 80053EEC's a viewport's (the halves
+  // of a split screen) and 80053FD8's 608x456 around the middle, square units only on a 4:3 picture. On a 20:9
+  // phone stretched, the round disc of the gauge measured 175x102 px (1.72), where a 4:3 picture stretched to
+  // 20:9 gives 1.67 (an anamorphic 16:9 one 1.25). Filling a wider picture (Fill, and 16:9 too) stretches it;
+  // with Fill 2D on it is squeezed back around the centre to that shape instead (g_fill2DShape: the runtime's
+  // BASARA_FILL2D_ASPECT, 4:3 by default), and wide draws are mapped to the edges draw by draw
+  // (fill2d_screen_layer). The 1.0 test (BASARA_FILL_2D=1) squeezed to 16:9 with nothing reaching the edges.
+  g_fill2DSqueezed = false;
+  const float fill2DShape = g_fill2DShape.load(std::memory_order_relaxed);
+  if (fill2DScreen > fill2DShape + 0.01f && widen == 1.0f && g_gxState.projType == GX_ORTHOGRAPHIC &&
+      raw[0] != 0.0f && raw[2] != 0.0f && 2.0f / std::fabs(raw[2]) > 150.0f) {
+    widen = fill2DShape / fill2DScreen;
+    g_fill2DSqueezed = true;
+    g_fill2DSqueeze = widen;
   }
   if (g_logOrtho && g_gxState.projType == GX_ORTHOGRAPHIC) {
     static std::mutex s_lock;
@@ -2440,6 +2463,334 @@ static bool admit_draw(const CachedPipelineState& state, GXPrimitive prim, u16 c
   return gfx::staging_has_space(demand);
 }
 
+static float fill2d_read_comp(const u8* p, GXCompType type, bool le) noexcept {
+  const auto r16 = [&] { return static_cast<u16>(le ? p[0] | p[1] << 8 : p[0] << 8 | p[1]); };
+  switch (type) {
+  case GX_U8:
+    return p[0];
+  case GX_S8:
+    return static_cast<s8>(p[0]);
+  case GX_U16:
+    return r16();
+  case GX_S16:
+    return static_cast<s16>(r16());
+  default:
+    return std::bit_cast<float>(le ? u32{p[0]} | u32{p[1]} << 8 | u32{p[2]} << 16 | u32{p[3]} << 24
+                                   : u32{p[0]} << 24 | u32{p[1]} << 16 | u32{p[2]} << 8 | u32{p[3]});
+  }
+}
+
+// Basara, Fill 2D (Proportional HUD), ported from Utage 1.0.8.1: the HUD keeps its 4:3 shape in the middle of a
+// wider picture (the projection is squeezed, apply_xf_projection), while 2D across the game's width still reaches
+// the screen's edges: a cutscene's black bars, fades and wipes, the rows of the battle result screen, the message
+// band of a battle, menu backgrounds, EFB copies. Utage 1.0.7-dev14/15 picked such layers out draw by draw and
+// flickered wherever a draw crossed a threshold from one frame to the next; a draw's horizontal map follows its
+// extent continuously instead (fill2d::layer_map): a narrow draw (most of the HUD) stays squeezed, a wide one maps
+// its ends through fill2d::screen_x (squeezed in the middle, an edge band that reaches the screen's edge), and
+// widths in between blend the two, so a draw that grows or slides moves smoothly. A movie stays squeezed
+// (pillarboxed, not stretched). BASARA_FILL2D_EDGES=0 keeps all 2D squeezed.
+struct Fill2DMap {
+  bool on = false;
+  float scale = 1.0f;   // times the game's own horizontal clip x
+  float offset = 0.0f;  // added after
+  bool clip = false;    // a squeezed draw cut at the game's own side (Fill2DStretch)
+  bool layer = false;   // an orthographic draw under Fill 2D: the game's own scissor follows its map
+};
+
+// The game's |x| up to BASARA_FILL2D_INNER (0.92) stays squeezed; the band out to BASARA_FILL2D_EDGE (0.95)
+// stretches to the screen's edge (fill2d::screen_x). Utage's edge was 0.98 at first: its save screen's bars end
+// near 0.96 and stopped short of the edges (1.0.7-dev18.1).
+static float fill2d_inner() noexcept {
+  static const float inner = [] {
+    const char* v = std::getenv("BASARA_FILL2D_INNER");
+    const float f = v != nullptr ? static_cast<float>(std::atof(v)) : 0.0f;
+    return f >= 0.3f && f <= 0.97f ? f : 0.92f;
+  }();
+  return inner;
+}
+
+static float fill2d_edge() noexcept {
+  static const float edge = [] {
+    const float inner = fill2d_inner();
+    const char* v = std::getenv("BASARA_FILL2D_EDGE");
+    const float f = v != nullptr ? static_cast<float>(std::atof(v)) : 0.0f;
+    return f > inner + 0.01f && f <= 1.0f ? f : std::max(0.95f, inner + 0.02f);
+  }();
+  return edge;
+}
+
+// A squeezed draw reaching past this |x| is cut there (Fill2DMap::clip): squeezed, what the game parks or slides
+// past its side (the character select's panel, partly off the right edge) would show in the wide picture's sides,
+// where the Wii never drew it. Utage cuts at its edge band (0.95), where its loading screen left a picture edge.
+// B2H's HUD reaches further out: on a 20:9 phone stretched, the gauge's disc starts 62 px in (x = -0.948) and the
+// score ends near 0.95, so it is cut at the game's own side, where its frame ends. BASARA_FILL2D_CLIP (0.9 to 1.2).
+static float fill2d_clip() noexcept {
+  static const float clip = [] {
+    const char* v = std::getenv("BASARA_FILL2D_CLIP");
+    const float f = v != nullptr ? static_cast<float>(std::atof(v)) : 0.0f;
+    return f >= 0.9f && f <= 1.2f ? f : 1.0f;
+  }();
+  return clip;
+}
+
+// Basara (B2H): the sizes of the movie player's pictures (AuroraNoteMovieFrame: Sofdec's YUV converted to an RGBA8
+// texture, runtime basara_movie.cpp), packed width << 16 | height, 0 = none. The disc's movies (linkDt01.afs) are
+// 512x448, the PS2's full frame, and 128x96; the runtime notes those that fill the screen. Known by the converter's
+// size rather than a fixed one, as Utage knows Mobiclip's 640x352: B2H's texture size was never seen in a log.
+std::array<std::atomic<u32>, 2> g_movieSizes{};
+
+static bool fill2d_movie_texture(u32 width, u32 height) noexcept {
+  const u32 key = width << 16 | height;
+  return key != 0 && (g_movieSizes[0].load(std::memory_order_relaxed) == key ||
+                      g_movieSizes[1].load(std::memory_order_relaxed) == key);
+}
+
+// An orthographic draw's extent in the game's own clip space (its projection, before any Fill 2D map), or false
+// when its positions can't be read (an index past its array, an unusual position format).
+struct Ortho2DBounds {
+  float minX = 2.0f;
+  float maxX = -2.0f;
+  float minY = 2.0f;
+  float maxY = -2.0f;
+};
+
+static bool ortho_2d_bounds(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize, Ortho2DBounds& b) noexcept {
+  const auto& attr = g_gxState.vtxFmts[fmt].attrs[GX_VA_POS];
+  u32 compSize;
+  switch (attr.type) {
+  case GX_U8:
+  case GX_S8:
+    compSize = 1;
+    break;
+  case GX_U16:
+  case GX_S16:
+    compSize = 2;
+    break;
+  case GX_F32:
+    compSize = 4;
+    break;
+  default:
+    return false;
+  }
+  const u32 comps = attr.cnt == GX_POS_XYZ ? 3 : 2;
+  const float scale = attr.type == GX_F32 ? 1.0f : 1.0f / static_cast<float>(1u << attr.frac);
+  const u32 posDesc = g_gxState.vtxDesc[GX_VA_POS];
+  const u32 posOffset = matrix_index_prefix_size(fmt);
+  const bool pnIndexed = g_gxState.vtxDesc[GX_VA_PNMTXIDX] != GX_NONE;
+  const auto& array = g_gxState.arrays[GX_VA_POS];
+  const auto& raw = g_gxState.xfProjection;
+  for (u32 v = 0; v < vtxCount; ++v) {
+    const u8* vtx = vertices + v * vtxSize;
+    const u8* p = vtx + posOffset;
+    bool le = false;  // the vertex stream is big-endian
+    if (posDesc == GX_INDEX8 || posDesc == GX_INDEX16) {
+      const u32 idx = posDesc == GX_INDEX8 ? p[0] : (u32{p[0]} << 8 | p[1]);
+      const u32 at = idx * array.stride;
+      if (array.data == nullptr || at + comps * compSize > array.size) {
+        return false;
+      }
+      p = static_cast<const u8*>(array.data) + at;
+      le = array.le;
+    } else if (posDesc != GX_DIRECT) {
+      return false;
+    }
+    float c[3] = {0.0f, 0.0f, 0.0f};
+    for (u32 k = 0; k < comps; ++k) {
+      c[k] = fill2d_read_comp(p + k * compSize, attr.type, le) * scale;
+    }
+    const u32 slot = std::min<u32>(pnIndexed ? vtx[0] / 3u : g_gxState.currentPnMtx, MaxPnMtx - 1);
+    const auto& mtx = g_gxState.pnMtx[slot].pos;
+    const float x = raw[0] * (mtx.m0.m[0] * c[0] + mtx.m0.m[1] * c[1] + mtx.m0.m[2] * c[2] + mtx.m0.m[3]) + raw[1];
+    const float y = raw[2] * (mtx.m1.m[0] * c[0] + mtx.m1.m[1] * c[1] + mtx.m1.m[2] * c[2] + mtx.m1.m[3]) + raw[3];
+    b.minX = std::min(b.minX, x);
+    b.maxX = std::max(b.maxX, x);
+    b.minY = std::min(b.minY, y);
+    b.maxY = std::max(b.maxY, y);
+  }
+  return true;
+}
+
+// Utage's Hor+ screen planes (perspective quads sized to the game's view, mapped like wide 2D) are not ported: B2H
+// widens its cameras at the source (the runtime writes the game's own aspect constant), so the game sizes such
+// quads to the wide view itself, and aurora never widens a B2H camera (g_widePerspectiveAspect equals its aspect).
+static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept {
+  if (!g_fill2DSqueezed || g_gxState.projType != GX_ORTHOGRAPHIC || vtxCount < 3 || vtxCount > 1024) LIKELY {
+    return {};
+  }
+  static const bool off = [] {
+    const char* v = std::getenv("BASARA_FILL2D_EDGES");
+    return v != nullptr && *v == '0';
+  }();
+  if (off) {
+    return {};
+  }
+  // The textures the TEV stages read (one left bound and never read counts for nothing).
+  u32 texW = 0;
+  u32 texH = 0;
+  bool usesTexture = false;
+  bool efbCopy = false;
+  bool movie = false;
+  for (u32 i = 0; i < g_gxState.numTevStages && i < MaxTevStages; ++i) {
+    const auto& stage = g_gxState.tevStages[i];
+    if (stage.texMapId >= GX_MAX_TEXMAP || !tev_stage_combiner_uses_texture(stage)) {
+      continue;
+    }
+    if (const auto& tex = get_texture(stage.texMapId)) {
+      usesTexture = true;
+      const u32 w = tex.texObj.width();
+      const u32 h = tex.texObj.height();
+      texW = std::max(texW, w);
+      texH = std::max(texH, h);
+      const u32 f = tex.texObj.format();
+      const bool copy = (f >= 0x10 && f <= 0x3F) || g_gxState.copyTextures.contains(tex.texObj.data);
+      efbCopy = efbCopy || copy;
+      movie = movie || (!copy && fill2d_movie_texture(w, h));
+    }
+  }
+  Ortho2DBounds bounds;
+  if (!ortho_2d_bounds(fmt, vertices, vtxCount, vtxSize, bounds)) {
+    return {};
+  }
+  const float minX = bounds.minX;
+  const float maxX = bounds.maxX;
+  const float minY = bounds.minY;
+  const float maxY = bounds.maxY;
+  // fill2d::layer_map has the rules, from Utage's screens: a narrow draw keeps the squeeze wherever it is, so the
+  // pieces of a gauge or a portrait frame stay together; a draw across most of the game's width (1.0 to 1.7 of
+  // its 2.0, blended) maps its two ends; so does a screen-high one (a wipe's panel or a brush strip: squeezed while
+  // the black quads beside them were mapped, they tore at the sides), and a half band from the game's side to its
+  // very middle (Utage's save screen and help bar are drawn as halves and stopped at the game's edges). A piece
+  // sliding past the middle is not a half: one Utage's HUD slides in passed within 0.006..0.045 of it and jumped
+  // between stretched and squeezed (a Poco on 1.0.7-dev18.4). An end past the game's side is taken at the side:
+  // mapped through its own far end, a long piece reaching past it pulled its hidden part into view. Not mapped: a
+  // movie, known by its texture size alone (the 1.0.7-dev14/15 rule also took any draw with 3+ TEV stages that was
+  // not a known EFB copy, and an ultimate's screen effect switched between movie and layer), nor a strip that
+  // decodes far outside the screen. A squeezed draw past the game's side is cut there (fill2d_clip).
+  // B2H: a draw of an EFB copy is drawn as the game drew it, never squeezed. Its screen effects (8034F000..
+  // 80352000) blur through the frame's top-left corner: the whole 448x392 frame is copied to 224x196, drawn
+  // back into the corner and that corner copied to 112x98, and so on (GXSetTexCopySrc(0, 0, w, h) at 80346180).
+  // Squeezed toward the middle, a 112x98 piece left the corner the next copy takes. Utage squeezes a narrow one
+  // and maps a wide one to the edges, which for a copy across the frame comes to the same as unsqueezed.
+  // BASARA_FILL2D_COPIES=0 treats copies as Utage does, BASARA_FILL2D_MOVIES=0 a movie as any other picture.
+  static const bool s_copies = [] {
+    const char* v = std::getenv("BASARA_FILL2D_COPIES");
+    return v == nullptr || *v != '0';
+  }();
+  static const bool s_movies = [] {
+    const char* v = std::getenv("BASARA_FILL2D_MOVIES");
+    return v == nullptr || *v != '0';
+  }();
+  movie = movie && s_movies;
+  const fill2d::LayerMap lm = fill2d::layer_map(minX, maxX, minY, maxY, g_fill2DSqueeze, movie, efbCopy && s_copies,
+                                                fill2d_inner(), fill2d_edge(), fill2d_clip());
+  Fill2DMap map;
+  map.on = lm.on;
+  map.scale = lm.scale;
+  map.offset = lm.offset;
+  map.clip = lm.clip;
+  map.layer = true;
+  // Each new kind of draw across most of the width, or near the game's side (the pieces of a band), is logged
+  // once, 256 kinds at most: what a phone's screens draw, for the next tuning.
+  static absl::flat_hash_set<u64> s_logged;
+  constexpr size_t kMaxLogged = 256;
+  const float width = maxX - minX;
+  const float height = maxY - minY;
+  if (s_logged.size() < kMaxLogged && (width >= 1.8f || std::max(-minX, maxX) >= 0.9f) && height >= 0.04f) UNLIKELY {
+    const auto bucket = [](float v) { return static_cast<u64>(static_cast<s64>(std::lround(v * 20.0f)) & 0xFF); };
+    const u64 key = static_cast<u64>(map.on ? 1 : map.clip ? 2 : 0) | u64{vtxCount} << 2 |
+                    u64{std::min(texW, 1023u)} << 9 | u64{std::min(texH, 1023u)} << 19 | u64{usesTexture} << 29 |
+                    u64{efbCopy} << 30 | bucket(minX) << 31 | bucket(maxX) << 39 | bucket(height) << 47 |
+                    u64{static_cast<u32>(g_gxState.blendMode) & 3u} << 55 | u64{movie} << 57;
+    if (s_logged.insert(key).second) {
+      const auto& raw = g_gxState.xfProjection;
+      const auto& vp = g_gxState.renderViewport;
+      Log.info("Fill 2D: {} {} vertices, texture {}x{} ({}{}), x {:.3f}..{:.3f}, y {:.3f}..{:.3f}, map x{:.3f}{:+.3f}, "
+               "ortho {:.0f}x{:.0f}, viewport {:.0f},{:.0f} {:.0f}x{:.0f}, {} TEV stage(s), blend {}",
+               efbCopy && s_copies && !movie ? "EFB copy, drawn as the game drew it:"
+               : map.on                      ? "mapped to the edges:"
+               : movie                       ? "movie, kept in the middle:"
+               : map.clip                    ? "cut at the game's side:"
+                                             : "kept in the middle:",
+               vtxCount, texW, texH, usesTexture ? "sampled" : "not sampled", efbCopy ? ", EFB copy" : "", minX, maxX,
+               minY, maxY, map.on ? map.scale : g_fill2DSqueeze, map.on ? map.offset : 0.0f, 2.0f / std::fabs(raw[0]),
+               2.0f / std::fabs(raw[2]), vp.left, vp.top, vp.width, vp.height,
+               static_cast<u32>(g_gxState.numTevStages), static_cast<u32>(g_gxState.blendMode));
+    }
+  }
+  return map;
+}
+
+// Draws one draw with its own horizontal map (fill2d_screen_layer), then puts the squeeze back. Both changes make
+// the next draw build its uniforms again, which also keeps it out of a merge.
+struct Fill2DStretch {
+  bool on;
+  bool clipped = false;
+  float scale = 0.0f;
+  float offset = 0.0f;
+  gfx::ClipRect scissor{};
+  explicit Fill2DStretch(const Fill2DMap& map) noexcept : on(map.on) {
+    // The game's own scissor follows a 2D draw's map when the game narrowed it: it was sized for the game's
+    // picture, so on a squeezed draw it let through what the game cut away (Utage's loading screen showed a strip
+    // at its left, an OPPO A54 on 1.0.7-dev18.2). A squeezed draw past the game's side is also cut at the squeezed
+    // picture's edges (map.clip). B2H's scissor always stops a column short of its frame (GXSetScissor(0, 0, 447,
+    // 391) for 448x392, the dark column gx_copy.cpp trims): that is no narrowing, and taken as one it moved the
+    // scissor on every 2D draw. The slack covers that column at any render size.
+    const auto& vp = g_gxState.renderViewport;
+    const auto& game = g_gxState.renderScissor;
+    const float slack = 2.0f + vp.width * 0.004f;
+    const bool narrow = map.layer && vp.width > 0.0f &&
+                        (static_cast<float>(game.x) > vp.left + slack ||
+                         static_cast<float>(game.x + game.width) < vp.left + vp.width - slack);
+    if (map.clip || narrow) UNLIKELY {
+      const float sc = map.on ? map.scale : g_fill2DSqueeze;
+      const float of = map.on ? map.offset : 0.0f;
+      const auto px = [&](float x) {
+        const float ndc = (x - vp.left) / vp.width * 2.0f - 1.0f;
+        return vp.left + ((sc * ndc + of) + 1.0f) * 0.5f * vp.width;
+      };
+      scissor = game;
+      float left = px(static_cast<float>(game.x));
+      float right = px(static_cast<float>(game.x + game.width));
+      if (map.clip) {
+        const float e = g_fill2DSqueeze * fill2d_clip();
+        left = std::max(left, vp.left + vp.width * (1.0f - e) * 0.5f);
+        right = std::min(right, vp.left + vp.width * (1.0f + e) * 0.5f);
+      }
+      gfx::ClipRect cut = scissor;
+      cut.x = static_cast<int32_t>(std::floor(left));
+      cut.width = std::max(0, static_cast<int32_t>(std::ceil(right)) - cut.x);
+      set_render_scissor(cut);
+      clipped = true;
+      static std::atomic<int> s_logged{0};
+      if (narrow && s_logged.load(std::memory_order_relaxed) < 16) UNLIKELY {
+        s_logged.fetch_add(1, std::memory_order_relaxed);
+        Log.info("Fill 2D: the game's scissor x {}..{} (viewport {:.0f}..{:.0f}) follows the draw's map x{:.3f}{:+.3f}: "
+                 "{}..{}",
+                 game.x, game.x + game.width, vp.left, vp.left + vp.width, sc, of, cut.x, cut.x + cut.width);
+      }
+    }
+    if (on) UNLIKELY {
+      scale = g_gxState.proj.m0[0];
+      offset = g_gxState.proj.m0[3];
+      g_gxState.proj.m0[0] = g_gxState.xfProjection[0] * map.scale;
+      g_gxState.proj.m0[3] = g_gxState.xfProjection[1] * map.scale + map.offset;
+      g_gxState.stateDirty = true;
+    }
+  }
+  ~Fill2DStretch() {
+    if (clipped) UNLIKELY {
+      set_render_scissor(scissor);
+    }
+    if (on) UNLIKELY {
+      g_gxState.proj.m0[0] = scale;
+      g_gxState.proj.m0[3] = offset;
+      g_gxState.stateDirty = true;
+    }
+  }
+  Fill2DStretch(const Fill2DStretch&) = delete;
+  Fill2DStretch& operator=(const Fill2DStretch&) = delete;
+};
+
 bool submit_raw_draw(GXPrimitive prim, GXVtxFmt fmt, const uint8_t* vertices, uint16_t vtxCount,
                      uint32_t vertexBytes) {
   ZoneScoped;
@@ -2489,6 +2840,8 @@ bool submit_raw_draw(GXPrimitive prim, GXVtxFmt fmt, const uint8_t* vertices, ui
 
   // This entry point bypasses process(), so it owns the renderer lock itself.
   std::unique_lock gpuLock(aurora::renderer_gpu_mutex());
+  // Under the lock, and let go before it: a mapped or cut draw pushes scissor commands.
+  const Fill2DStretch fill2DStretch{fill2d_screen_layer(fmt, vertices, vtxCount, vtxSize)};
   const CachedPipelineState* state = &resolve_pipeline_state(prim, fmt);
   if (!admit_draw(*state, prim, vtxCount, vertexBytes)) {
     gpuLock.unlock();
@@ -2600,6 +2953,7 @@ static bool handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndi
     pos += totalVtxBytes;
     return true;
   }
+  const Fill2DStretch fill2DStretch{fill2d_screen_layer(fmt, data + pos, vtxCount, vtxSize)};
 
   // BASARA_LOG_VFMT=1: log each new vertex layout (desc + VAT + matrix slot) once, with the first
   // vertex's raw bytes, to triage broken model geometry.
@@ -2998,8 +3352,21 @@ extern "C" void AuroraTakeGxStats(uint64_t* processNanos, uint64_t* lockNanos, u
   *draws = aurora::gx::fifo::g_statDraws.exchange(0, std::memory_order_relaxed);
 }
 
-extern "C" void AuroraSetFill2D(bool on) {
-  aurora::gx::fifo::g_fill2D.store(on, std::memory_order_relaxed);
+extern "C" void AuroraSetFill2DAspect(float screenAspect, float shapeAspect) {
+  aurora::gx::fifo::g_fill2DShape.store(shapeAspect, std::memory_order_relaxed);
+  aurora::gx::fifo::g_fill2DScreen.store(screenAspect, std::memory_order_relaxed);
+}
+
+extern "C" void AuroraNoteMovieFrame(uint32_t width, uint32_t height) {
+  namespace fx = aurora::gx::fifo;
+  const uint32_t key = width << 16 | height;
+  if (key == 0 || fx::g_movieSizes[0].load(std::memory_order_relaxed) == key ||
+      fx::g_movieSizes[1].load(std::memory_order_relaxed) == key) {
+    return;
+  }
+  fx::g_movieSizes[1].store(fx::g_movieSizes[0].load(std::memory_order_relaxed), std::memory_order_relaxed);
+  fx::g_movieSizes[0].store(key, std::memory_order_relaxed);
+  fx::Log.info("Fill 2D: movie pictures of {}x{} keep their shape (pillarboxed)", width, height);
 }
 
 extern "C" void AuroraSetWidePerspectiveAspect(float aspect) {

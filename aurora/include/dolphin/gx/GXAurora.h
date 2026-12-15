@@ -99,8 +99,11 @@ void AuroraSetViewportPolicy(AuroraViewportPolicy policy);
 // NSMBW: widen cameras (perspective, and screen-sized orthographic) set up for 16:9 to this aspect
 // (0 = off), for a screen the picture fills that is wider than 16:9.
 void AuroraSetWidePerspectiveAspect(float aspect);
-/** Basara Fill: screen-sized orthographic (2D) views squeezed back to 16:9 instead of stretched. */
-void AuroraSetFill2D(bool on);
+/** Basara, Proportional HUD: screen-sized orthographic (2D) views keep `shapeAspect`, the whole 2D view's aspect
+ *  on the console's TV, on a picture of `screenAspect` instead of stretching to it (0 turns it off). */
+void AuroraSetFill2DAspect(float screenAspect, float shapeAspect);
+/** Basara: the movie player converted a picture of this size into a texture (Fill 2D keeps it in its shape). */
+void AuroraNoteMovieFrame(uint32_t width, uint32_t height);
 // NSMBW: copies that patch part of a texture (animated tiles: spinning coins...) on or off.
 void AuroraSetTexturePatches(bool enabled);
 // NSMBW: GX decoding time, renderer-lock wait and draw count since the last call (profiling).

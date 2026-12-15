@@ -42,6 +42,7 @@ struct RuntimeUserConfig {
     std::optional<bool> dynamicResolution;  // lower the render lines while the GPU holds the game back
     std::optional<bool> gxThread;  // run aurora GX on its own thread (BASARA_GX_THREAD)
     std::optional<bool> realWidescreen;  // Basara: [video] real_widescreen, Hor+ instead of stretching 4:3
+    std::optional<bool> fill2D;          // Basara: [video] fill_2d, 16:9 and Fill keep the 2D in its 4:3 shape
     std::optional<bool> thermalControl;  // lower the render lines while the phone runs hot (thermal.h)
     std::optional<bool> skipBoot;  // run the logos at full speed, undrawn, up to the save check
     std::optional<int32_t> textureFilter;  // 0 as the game asks, 1 sharp, 2 sharpest (aurora_set_texture_filter)
@@ -616,6 +617,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.skipBoot = FindConfigValue<bool>(document, "video", "skip_boot");
     config.gxThread = FindConfigValue<bool>(document, "video", "gx_thread");
     config.realWidescreen = FindConfigValue<bool>(document, "video", "real_widescreen");
+    config.fill2D = FindConfigValue<bool>(document, "video", "fill_2d");
     config.dynamicResolution = FindConfigValue<bool>(document, "video", "dynamic_resolution");
     config.thermalControl = FindConfigValue<bool>(document, "video", "thermal_control");
     config.overlayItems = FindConfigUint(document, "video", "overlay_items");
@@ -1103,6 +1105,14 @@ inline bool GxThread() {
 inline bool RealWidescreen() {
     if (const char* env = std::getenv("BASARA_WIDE_GUEST"); env && *env) return *env != '0';
     return Get().realWidescreen.value_or(false);
+}
+
+// 16:9 and Fill keep 2D (HUD, text, menus, movies) in its 4:3 shape in the middle instead of
+// stretching it to the edges; bars, fades and wipes across the game's width still reach them. The
+// Android app writes it (Proportional HUD, on by default); BASARA_FILL_2D=1/0 forces it.
+inline bool Fill2D() {
+    if (const char* env = std::getenv("BASARA_FILL_2D"); env && *env) return *env == '1';
+    return Get().fill2D.value_or(false);
 }
 
 inline bool SkipBoot() {

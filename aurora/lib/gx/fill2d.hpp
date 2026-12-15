@@ -1,0 +1,86 @@
+#pragma once
+
+// Basara, Fill 2D (Proportional HUD): the horizontal map of one orthographic draw, as plain arithmetic so a host
+// test (tools/b-fill2d-test) can check it without a GPU. command_processor.cpp reads the draw and the GX state and
+// explains the rules and where they came from (fill2d_screen_layer); ported from Utage 1.0.8.1, where the same
+// arithmetic sits inline. aurora10/lib/gx/fill2d.hpp is a copy and must stay identical.
+
+#include <algorithm>
+#include <cmath>
+
+namespace aurora::gx::fill2d {
+
+// How far a draw is from squeezed, 0..1, between two limits.
+inline float ramp(float v, float lo, float hi) noexcept { return std::clamp((v - lo) / (hi - lo), 0.0f, 1.0f); }
+
+// The game's |x| up to `inner` stays squeezed by `s`; the band out to `edge` stretches to the screen's edge; a
+// point between there and the game's side sits on the edge, and one past the side goes on unsqueezed (a sliding
+// layer stays out of view). Only a wide draw's ends go through it. Continuous, so two draws that meet still meet.
+inline float screen_x(float x, float s, float inner, float edge) noexcept {
+  const float ax = std::fabs(x);
+  float out;
+  if (ax <= inner) {
+    out = s * ax;
+  } else if (ax <= edge) {
+    out = s * inner + (ax - inner) * (1.0f - s * inner) / (edge - inner);
+  } else if (ax <= 1.0f) {
+    out = 1.0f;
+  } else {
+    out = ax;
+  }
+  return std::copysign(out, x);
+}
+
+struct LayerMap {
+  bool on = false;      // mapped by its ends (scale and offset); off: squeezed like the HUD
+  float scale = 1.0f;   // times the game's own horizontal clip x
+  float offset = 0.0f;  // added after
+  bool clip = false;    // squeezed, it reaches past the game's side: cut there
+};
+
+// One orthographic draw's extent in the game's clip space (x and y in -1..1 across the game's frame) to its map.
+// `s` is the squeeze, `clipAt` the |x| past which a squeezed draw is cut. A movie is never mapped nor cut. A draw
+// of an EFB copy is drawn as the game drew it, unsqueezed: the copy holds the frame's own picture, and B2H draws
+// its copies into the frame's corner to copy that corner again (command_processor.cpp, fill2d_screen_layer).
+inline LayerMap layer_map(float minX, float maxX, float minY, float maxY, float s, bool movie, bool efbCopy,
+                          float inner, float edge, float clipAt) noexcept {
+  const float width = maxX - minX;
+  const float height = maxY - minY;
+  LayerMap map;
+  if (efbCopy && !movie) {
+    map.on = std::fabs(1.0f - s) > 1e-5f;
+    return map;  // scale 1, offset 0
+  }
+  if (!movie && width <= 4.5f) {
+    // Wide: across most of the game's width (a bar, a fade, a row of the result screen), blended in between 1.0
+    // and 1.7 so a draw that grows never jumps; and so do heights between 4% and 8% of the frame (a menu panel's
+    // thin rules stay squeezed). A screen-high draw is wide whatever its width (a wipe's panel sliding in from
+    // the side, a brush strip). A half band is too: a piece from the game's side (|x| 0.97 to 1.05) to its very
+    // middle (within 0.002), as some screens draw a band in two halves; its middle end stays put.
+    const float outer = std::max(-minX, maxX);
+    const float near = -minX > maxX ? std::fabs(maxX) : std::fabs(minX);
+    const float side = ramp(outer, 0.97f, 0.99f) * (1.0f - ramp(outer, 1.05f, 1.1f)) *
+                       (1.0f - ramp(near, 0.002f, 0.004f)) * ramp(height, 0.04f, 0.08f);
+    const float wide = std::max({ramp(width, 1.0f, 1.7f) * ramp(height, 0.04f, 0.08f), ramp(height, 1.5f, 1.9f), side});
+    if (wide > 0.0f) {
+      // An end past the game's side is taken at the side: the game's x = +-1 lands on the screen's edge, so what
+      // the game keeps past its side stays out of view. A draw wholly past one side keeps its own ends.
+      const float l = std::max(minX, -1.0f);
+      const float r = std::min(maxX, 1.0f);
+      const bool inView = r - l > 1e-3f;
+      const float x0 = inView ? l : minX;
+      const float x1 = inView ? r : maxX;
+      const float left = screen_x(x0, s, inner, edge);
+      const float right = screen_x(x1, s, inner, edge);
+      const float endsScale = x1 - x0 > 1e-4f ? (right - left) / (x1 - x0) : s;
+      const float endsOffset = left - endsScale * x0;
+      map.scale = s + (endsScale - s) * wide;
+      map.offset = endsOffset * wide;
+      map.on = std::fabs(map.scale - s) > 1e-5f || std::fabs(map.offset) > 1e-5f;
+    }
+  }
+  map.clip = !map.on && !movie && (minX < -clipAt || maxX > clipAt);
+  return map;
+}
+
+} // namespace aurora::gx::fill2d

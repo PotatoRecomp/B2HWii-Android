@@ -424,6 +424,24 @@ void ApplyGuestCameraAspect(float pictureAspect) {
     }
 }
 
+// Proportional HUD: the shape B2H drew its 2D for, the whole 448x392 frame on a 4:3 TV (aurora's
+// apply_xf_projection has the evidence: its cameras and its 608x456 2D view are 4:3). The TV showed
+// that frame's 448 lines among 480 (VI mode 0x8049F4E8: 640x448 at line 16), which makes it 10/7 on
+// paper, but the game's own pictures are drawn for 4:3 and the 4:3 aspect shows them so.
+// BASARA_FILL2D_ASPECT (1.0 to 2.5) puts another shape in to compare, e.g. 1.4286 for 10/7.
+float Fill2DShape() {
+    static const float shape = [] {
+        const char* v = std::getenv("BASARA_FILL2D_ASPECT");
+        const float f = v != nullptr ? static_cast<float>(std::atof(v)) : 0.0f;
+        const bool overridden = f >= 1.0f && f <= 2.5f;
+        const float value = overridden ? f : 4.0f / 3.0f;
+        RT_LOGF(RT_TAG_VI, "display: proportional HUD %s, 2D shape %.4f%s\n", RuntimeConfigFile::Fill2D() ? "on" : "off",
+                value, overridden ? " (BASARA_FILL2D_ASPECT)" : "");
+        return value;
+    }();
+    return shape;
+}
+
 // Fill: aurora's 3D projection widens to the surface (Hor+); Basara's camera aspect follows too.
 void ApplyGameCanvas(int32_t aspect) {
     // 3D: cameras set up for 16:9 follow the surface's aspect (aurora's projection), the same view
@@ -434,13 +452,17 @@ void ApplyGameCanvas(int32_t aspect) {
         !RealWidescreen() ? 0.0f
         : fitted          ? static_cast<float>(g_surfaceWidth) / static_cast<float>(g_surfaceHeight)
         : aspect == kAspect16x9 ? kRatio16x9 : 0.0f);
-    // BASARA_FILL_2D=1 (test): 2D (HUD, text, menus) keeps its 16:9 shape in the middle instead of
-    // stretching to the edges. Off: players found the narrowed HUD and the bars in menus worse.
-    static const bool s_fill2D = [] {
-        const char* v = std::getenv("BASARA_FILL_2D");
-        return v && *v == '1';
-    }();
-    AuroraSetFill2D(fitted && s_fill2D);
+    // Proportional HUD (Config.toml fill_2d, BASARA_FILL_2D): 2D (HUD, text, menus, movies) keeps its
+    // 4:3 shape in the middle of the picture instead of stretching to its edges, while bars, fades and
+    // wipes across the game's width still reach them (aurora's fill2d_screen_layer). 16:9 as well as
+    // Fill: 16:9 stretches the 4:3 frame too. Its own switch, not Real Widescreen's: the 2D keeps its
+    // shape over a stretched 3D picture as well. 1.0's BASARA_FILL_2D=1 test squeezed the 2D to 16:9
+    // with nothing reaching the edges, and players found the narrowed HUD and the bars in menus worse.
+    static const bool s_fill2D = RuntimeConfigFile::Fill2D();
+    static const float s_fill2DShape = Fill2DShape();
+    const float picture = fitted ? static_cast<float>(g_surfaceWidth) / static_cast<float>(g_surfaceHeight)
+                          : aspect == kAspect16x9 ? kRatio16x9 : 0.0f;
+    AuroraSetFill2DAspect(s_fill2D ? picture : 0.0f, s_fill2DShape);
     ApplyGuestCameraAspect(fitted ? static_cast<float>(g_surfaceWidth) / static_cast<float>(g_surfaceHeight)
                                   : aspect == kAspect16x9 ? kRatio16x9 : 4.0f / 3.0f);
 }

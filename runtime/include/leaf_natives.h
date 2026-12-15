@@ -21,6 +21,9 @@
 // registers the guest's loop leaves: r0, r4-r6, cr0, XER[CA]) and Sqrt_HLE_803952ec (hle/c_math.cpp;
 // reads and writes f1, and runs the translated sqrt, translated code that only computes, for the
 // inputs it leaves to the guest).
+// From the GX-thread round (2026-12-15 POCO F4 profile, calls through the registry a frame):
+// GXGetProjectionv (417) and GXGetViewportv (60), which copy the HLE's projection and viewport into
+// the caller's array, and GXLoadNrmMtxImm (GXLoadPosMtxImm's twin for the normal matrix).
 
 extern "C" {
 void DCStoreRangeNoSync_801a16b8(uint32_t, uint32_t);
@@ -75,6 +78,9 @@ void Sqrt_HLE_803952ec(CpuContext*);
 void Memcpy_HLE_80004338(CpuContext*);
 int32_t OS__DisableInterrupts_801a65ac();
 void BasaraAngleWrap_HLE_802bf564(CpuContext*);
+void GX__GetProjectionv_801730cc(uint32_t);
+void GX__GetViewportv_801733e0(uint32_t);
+void GX__LoadNrmMtxImm_80173188(uint32_t, uint32_t);
 }
 
 #define MKW_GUARD_FREE_NATIVE(addr, invoke)                       \
@@ -134,6 +140,9 @@ MKW_GUARD_FREE_NATIVE(80384CB0, GX__SetZMode_80172824(static_cast<uint32_t>(c->g
 MKW_GUARD_FREE_NATIVE(80384CE4, GX__SetZCompLoc_80172858(static_cast<uint32_t>(c->gpr[3]));)  // 2 call sites
 MKW_GUARD_FREE_NATIVE(80384C58, GX__SetColorUpdate_801727cc(static_cast<uint32_t>(c->gpr[3]));)  // 2 call sites
 MKW_GUARD_FREE_NATIVE(80382BE4, GX__LoadLightObjImm_80170320(static_cast<uint32_t>(c->gpr[3]), static_cast<uint32_t>(c->gpr[4]));)  // 2 call sites
+MKW_GUARD_FREE_NATIVE(803851AC, GX__GetProjectionv_801730cc(static_cast<uint32_t>(c->gpr[3]));)  // 2 call sites
+MKW_GUARD_FREE_NATIVE(80385424, GX__GetViewportv_801733e0(static_cast<uint32_t>(c->gpr[3]));)  // 2 call sites
+MKW_GUARD_FREE_NATIVE(8038523C, GX__LoadNrmMtxImm_80173188(static_cast<uint32_t>(c->gpr[3]), static_cast<uint32_t>(c->gpr[4]));)  // 2 call sites
 MKW_GUARD_FREE_NATIVE(803599B4, PPCSync_8012e59c();)  // 1 call site
 MKW_GUARD_FREE_NATIVE(80380E4C, GX__SetVtxAttrFmtv_8016de08(static_cast<uint32_t>(c->gpr[3]), static_cast<uint32_t>(c->gpr[4]));)  // 1 call site
 

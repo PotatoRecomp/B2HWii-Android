@@ -223,6 +223,9 @@ struct RenderPass {
   bool resolveNeedsShaderSampling = false;
   bool resolveLinearSampling = false;
   bool snapshotColorResolveSource = false;
+  // The pass GXCopyDisp started: it carries the display copy's clear, and the frame presents the
+  // display copy, not this EFB (render_impl may leave it out at the frame's end).
+  bool afterDisplayCopy = false;
   std::vector<tex_palette_conv::ConvRequest> paletteConvs;
   // NSMBW: copies of this pass's resolve target into a region of another texture (add_resolve_patch).
   struct Patch {
@@ -631,7 +634,8 @@ void resolve_pass(TextureHandle texture, ClipRect rect, bool clearColor, bool cl
                   Vec4<float> clearColorValue, float clearDepthValue, GXTexFmt resolveFormat,
                   const Vec4<float>* sourceRectPixels, bool halfScale,
                   const std::array<u32, 3>* copyFilterCoefficients, bool forceOpaqueAlpha,
-                  float copyFilterRowStride, bool clampTop, bool clampBottom, bool persistentCopy) {
+                  float copyFilterRowStride, bool clampTop, bool clampBottom, bool persistentCopy,
+                  bool displayCopy) {
   // Resolve current render pass
   if (!has_current_render_pass()) {
     Log.warn("Dropping resolve pass without an active render pass");
@@ -750,6 +754,7 @@ void resolve_pass(TextureHandle texture, ClipRect rect, bool clearColor, bool cl
       .clearColor = useAttachmentColorClear,
       .clearDepth = useAttachmentDepthClear,
   };
+  newPass.afterDisplayCopy = displayCopy;
   push_render_pass(std::move(newPass));
   ++g_currentRenderPass;
 
@@ -1637,8 +1642,28 @@ static const char* render_pass_label(u32 index) noexcept {
 static void render_pass_impl(const wgpu::RenderPassEncoder& pass, const std::vector<RenderPass>& passes, u32 idx,
                              int32_t interpolatedFrame, DebugFrameData& debugFrame);
 
+// AURORA_EFB_SKIP_FINAL_CLEAR (render_impl): =0 runs the frame's last clear-only pass, on by default.
+static bool skip_final_clear_enabled() noexcept {
+  static const bool enabled = [] {
+    const char* v = std::getenv("AURORA_EFB_SKIP_FINAL_CLEAR");
+    return v == nullptr || v[0] != '0';
+  }();
+  return enabled;
+}
+
+// Nothing in the pass but viewport/scissor state, debug markers and clears.
+static bool clear_only_pass(const RenderPass& pass) noexcept {
+  for (const auto& cmd : pass.commands) {
+    if (cmd.type == CommandType::Draw && cmd.data.draw.type != ShaderType::Clear) {
+      return false;
+    }
+  }
+  return true;
+}
+
 static void render_impl(std::vector<RenderPass>& renderPasses, wgpu::CommandEncoder& cmd, int32_t interpolatedFrame,
-                        bool finalize, DebugFrameData& debugFrame, const depth_peek::FrameMapping& depthMapping) {
+                        bool finalize, DebugFrameData& debugFrame, const depth_peek::FrameMapping& depthMapping,
+                        bool frameEnd) {
   ZoneScoped;
   // Palette conversions, MSAA resolves and EFB copies depend on sealed frame state, not on the
   // interpolation weight, so encode them on the native render and let replay slots sample them.
@@ -1731,6 +1756,25 @@ static void render_impl(std::vector<RenderPass>& renderPasses, wgpu::CommandEnco
     const bool copyOnly = skipCopyOnlyPasses && !hasRenderWork && passInfo.resolveTarget &&
                           i != renderPasses.size() - 1 && passInfo.msaaSamples <= 1 &&
                           !passInfo.snapshotColorResolveSource;
+
+    // The frame's last pass, when GXCopyDisp started it and nothing but its clear was drawn in it:
+    // it only clears the EFB the display copy has just taken. The frame presents that copy, and the
+    // next frame's first pass clears the EFB again (begin_frame) before anything reads it. Left in,
+    // it writes the whole EFB colour and depth back every frame (16 MB at 2134x960) for nothing, or
+    // loads them too where clears become loads (PowerVR Rogue). It still runs when a depth peek
+    // wants this frame's depth (encoded after this pass; a request arriving meanwhile is taken the
+    // next frame), with MSAA, and in mid-frame batches (frameEnd false, where the pass goes on).
+    // From SB3Utage 08b64c3/acbb071. AURORA_EFB_SKIP_FINAL_CLEAR=0 runs it.
+    if (frameEnd && i == renderPasses.size() - 1 && passInfo.afterDisplayCopy && passInfo.msaaSamples <= 1 &&
+        skip_final_clear_enabled() && clear_only_pass(passInfo) && !(finalize && depth_peek::snapshot_wanted())) {
+      static std::atomic<bool> s_logged{false};
+      if (!s_logged.exchange(true, std::memory_order_relaxed)) {
+        Log.info("EFB: the frame's last pass (the display copy's clear, nothing drawn) is left out; the next "
+                 "frame clears (AURORA_EFB_SKIP_FINAL_CLEAR=0 runs it)");
+      }
+      continue;
+    }
+
     if (!copyOnly) {
       auto pass = cmd.BeginRenderPass(&renderPassDescriptor);
       render_pass_impl(pass, renderPasses, i, interpolatedFrame, debugFrame);
@@ -1868,11 +1912,13 @@ void seal_frame(SealedFrame& out) noexcept {
 }
 
 void render(SealedFrame& frame, wgpu::CommandEncoder& cmd, int32_t interpolatedFrame, bool finalize) {
-  render_impl(frame.data().passes, cmd, interpolatedFrame, finalize, frame.data().debug, frame.data().depthMapping);
+  render_impl(frame.data().passes, cmd, interpolatedFrame, finalize, frame.data().debug, frame.data().depthMapping,
+              /*frameEnd=*/true);
 }
 
 void render(wgpu::CommandEncoder& cmd, int32_t interpolatedFrame, bool finalize) {
-  render_impl(g_renderPasses, cmd, interpolatedFrame, finalize, g_debugFrame, depth_peek::capture_frame_mapping());
+  render_impl(g_renderPasses, cmd, interpolatedFrame, finalize, g_debugFrame, depth_peek::capture_frame_mapping(),
+              /*frameEnd=*/false);
   if (finalize) {
     g_currentRenderPass = UINT32_MAX;
     expire_bind_group_cache();

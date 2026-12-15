@@ -2190,7 +2190,9 @@ int RuntimeMain(int argc, char** argv) {
                   << (auroraInfo.gpuCompatActive ? "on" : "off") << std::endl;
         aurora_set_frame_worker_wait_callback(ServiceGuestTimingDuringAuroraFrameWait);
         GxGuestWrite::InstallAuroraHooks();
-        // AxfxReverbNative::Install(): NSMBW nw4r FxReverbHi at 0x8026C210; Basara has none.
+        // The native AXFX reverb (BASARA_REVERB_NATIVE=0 keeps the translated one): after the network
+        // session is decided, before any guest code fills the indirect-dispatch memo.
+        AxfxReverbNative::Install();
         DisplaySettings::OnFrameBoundary(auroraInfo.windowSize.native_fb_width,
                                          auroraInfo.windowSize.native_fb_height);
         settings_overlay::InitializeRuntimeSettings();

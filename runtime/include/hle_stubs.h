@@ -18,6 +18,9 @@ void VI_HLE_PollRetraceIdle(CpuContext* ctx);
 // Frameskip: while the game runs behind, its next retrace may come as early as this steady_clock
 // instant (nanoseconds since the clock's epoch) once the game is idle; 0 turns it off.
 void VI_HLE_SetCatchUpRetrace(int64_t earliestNanos);
+// Basara's main loop is waiting for its retrace (true) or producing a frame (false); a retrace it
+// already waits for is delivered on time (BASARA_VI_ONTIME, vi.cpp).
+void VI_HLE_NoteMainRetraceWait(bool waiting);
 // Basara: while the game blocks on a CRI file load, retraces come every 2 ms as at startup (nothing
 // is drawn meanwhile). Returns the previous catch-up value, for VI_HLE_SetCatchUpRetrace afterwards.
 int64_t VI_HLE_BeginLoadRetraces();

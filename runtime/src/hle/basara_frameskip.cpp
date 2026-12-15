@@ -200,7 +200,9 @@ extern "C" void BasaraMainLoop_HLE_802be4f4(CpuContext* ctx) {
             VI_HLE_SetCatchUpRetrace(0);
         }
         ctx->gpr[4] = parity;
+        VI_HLE_NoteMainRetraceWait(true);
         Call(ctx, 0x804070ECu, frame);  // wait for the retrace
+        VI_HLE_NoteMainRetraceWait(false);
 
         // How far behind 60 steps a second the game is, measured retrace wait to retrace wait.
         const Clock::time_point now = Clock::now();

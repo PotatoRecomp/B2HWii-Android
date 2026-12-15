@@ -768,6 +768,47 @@ bool ElasticVsync() {
     return on;
 }
 
+// On-time retrace (BASARA_VI_ONTIME=0 turns it off). The elastic re-phase above is for a frame still
+// being produced. Once Basara's main loop waits for the retrace (BasaraMainLoop_HLE marks the wait)
+// the frame is done, and a retrace delivered late was held up by something else: another guest
+// thread still running when it fell due (busy pumps hold it for the idle loop), or the host waking
+// the game thread late. Hardware raises the interrupt on time whatever runs. Re-phasing moved the
+// grid by that lateness every time: menus with ~5 ms of work a frame showed 20-23 ms frames and ran
+// 54-57 steps a second without frameskip (vivo I2405), and needed frameskip catch-ups with it
+// (garnet, 2026-12-15 logs). Such a retrace now keeps its place on the grid, so the next one comes
+// that much sooner, unless it is half an interval late or more (a stall: re-phased as before). It is
+// still delivered from the same places as before (the hold for busy pumps stays: a retrace from a
+// busy pump skips the Aurora servicing, VI black's present among it).
+bool OnTimeRetraces() {
+    static const bool on = [] {
+        const char* v = std::getenv("BASARA_VI_ONTIME");
+        const bool enabled = v == nullptr || std::strcmp(v, "0") != 0;
+        RT_LOGF(RT_TAG_VI, "on-time retraces %s (BASARA_VI_ONTIME)\n", enabled ? "on" : "off");
+        return enabled;
+    }();
+    return on;
+}
+
+// Steady-clock nanoseconds at which Basara's main loop began waiting for its retrace, 0 while it
+// produces a frame. Game thread only (every guest thread and pump runs there).
+std::atomic<int64_t> g_mainRetraceWaitNanos{0};
+
+// The 10 s summary's retrace line: retraces delivered more than 2 ms after they fell due and how many
+// of them found the main loop already waiting, the worst lateness, retraces that fell due while the
+// main loop waited and another guest thread ran, the time re-phasing moved the grid by, and the idle
+// loop's worst sleep overshoot.
+std::atomic<uint32_t> g_lateRetraces{0}, g_lateRetracesMainWaited{0}, g_retracesDueBusy{0};
+std::atomic<uint64_t> g_lateRetraceWorstNanos{0}, g_rephasedNanos{0}, g_idleSleepOvershootNanos{0};
+// Never reset: how late the retraces the main loop waited for were delivered, in total. The slow
+// frame line takes deltas ("retrace late").
+std::atomic<uint64_t> g_mainRetraceLateTotalNanos{0};
+
+void NoteMax(std::atomic<uint64_t>& slot, uint64_t value) {
+    uint64_t prev = slot.load(std::memory_order_relaxed);
+    while (value > prev && !slot.compare_exchange_weak(prev, value, std::memory_order_relaxed)) {
+    }
+}
+
 // Starts at kStartupRetraces: before Basara's main loop (802BE4F4) the game thread polls CRI while
 // its file server thread loads the startup files one step per retrace, behind a black screen; 60
 // retraces a second stretched that to 14 s on a phone. Nothing is shown yet, so retraces then come
@@ -829,12 +870,36 @@ bool AdvanceDueRetraces(CpuContext* ctx, int maxToProcess, bool serviceAurora, b
                 target = now;
             }
             if (ElasticVsync()) {
+                const int64_t mainWait = g_mainRetraceWaitNanos.load(std::memory_order_acquire);
+                const bool mainWaitedBefore =
+                    mainWait != 0 && Clock::time_point(std::chrono::nanoseconds(mainWait)) <= target;
+                const bool mainWaited = mainWaitedBefore && OnTimeRetraces();
+                // Counted once a retrace, either way: the main loop waits, and another guest thread runs.
+                static uint32_t s_dueBusyNoted = 0;
+                if (mainWaitedBefore && !guestIdle && s_dueBusyNoted != g_vi.retraceCount) {
+                    s_dueBusyNoted = g_vi.retraceCount;
+                    g_retracesDueBusy.fetch_add(1, std::memory_order_relaxed);
+                }
                 if (!guestIdle && now < target + interval) {
                     return advancedAny;
                 }
-                // Late by more than a couple of ms: re-phase the grid instead of catching up.
-                if (now - target > std::chrono::milliseconds(2)) {
-                    target = now;
+                // Late by more than a couple of ms: re-phase the grid instead of catching up, unless
+                // the main loop was already waiting (OnTimeRetraces).
+                const auto late = now - target;
+                if (mainWait != 0 && late.count() > 0) {
+                    g_mainRetraceLateTotalNanos.fetch_add(static_cast<uint64_t>(
+                        std::chrono::duration_cast<std::chrono::nanoseconds>(late).count()), std::memory_order_relaxed);
+                }
+                if (late > std::chrono::milliseconds(2)) {
+                    const auto lateNanos = static_cast<uint64_t>(
+                        std::chrono::duration_cast<std::chrono::nanoseconds>(late).count());
+                    g_lateRetraces.fetch_add(1, std::memory_order_relaxed);
+                    NoteMax(g_lateRetraceWorstNanos, lateNanos);
+                    g_lateRetracesMainWaited.fetch_add(mainWaitedBefore ? 1u : 0u, std::memory_order_relaxed);
+                    if (!mainWaited || late >= interval / 2) {
+                        g_rephasedNanos.fetch_add(lateNanos, std::memory_order_relaxed);
+                        target = now;
+                    }
                 }
             }
         }
@@ -880,6 +945,12 @@ void VI_HLE_PollRetraceIdle(CpuContext* ctx) {
 
 void VI_HLE_SetCatchUpRetrace(int64_t earliestNanos) {
     g_catchUpRetraceNanos.store(earliestNanos, std::memory_order_release);
+}
+
+void VI_HLE_NoteMainRetraceWait(bool waiting) {
+    g_mainRetraceWaitNanos.store(
+        waiting ? std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count() : 0,
+        std::memory_order_release);
 }
 
 int64_t VI_HLE_BeginLoadRetraces() {
@@ -951,11 +1022,16 @@ void VI_HLE_WaitForNextRetracePoll() {
     // scheduler overshoot when retrace is the next event.
     const bool retraceIsNext = retraceDeadline <= now + 1ms;
     g_retracePollEntries.fetch_add(1, std::memory_order_relaxed);
-    SleepPreciselyUntil(retraceIsNext ? retraceDeadline : now + 1ms, retraceIsNext,
-                        kFinalSpinWindow);
+    const auto wakeAt = retraceIsNext ? retraceDeadline : now + 1ms;
+    SleepPreciselyUntil(wakeAt, retraceIsNext, kFinalSpinWindow);
+    const auto woke = Clock::now();
     g_retracePollSleeps.fetch_add(1, std::memory_order_relaxed);
     g_retracePollSleepNanos.fetch_add(static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - now).count()), std::memory_order_relaxed);
+        std::chrono::duration_cast<std::chrono::nanoseconds>(woke - now).count()), std::memory_order_relaxed);
+    if (woke > wakeAt) {
+        NoteMax(g_idleSleepOvershootNanos,
+                static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(woke - wakeAt).count()));
+    }
 }
 
 namespace {
@@ -1232,8 +1308,18 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
     if (presentedXfb) {
         static Clock::time_point s_lastEnd{}, s_windowStart{};
         static int s_logged = 0;
-        static uint64_t s_lastGx = 0, s_lastDvd = 0;
+        static uint64_t s_lastGx = 0, s_lastDvd = 0, s_lastWorkerWait = 0, s_lastRetraceLate = 0;
         static uint32_t s_lastDvdReads = 0;
+        // Where a frame's time off the CPU went besides the retrace wait itself: the game thread
+        // waiting for the render worker (a GX drain for the next frame's preparation, GXCopyDisp
+        // for the previous frame's encode) and the retrace it waited for coming late.
+        AuroraFrameWorkerTotals workerTotals{};
+        aurora_get_frame_worker_totals(&workerTotals);
+        const double workerWaitMs = (workerTotals.producerWaitNanos - s_lastWorkerWait) / 1e6;
+        s_lastWorkerWait = workerTotals.producerWaitNanos;
+        const uint64_t retraceLateTotal = g_mainRetraceLateTotalNanos.load(std::memory_order_relaxed);
+        const double retraceLateMs = (retraceLateTotal - s_lastRetraceLate) / 1e6;
+        s_lastRetraceLate = retraceLateTotal;
         const uint64_t gxTotal = AuroraGxProcessNanosTotal();
         const double gxMs = (gxTotal - s_lastGx) / 1e6;
         s_lastGx = gxTotal;
@@ -1288,6 +1374,18 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
                             span, s_sumFrames / span, (steps - s_sumStepBase) / span,
                             static_cast<unsigned long long>(skipped - s_sumSkipBase), s_sumMs / s_sumFrames,
                             s_sumCpu / s_sumFrames, s_sumSlow);
+                    // Retraces that came late, and why (OnTimeRetraces): the pacing a frame-time
+                    // count cannot show.
+                    RT_LOGF(RT_TAG_VI,
+                            "retraces %.0f s: %u late over 2 ms (worst %.1f ms), %u of them with the main loop "
+                            "waiting; %u fell due while another guest thread ran; grid re-phased by %.1f ms; "
+                            "idle sleep overshoot worst %.2f ms\n",
+                            span, g_lateRetraces.exchange(0, std::memory_order_relaxed),
+                            g_lateRetraceWorstNanos.exchange(0, std::memory_order_relaxed) / 1e6,
+                            g_lateRetracesMainWaited.exchange(0, std::memory_order_relaxed),
+                            g_retracesDueBusy.exchange(0, std::memory_order_relaxed),
+                            g_rephasedNanos.exchange(0, std::memory_order_relaxed) / 1e6,
+                            g_idleSleepOvershootNanos.exchange(0, std::memory_order_relaxed) / 1e6);
                     s_sumStart = now;
                     s_sumFrames = s_sumSlow = 0;
                     s_sumMs = s_sumCpu = 0;
@@ -1298,10 +1396,12 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
             if (frame > 20.0 && frame < 2000.0 && s_logged++ < 30) {
                 RT_LOGF(RT_TAG_VI,
                         "slow frame %.1f ms: game %.2f (gx %.2f, disc %.2f in %u reads), present %.2f, "
-                        "end_frame %.2f, pace %.2f; thread cpu %.1f user + %.1f kernel, %u page faults\n",
+                        "end_frame %.2f, pace %.2f; waited render worker %.2f, retrace late %.2f; "
+                        "thread cpu %.1f user + %.1f kernel, %u page faults\n",
                         frame, ms(presentStart - s_lastEnd), gxMs, dvdMs, frameReads,
                         ms(endFrameStart - presentStart),
-                        ms(paceStart - endFrameStart), ms(now - paceStart), frameUser, frameKernel, frameFaults);
+                        ms(paceStart - endFrameStart), ms(now - paceStart), workerWaitMs, retraceLateMs,
+                        frameUser, frameKernel, frameFaults);
             }
         }
         s_lastEnd = now;

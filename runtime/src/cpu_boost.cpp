@@ -77,8 +77,8 @@ bool PinTo(const long long* freq, long long minKhz, int known) {
 // Helper threads that never hold the game thread up within a frame (the render worker queues GPU
 // work a frame behind, the SDL audio callback is a few hundred microseconds) are kept off the game
 // thread's cores, which on a phone with two big cores (Helio G81) are otherwise shared with them.
-// The GX thread is not one: it is in the hint session instead and the scheduler places it (except on
-// the Android 10 four-big-core phones of PinHelpers).
+// The GX thread is not one: PinHelpers places it next to the game thread, and it is in the hint
+// session too.
 bool IsHelperThread(const char* name) {
     // The AX mix worker, only as an experiment (BASARA_MIX_WORKER_OFFCORE=1): an OPPO A54 battle spent
     // ~30 us an AX frame handing each mix to it on the game thread's own cluster; off those cores its
@@ -190,6 +190,23 @@ void PinHelpers() {
         return std::getenv("BASARA_MIX_WORKER_OFFCORE") == nullptr && CPU_COUNT(&g_pinMask) == 1 &&
                CPU_COUNT(&nextFastest) > 0;
     }();
+    // The GX thread (BASARA_GX_THREAD=1) decodes about half of each frame's draw work, and the game shows
+    // a frame only once the GX thread has reached its draw-sync token. Left to the scheduler on a POCO F4
+    // (no hint session) it decoded a battle frame in 14-20 ms, work the game thread did in 4.3 ms with the
+    // GX thread off: about the speed of the F4's 1.8 GHz little cores. It goes where the AX mix worker
+    // goes when the game thread has a core of its own (the F4's three 2.4 GHz cores), else onto the game
+    // thread's own cores (a 2+6 or 4+4 phone's big cluster, one core each), and nowhere when neither
+    // exists. BASARA_GX_THREAD_CPU=0 leaves it to the scheduler.
+    static const cpu_set_t* const s_gxTarget = []() -> const cpu_set_t* {
+        const char* value = std::getenv("BASARA_GX_THREAD_CPU");
+        if (value != nullptr && std::strcmp(value, "0") == 0) {
+            return nullptr;
+        }
+        if (CPU_COUNT(&g_pinMask) == 1) {
+            return CPU_COUNT(&nextFastest) > 0 ? &nextFastest : nullptr;
+        }
+        return &g_pinMask;
+    }();
     if (!s_enabled || CPU_COUNT(&others) == 0) {
         return;
     }
@@ -199,6 +216,8 @@ void PinHelpers() {
         const cpu_set_t* target = nullptr;
         if (s_shareFast && (worker || gx)) {
             target = &g_pinMask;
+        } else if (gx && s_gxTarget != nullptr) {
+            target = s_gxTarget;
         } else if (s_mixNextFastest && std::strncmp(name, "AXMixWorker", 11) == 0) {
             target = &nextFastest;
         } else if (IsHelperThread(name)) {

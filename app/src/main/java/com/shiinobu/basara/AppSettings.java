@@ -357,6 +357,13 @@ final class AppSettings {
     /** Real (Hor+) widescreen; off stretches the 4:3 picture, lighter on the CPU. */
     boolean realWidescreen() { return prefs.getBoolean("real_widescreen", false); }
     void setRealWidescreen(boolean on) { prefs.edit().putBoolean("real_widescreen", on).commit(); }
+    /**
+     * Proportional HUD: 16:9 and Fill Screen keep the HUD, text, menus and movies in the game's 4:3 shape
+     * instead of stretching them to the screen, while bars, fades and wipes across the game's width still
+     * reach the edges (Config.toml fill_2d, aurora's fill2d_screen_layer). On by default; read at start.
+     */
+    boolean proportionalHud() { return prefs.getBoolean("proportional_hud", true); }
+    void setProportionalHud(boolean on) { prefs.edit().putBoolean("proportional_hud", on).commit(); }
     void setGxThread(boolean on) { prefs.edit().putBoolean("gx_thread", on).commit(); }
     /** Thermal Control (off by default). */
     boolean thermalControl() { return prefs.getBoolean("thermal_control", false); }

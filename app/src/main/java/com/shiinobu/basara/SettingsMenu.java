@@ -141,6 +141,15 @@ final class SettingsMenu {
                     confirmRestart(Tr.t("Real Widescreen"), on ? "on" : "off", on ? "off" : "on",
                             () -> settings.setRealWidescreen(!on));
                 }, false);
+        restart(null);
+        toggleRow(Tr.t("Proportional HUD"), Tr.t("16:9 and Fill Screen keep the HUD, text, menus and movies in their "
+                        + "own shape instead of stretching them; bars and fades still reach the edges. Off: "
+                        + "stretched to the screen."),
+                settings.proportionalHud(), true, on -> {
+                    settings.setProportionalHud(on);
+                    confirmRestart(Tr.t("Proportional HUD"), on ? "on" : "off", on ? "off" : "on",
+                            () -> settings.setProportionalHud(!on));
+                }, false);
         resolutionRow();
         displayResolutionRow();
         choiceRow(Tr.t("Camera Distance"), Tr.t("How far the camera stays from your character in battle. Farther shows "

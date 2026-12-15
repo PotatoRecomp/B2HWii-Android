@@ -537,6 +537,7 @@ final class AppFiles {
                 + "skip_boot = " + settings.skipBoot() + "\n"
                 + "gx_thread = " + settings.gxThreadAtStart() + "\n"
                 + "real_widescreen = " + settings.realWidescreen() + "\n"
+                + "fill_2d = " + settings.proportionalHud() + "\n"
                 + "dynamic_resolution = " + settings.dynamicResolution() + "\n"
                 + "thermal_control = " + settings.thermalControl() + "\n"
                 + "frame_graph = " + settings.frameGraph() + "\n"

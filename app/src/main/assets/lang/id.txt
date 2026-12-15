@@ -777,6 +777,8 @@ Mods Folder	Folder Mod
 Rescan	Pindai Ulang
 Real Widescreen	Layar Lebar Asli
 16:9 and Fill Screen show more of the field to the sides instead of stretching it. It also wakes more enemies, so slower phones run heavier and the sound can break up. Off: stretched, as in 1.0.	16:9 dan Fill Screen memperlihatkan medan lebih luas ke samping, bukan gambar yang ditarik. Musuh yang aktif juga bertambah, jadi HP lambat makin berat dan suara bisa pecah. Mati: gambar ditarik seperti 1.0.
+Proportional HUD	HUD Proporsional
+16:9 and Fill Screen keep the HUD, text, menus and movies in their own shape instead of stretching them; bars and fades still reach the edges. Off: stretched to the screen.	16:9 dan Penuhi Layar menjaga HUD, teks, menu, dan video dalam bentuk aslinya, tidak ditarik melebar; bar dan efek gelap-terang tetap sampai ke tepi. Mati: ditarik selebar layar.
 V-Sync now applies at once while playing, without a restart.	V-Sync kini langsung berlaku saat bermain, tanpa restart.
 Faster 3D on every phone: the models' vertices are now prepared on the CPU, the way Dolphin does it, so the phone's GPU reads them through its fast vertex path (Adreno 6xx most of all).	3D lebih cepat di semua HP: vertex model kini disiapkan di CPU seperti cara Dolphin, jadi GPU HP membacanya lewat jalur vertex cepatnya (terutama Adreno 6xx).
 Less work per frame: draws that share their settings reuse them instead of sending a copy, and the game thread checks its timers far less often.	Kerja per frame lebih sedikit: gambar yang setelannya sama memakai ulang setelan itu tanpa mengirim salinan, dan thread game jauh lebih jarang memeriksa timernya.

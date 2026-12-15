@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 // A WGSL port of AMD FidelityFX Super Resolution 1 (ffx_fsr1.h, MIT licence): EASU in one pass into a
@@ -357,7 +358,20 @@ bool encode_upscale(const wgpu::CommandEncoder& encoder, const wgpu::BindGroup& 
   if (width == 0 || height == 0 || (width <= sourceSize.width && height <= sourceSize.height)) return false;
   if (width > g_graphicsConfig.maxTextureDimension2D || height > g_graphicsConfig.maxTextureDimension2D) return false;
   if (!ensure_pipelines()) return false;
-  g_lite = current == ModeLite;
+  // A near-1x upscale gets the lite path in Full mode too: EASU there redraws the whole viewport into its own
+  // texture for edges bilinear already keeps (Adreno 825 at 3x, pgo6: a 2314x1069 image to 2450x1103, the EASU
+  // pass 1.3-4.3 ms of an 11 ms frame). AURORA_FSR_NEAR_LITE=0 keeps EASU for every upscale.
+  static const bool nearLite = [] {
+    const char* v = std::getenv("AURORA_FSR_NEAR_LITE");
+    return v == nullptr || v[0] != '0';
+  }();
+  const bool near = nearLite && width * 4 <= sourceSize.width * 5 && height * 4 <= sourceSize.height * 5;
+  if (static bool logged = false; near && current == ModeFull && !logged) {
+    logged = true;
+    Log.info("FSR1 {}x{} from {}x{} is under 1.25x: lite (AURORA_FSR_NEAR_LITE=0 keeps EASU)", width, height,
+             sourceSize.width, sourceSize.height);
+  }
+  g_lite = current == ModeLite || near;
 
   const Params params{
       .outSize = {static_cast<float>(width), static_cast<float>(height)},

@@ -89,6 +89,8 @@ private:
     int32_t m_lastXruns = 0;
     uint32_t m_statXruns = 0;        // underruns counted since the last TakeStats
     uint64_t m_nextXrunCheckMs = 0;
+    int32_t m_bufferWanted = 0;      // the device buffer as this side last set it (start, underruns), frames
+    uint32_t m_bufferResets = 0;     // times the system enlarged it and it was set back
     // The stream's rate when it is the device's own and not the game's (the low-latency path): the
     // stretcher's output goes through m_converter in the data callback. 0: no conversion.
     int32_t m_deviceRate = 0;

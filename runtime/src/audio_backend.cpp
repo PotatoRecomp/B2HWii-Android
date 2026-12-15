@@ -100,6 +100,12 @@ int32_t BurstsWanted() {
     return value != nullptr ? std::clamp(std::atoi(value), 1, 8) : 2;
 }
 
+// BASARA_AUDIO_KEEP_BUFFER=0: a device buffer the system enlarged on its own stays enlarged (as before).
+bool KeepBufferWanted() {
+    const char* value = std::getenv("BASARA_AUDIO_KEEP_BUFFER");
+    return value == nullptr || std::strcmp(value, "0") != 0;
+}
+
 const char* PerfModeName(aaudio_performance_mode_t mode) {
     switch (mode) {
     case AAUDIO_PERFORMANCE_MODE_LOW_LATENCY: return "low latency";
@@ -277,6 +283,7 @@ bool AudioBackend::TryOpenAAudioLocked(aaudio_performance_mode_t mode, bool devi
     if (burst > 0) {
         AAudioStream_setBufferSizeInFrames(stream, burst * BurstsWanted());
     }
+    m_bufferWanted = AAudioStream_getBufferSizeInFrames(stream);
     m_lastXruns = AAudioStream_getXRunCount(stream);
     RT_LOGF(RT_TAG_AUDIO, "AAudio output: %d Hz, %s (asked %s), %s%s, burst %d, buffer %d of %d frames, usage %s\n",
             AAudioStream_getSampleRate(stream), PerfModeName(AAudioStream_getPerformanceMode(stream)),
@@ -391,6 +398,17 @@ void AudioBackend::CountXrunsLocked() {
     if (m_aaudio == nullptr) {
         return;
     }
+    // A buffer larger than this side set, with no underrun to grow it and no reopen: the system resized it
+    // (vivo I2405, Android 17, pgo6: 1280 -> 4096 frames mid-battle, the sound 35 -> 185 ms in the device
+    // for the rest of the session). Set back; a route that needs more underruns and grows it below.
+    if (const int32_t size = AAudioStream_getBufferSizeInFrames(m_aaudio);
+        m_bufferWanted > 0 && size > m_bufferWanted && KeepBufferWanted()) {
+        const int32_t back = AAudioStream_setBufferSizeInFrames(m_aaudio, m_bufferWanted);
+        if (m_bufferResets++ < 8) {
+            RT_LOGF(RT_TAG_AUDIO, "AAudio: the system enlarged the device buffer to %d frames; set back to %d "
+                    "(BASARA_AUDIO_KEEP_BUFFER=0 keeps it)\n", size, back);
+        }
+    }
     const int32_t xruns = AAudioStream_getXRunCount(m_aaudio);
     const uint32_t fresh = xruns > m_lastXruns ? static_cast<uint32_t>(xruns - m_lastXruns) : 0;
     m_lastXruns = xruns;
@@ -402,6 +420,7 @@ void AudioBackend::CountXrunsLocked() {
     const int32_t size = AAudioStream_getBufferSizeInFrames(m_aaudio);
     const int32_t grown = AAudioStream_setBufferSizeInFrames(m_aaudio, size + std::max(burst, 1));
     if (grown > size) {
+        m_bufferWanted = grown;
         RT_LOGF(RT_TAG_AUDIO, "AAudio: %u underruns, device buffer %d -> %d frames\n", fresh, size, grown);
     }
 }

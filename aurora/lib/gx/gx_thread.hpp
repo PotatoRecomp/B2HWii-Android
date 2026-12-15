@@ -94,6 +94,8 @@ bool stream_mark_reached(uint64_t mark) noexcept;
 bool wait_stream_mark(uint64_t mark, SyncReason reason, std::chrono::steady_clock::duration timeout, bool pump);
 // Every wait of the producer for the GX thread, in total (never reset).
 uint64_t producer_wait_total_nanos() noexcept;
+// The GX thread's CPU, sampled every 64th item, per core since the last call; returns the sum.
+uint32_t take_cpu_samples(uint32_t* perCpu, uint32_t cpuCount) noexcept;
 
 // Bisecting (BASARA_GX_SYNC_AFTER=mask): the producer syncs right after the call sites in `bit`
 // (1 GXCallDisplayList, 2 GXEnd, 4 GXLoadTexObj, 8 every posted closure). No-op when not offloading.

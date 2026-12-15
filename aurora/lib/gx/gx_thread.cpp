@@ -19,6 +19,7 @@
 
 #if defined(__linux__)
 #include <pthread.h>
+#include <sched.h>
 #endif
 
 namespace aurora {
@@ -94,6 +95,9 @@ std::atomic<uint64_t> g_syncs[static_cast<int>(SyncReason::Count)]{};
 std::atomic<uint64_t> g_producerWaitNanos{0};
 std::atomic<uint64_t> g_producerWaitTotalNanos{0}; // never reset: the slow-frame line takes deltas
 std::atomic<uint64_t> g_gxBusyNanos{0};
+// Where the GX thread runs: the CPU it is on at every 64th item (AuroraTakeGxThreadCpuSamples).
+constexpr uint32_t kCpuSampleCpus = 32;
+std::atomic<uint32_t> g_cpuSamples[kCpuSampleCpus]{};
 
 void add_producer_wait(Clock::duration waited) noexcept {
   const auto nanos = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(waited).count());
@@ -158,6 +162,7 @@ void thread_main() {
   // one lock a item instead of up to three.
   Chunk doneChunk;
   uint64_t doneFence = 0;
+  uint32_t itemCount = 0;
   for (;;) {
     Item item;
     bool wakeIdle = false;
@@ -211,6 +216,14 @@ void thread_main() {
       doneChunk = item.chunk;
     }
     doneFence = item.fence;
+#if defined(__linux__)
+    if ((++itemCount & 63) == 0) {
+      const int cpu = sched_getcpu();
+      if (cpu >= 0 && static_cast<uint32_t>(cpu) < kCpuSampleCpus) {
+        g_cpuSamples[cpu].fetch_add(1, std::memory_order_relaxed);
+      }
+    }
+#endif
   }
 }
 
@@ -590,6 +603,16 @@ bool wait_stream_mark(uint64_t mark, SyncReason reason, Clock::duration timeout,
 
 uint64_t producer_wait_total_nanos() noexcept { return g_producerWaitTotalNanos.load(std::memory_order_relaxed); }
 
+uint32_t take_cpu_samples(uint32_t* perCpu, uint32_t cpuCount) noexcept {
+  uint32_t total = 0;
+  for (uint32_t cpu = 0; cpu < kCpuSampleCpus; ++cpu) {
+    const uint32_t n = g_cpuSamples[cpu].exchange(0, std::memory_order_relaxed);
+    if (cpu < cpuCount) perCpu[cpu] = n;
+    total += n;
+  }
+  return total;
+}
+
 Stats take_stats() noexcept {
   Stats s;
   s.chunks = g_chunks.exchange(0, std::memory_order_relaxed);
@@ -660,6 +683,14 @@ extern "C" bool AuroraGxThreadMarkReached(uint64_t ticket) {
 extern "C" bool AuroraGxThreadWaitMarkFor(uint64_t ticket, uint32_t timeoutMicros) {
   return aurora::gx::thread::wait_stream_mark(ticket, aurora::gx::thread::SyncReason::EndFrame,
                                               std::chrono::microseconds(timeoutMicros), false);
+}
+
+// Everything the producer has waited for the GX thread, in total (never reset).
+extern "C" uint64_t AuroraGxThreadWaitNanosTotal() { return aurora::gx::thread::producer_wait_total_nanos(); }
+
+// The GX thread's CPU samples per core since the last call (reset on read); returns their sum.
+extern "C" uint32_t AuroraTakeGxThreadCpuSamples(uint32_t* perCpu, uint32_t cpuCount) {
+  return aurora::gx::thread::take_cpu_samples(perCpu, cpuCount);
 }
 
 // Run fn(arg) on the GX thread after everything submitted so far, or now when it is off.

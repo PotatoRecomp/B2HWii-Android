@@ -70,7 +70,10 @@ extern "C" void OSSleepThread_HLE_801aa9b8(CpuContext* cpu);
 
 extern "C" uint32_t GX_HLE_TakeBreakPtCallback();
 extern "C" void GX_HLE_WaitForGpAtRetrace();
+extern "C" void GX_HLE_TakeRetraceWaitStats(uint32_t* waits, uint32_t* gaveUp);
 extern "C" bool AuroraGxThreadEnabled();
+extern "C" uint64_t AuroraGxThreadWaitNanosTotal();
+extern "C" uint32_t AuroraTakeGxThreadCpuSamples(uint32_t* perCpu, uint32_t cpuCount);
 extern "C" void AuroraTakeGxThreadStats(uint64_t* chunks, uint64_t* closures, uint64_t* bytes, uint64_t* syncs,
                                         uint32_t syncCount, uint64_t* producerWaitNanos, uint64_t* gxBusyNanos);
 extern "C" int g_gxFrameCount;
@@ -1334,7 +1337,7 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
     if (presentedXfb) {
         static Clock::time_point s_lastEnd{}, s_windowStart{};
         static int s_logged = 0;
-        static uint64_t s_lastGx = 0, s_lastDvd = 0, s_lastWorkerWait = 0, s_lastRetraceLate = 0;
+        static uint64_t s_lastGx = 0, s_lastDvd = 0, s_lastWorkerWait = 0, s_lastRetraceLate = 0, s_lastGxWait = 0;
         static uint32_t s_lastDvdReads = 0;
         // Where a frame's time off the CPU went besides the retrace wait itself: the game thread
         // waiting for the render worker (a GX drain for the next frame's preparation, GXCopyDisp
@@ -1349,6 +1352,15 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
         const uint64_t gxTotal = AuroraGxProcessNanosTotal();
         const double gxMs = (gxTotal - s_lastGx) / 1e6;
         s_lastGx = gxTotal;
+        // With the GX thread on, "gx" is that thread's decode; what the game thread waited for it is
+        // shown next to the render worker's wait.
+        const bool gxThread = AuroraGxThreadEnabled();
+        double gxWaitMs = 0.0;
+        if (gxThread) {
+            const uint64_t gxWaitTotal = AuroraGxThreadWaitNanosTotal();
+            gxWaitMs = (gxWaitTotal - s_lastGxWait) / 1e6;
+            s_lastGxWait = gxWaitTotal;
+        }
         const uint64_t dvdTotal = DvdReadNanosTotal();
         const uint32_t dvdReads = DvdReadCount();
         const double dvdMs = (dvdTotal - s_lastDvd) / 1e6;
@@ -1412,6 +1424,31 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
                             g_retracesDueBusy.exchange(0, std::memory_order_relaxed),
                             g_rephasedNanos.exchange(0, std::memory_order_relaxed) / 1e6,
                             g_idleSleepOvershootNanos.exchange(0, std::memory_order_relaxed) / 1e6);
+                    if (gxThread) {
+                        // BASARA_GX_THREAD=1 only: how long the game thread waited for the GX thread, the
+                        // retraces that waited for its draw-sync token (and gave up), and the cores it ran
+                        // on (a sample every 64 items).
+                        static uint64_t s_sumGxWait = 0;
+                        const uint64_t gxWait = AuroraGxThreadWaitNanosTotal();
+                        uint32_t retraceWaits = 0, retraceGaveUp = 0;
+                        GX_HLE_TakeRetraceWaitStats(&retraceWaits, &retraceGaveUp);
+                        uint32_t perCpu[32] = {};
+                        const uint32_t samples = AuroraTakeGxThreadCpuSamples(perCpu, 32);
+                        std::string cores;
+                        for (uint32_t cpu = 0; cpu < 32 && samples != 0; ++cpu) {
+                            if (perCpu[cpu] * 100u >= samples) {
+                                cores += cores.empty() ? "" : ", ";
+                                cores += "cpu" + std::to_string(cpu) + " " +
+                                         std::to_string(perCpu[cpu] * 100u / samples) + "%";
+                            }
+                        }
+                        RT_LOGF(RT_TAG_VI,
+                                "gx thread %.0f s: game waited %.2f ms a frame for it; %u retraces waited for its "
+                                "draw-sync token, %u gave up; ran on %s\n",
+                                span, (gxWait - s_sumGxWait) / 1e6 / s_sumFrames, retraceWaits, retraceGaveUp,
+                                samples != 0 ? cores.c_str() : "(not sampled)");
+                        s_sumGxWait = gxWait;
+                    }
                     s_sumStart = now;
                     s_sumFrames = s_sumSlow = 0;
                     s_sumMs = s_sumCpu = 0;
@@ -1420,13 +1457,17 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
                 }
             }
             if (frame > 20.0 && frame < 2000.0 && s_logged++ < 30) {
+                char gxWait[40] = "";
+                if (gxThread) {
+                    std::snprintf(gxWait, sizeof(gxWait), ", gx thread %.2f", gxWaitMs);
+                }
                 RT_LOGF(RT_TAG_VI,
                         "slow frame %.1f ms: game %.2f (gx %.2f, disc %.2f in %u reads), present %.2f, "
-                        "end_frame %.2f, pace %.2f; waited render worker %.2f, retrace late %.2f; "
+                        "end_frame %.2f, pace %.2f; waited render worker %.2f%s, retrace late %.2f; "
                         "thread cpu %.1f user + %.1f kernel, %u page faults\n",
                         frame, ms(presentStart - s_lastEnd), gxMs, dvdMs, frameReads,
                         ms(endFrameStart - presentStart),
-                        ms(paceStart - endFrameStart), ms(now - paceStart), workerWaitMs, retraceLateMs,
+                        ms(paceStart - endFrameStart), ms(now - paceStart), workerWaitMs, gxWait, retraceLateMs,
                         frameUser, frameKernel, frameFaults);
             }
         }

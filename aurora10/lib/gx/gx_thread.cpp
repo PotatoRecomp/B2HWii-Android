@@ -67,6 +67,7 @@ std::atomic<uint64_t> g_closures{0};
 std::atomic<uint64_t> g_bytes{0};
 std::atomic<uint64_t> g_syncs[static_cast<int>(SyncReason::Count)]{};
 std::atomic<uint64_t> g_producerWaitNanos{0};
+std::atomic<uint64_t> g_producerWaitTotalNanos{0}; // never reset: the slow-frame line takes deltas
 std::atomic<uint64_t> g_gxBusyNanos{0};
 
 void run_item(Item& item) {
@@ -366,11 +367,13 @@ bool wait_fence_for(uint64_t ticket, std::chrono::microseconds timeout) {
   g_state.cv.notify_one();
   const auto started = Clock::now();
   const bool reached = g_state.idleCv.wait_for(lock, timeout, [ticket] { return g_state.fenceDone >= ticket; });
-  g_producerWaitNanos.fetch_add(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - started).count(),
-      std::memory_order_relaxed);
+  const auto waited = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - started).count();
+  g_producerWaitNanos.fetch_add(waited, std::memory_order_relaxed);
+  g_producerWaitTotalNanos.fetch_add(waited, std::memory_order_relaxed);
   return reached;
 }
+
+uint64_t producer_wait_total_nanos() noexcept { return g_producerWaitTotalNanos.load(std::memory_order_relaxed); }
 
 void wait_fence(uint64_t ticket, SyncReason reason) {
   if (ticket == 0 || !offload()) {
@@ -399,9 +402,11 @@ void wait_fence(uint64_t ticket, SyncReason reason) {
     }
     lock.lock();
   }
-  g_producerWaitNanos.fetch_add(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - started).count(),
-      std::memory_order_relaxed);
+  {
+    const auto waited = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - started).count();
+    g_producerWaitNanos.fetch_add(waited, std::memory_order_relaxed);
+    g_producerWaitTotalNanos.fetch_add(waited, std::memory_order_relaxed);
+  }
 }
 
 void sync(SyncReason reason) {
@@ -437,9 +442,11 @@ void sync(SyncReason reason) {
     }
     lock.lock();
   }
-  g_producerWaitNanos.fetch_add(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - started).count(),
-      std::memory_order_relaxed);
+  {
+    const auto waited = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - started).count();
+    g_producerWaitNanos.fetch_add(waited, std::memory_order_relaxed);
+    g_producerWaitTotalNanos.fetch_add(waited, std::memory_order_relaxed);
+  }
 }
 
 Stats take_stats() noexcept {
@@ -510,6 +517,15 @@ extern "C" bool AuroraGxThreadMarkReached(uint64_t ticket) {
 // meanwhile (the retrace delivery itself waits here); true once the mark is reached.
 extern "C" bool AuroraGxThreadWaitMarkFor(uint64_t ticket, uint32_t timeoutMicros) {
   return aurora::gx::thread::wait_fence_for(ticket, std::chrono::microseconds(timeoutMicros));
+}
+
+// Everything the producer has waited for the GX thread, in total (never reset).
+extern "C" uint64_t AuroraGxThreadWaitNanosTotal() { return aurora::gx::thread::producer_wait_total_nanos(); }
+
+// The GX thread's CPU samples per core: not taken by this renderer (0, nothing sampled).
+extern "C" uint32_t AuroraTakeGxThreadCpuSamples(uint32_t* perCpu, uint32_t cpuCount) {
+  for (uint32_t cpu = 0; cpu < cpuCount; ++cpu) perCpu[cpu] = 0;
+  return 0;
 }
 
 // Run fn(arg) on the GX thread after everything submitted so far, or now when it is off.

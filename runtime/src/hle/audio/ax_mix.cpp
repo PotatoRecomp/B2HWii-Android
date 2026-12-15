@@ -1149,6 +1149,7 @@ private:
         } else {
             Resample(accel, pb, samples.data(), count, coeffs);
         }
+        accel.Flush();
         static const bool s_stats = std::getenv("BASARA_LOG_FPS") != nullptr;
         if ((s_prefix && *s_prefix) || s_stats) {
             // Near-Nyquist detector: first-difference energy against signal energy (about 4x for a

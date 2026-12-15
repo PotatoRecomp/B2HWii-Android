@@ -201,18 +201,6 @@ uint8_t ReadAramByteSlow(uint32_t addr);
 
 bool ResolveAramWindow(uint32_t addr, AramWindow& window);
 
-inline uint8_t ReadAramByte(uint32_t addr) {
-    static thread_local AramWindow window{};
-    if (addr >= window.begin && addr < window.end &&
-        window.generation == g_aramWindowGeneration.load(std::memory_order_relaxed)) {
-        return window.host[addr - window.begin];
-    }
-    if (ResolveAramWindow(addr, window)) {
-        return window.host[addr - window.begin];
-    }
-    return ReadAramByteSlow(addr);
-}
-
 enum class MailState {
     WaitingForCmdListSize,
     WaitingForCmdListAddress,
@@ -534,6 +522,8 @@ public:
         m_yn1 = pb->adpcm.yn1;
         m_yn2 = pb->adpcm.yn2;
         m_reads_stopped = false;
+        m_read = false;
+        m_window = AramWindow{};
     }
 
     int16_t ReadSample() {
@@ -603,17 +593,22 @@ public:
         // Mirrors DSPAccelerator::SetCurrentAddress's CURRENT_ADDRESS_MASK: keep only the
         // 30-bit ARAM address plus the 0x80000000 write flag.
         m_current &= 0xbfffffffu;
+        m_read = true;
+        return value;
+    }
 
+    // The accelerator's address and ADPCM state into the PB, as they stand after the last read: once per
+    // voice frame, where ReadSample used to store all five after every sample (nothing reads them in
+    // between). Nothing without a read, as before, since Setup masked the address and predictor it loaded.
+    void Flush() {
+        if (!m_read) {
+            return;
+        }
         m_pb->audio_addr.cur_addr_hi = static_cast<uint16_t>(m_current >> 16);
         m_pb->audio_addr.cur_addr_lo = static_cast<uint16_t>(m_current);
         m_pb->adpcm.yn1 = m_yn1;
         m_pb->adpcm.yn2 = m_yn2;
         m_pb->adpcm.pred_scale = m_pred_scale;
-        return value;
-    }
-
-    static uint8_t ReadAram8(uint32_t addr) {
-        return ReadAramByte(addr);
     }
 
 private:
@@ -622,7 +617,25 @@ private:
         m_reads_stopped = false;
     }
 
-    uint16_t CurrentRawSample() const {
+    // Sample bytes through a window this voice holds (it was a thread-local one): no TLS access (a
+    // descriptor call on Android) and no generation check per byte. An Accelerator lives for one
+    // ProcessVoice inside one mix, and the generation only moves with the mix joined (InitAram).
+    uint8_t ReadAram8(uint32_t addr) {
+        if (addr >= m_window.begin && addr < m_window.end) {
+            return m_window.host[addr - m_window.begin];
+        }
+        return ReadAram8Miss(addr);
+    }
+
+    // Kept out of line so the hit above inlines into the decode.
+    __attribute__((noinline)) uint8_t ReadAram8Miss(uint32_t addr) {
+        if (ResolveAramWindow(addr, m_window)) {
+            return m_window.host[addr - m_window.begin];
+        }
+        return ReadAramByteSlow(addr);
+    }
+
+    uint16_t CurrentRawSample() {
         const uint16_t size = m_format & 3u;
         if (size == 0) {
             uint8_t byte = ReadAram8(m_current >> 1);
@@ -647,6 +660,8 @@ private:
     int16_t m_yn2 = 0;
     uint16_t m_pred_scale = 0;
     bool m_reads_stopped = false;
+    bool m_read = false;  // a read happened since Setup (Flush stores)
+    AramWindow m_window{};
 };
 
 }

@@ -680,6 +680,11 @@ private:
     void ProcessPBList(uint32_t pbAddr, bool newFilter, bool oldAxLayout) {
         uint32_t guard = 0;
         while (pbAddr && guard++ < 256) {
+            if (const uint8_t* idle = IdlePB(pbAddr, oldAxLayout)) {
+                pbAddr = Hilo(BigEndian::Read16(idle + offsetof(AXPBWii, next_pb_hi)),
+                              BigEndian::Read16(idle + offsetof(AXPBWii, next_pb_lo)));
+                continue;
+            }
             AXPBWii pb{};
             ReadPB(pbAddr, pb);
             AXBuffers buffers = MixBuffers();
@@ -697,6 +702,41 @@ private:
             WritePB(pbAddr, pb);
             pbAddr = Hilo(pb.next_pb_hi, pb.next_pb_lo);
         }
+    }
+
+    // A PB the full path below would leave exactly as it is: no voice to mix (running != 1) and no PB
+    // updates to apply, so its write-back would only store the bytes just read. Basara chains all 96 PBs
+    // every frame with about ten running, and reading, byte-swapping and writing back the other 86 was
+    // half the mix (PGO profile of 2026-12-15: 149M PB visits, 15M mixed voices). Only with the layout
+    // settled (detection, which only ever picks a running PB, keeps its reads as they were) and the PB
+    // wholly in MEM1/MEM2 (else the per-halfword path, with its own fallbacks, runs as before). Returns
+    // the PB's guest bytes, or nullptr.
+    const uint8_t* IdlePB(uint32_t addr, bool oldAxLayout) const {
+        if (m_pbLayout == PBLayout::Unknown) {
+            return nullptr;
+        }
+        const uint8_t* guest = MixResolveRange(addr, GuestPBBytes(m_pbLayout));
+        if (guest == nullptr || BigEndian::Read16(guest + offsetof(AXPBWii, running)) == 1) {
+            return nullptr;
+        }
+        // Only SkipBiquadGapOnly keeps the update counts in the PB, at the struct's own offset.
+        if (oldAxLayout && m_pbLayout == PBLayout::SkipBiquadGapOnly) {
+            const uint8_t* counts = guest + offsetof(AXPBWii, updates.num_updates);
+            if ((BigEndian::Read16(counts) | BigEndian::Read16(counts + 2) | BigEndian::Read16(counts + 4)) != 0) {
+                return nullptr;
+            }
+        }
+        return guest;
+    }
+
+    static size_t GuestPBBytes(PBLayout layout) {
+        std::array<PBSegment, 3> segments{};
+        const size_t count = PBSegmentsForLayout(layout, segments);
+        size_t end = 0;
+        for (size_t i = 0; i < count; ++i) {
+            end = std::max(end, segments[i].guestOffset + segments[i].byteCount);
+        }
+        return end;
     }
 
     // Four consecutive 0x200-halfword polyphase banks; only the voice resample selects a

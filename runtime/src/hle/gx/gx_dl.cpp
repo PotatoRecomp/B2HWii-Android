@@ -18,7 +18,6 @@ extern "C" void AuroraGxThreadWaitMark(uint64_t ticket);
 extern "C" bool AuroraGxThreadMarkReached(uint64_t ticket);
 
 namespace aurora::gx::fifo {
-bool in_display_list();
 bool submit_raw_draw(GXPrimitive prim, GXVtxFmt fmt, const uint8_t* vertices, uint16_t vtxCount,
                      uint32_t vertexBytes);
 }

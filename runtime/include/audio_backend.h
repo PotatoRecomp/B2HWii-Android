@@ -92,6 +92,8 @@ private:
     AudioRateConverter m_converter;    // under m_stretchMutex
     std::vector<int16_t> m_convertIn;  // the data callback's own
     uint64_t m_nextLatencyLogMs = 0;
+    uint32_t m_latencyGaps = 0;   // the stretcher's totals at the last latency line
+    uint32_t m_latencyTrims = 0;
 #endif
     bool m_useAAudio = false;
     bool m_background = false;

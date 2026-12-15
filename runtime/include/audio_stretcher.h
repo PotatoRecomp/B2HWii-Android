@@ -12,6 +12,10 @@
 class AudioStretcher {
 public:
     void Reset(uint32_t sampleRate);
+    // Full-speed trimming (on unless set off): a backlog that the last seconds never needed is spliced out
+    // down to marginMs (plus half how unevenly it ran) above the lowest it ran, so the sound is not held a
+    // whole start cushion behind.
+    void SetTrim(bool enabled, float marginMs);
     void Push(const int16_t* frames, size_t frameCount);
     // Writes exactly frameCount stereo frames (silence while there is too little input).
     void Pull(int16_t* out, size_t frameCount);
@@ -19,6 +23,8 @@ public:
     struct Stats {
         uint32_t gaps = 0;   // segments played as silence because input ran out
         uint32_t skips = 0;  // jumps forward over a backlog too long to catch up on
+        uint32_t trims = 0;  // splices over a full-speed backlog the last seconds never needed
+        uint32_t pads = 0;   // splices repeating a few ms to keep a trimmed backlog's margin
         float minBacklogMs = -1.0f;
         float minTempo = 0.0f;
         float maxTempo = 0.0f;
@@ -28,13 +34,25 @@ public:
     // What a push waits before it is heard from the stretcher: the backlog past the analysis position
     // plus the output made but not yet pulled, in ms at the game's rate.
     float BufferedMs() const;
+    // The margin trimming keeps now (its base plus what gaps since taught it), in ms.
+    float TrimMarginMs() const;
+    // Gaps and trims since Reset (TakeStats leaves these alone: the latency line reads them).
+    uint32_t GapsTotal() const { return m_gapsTotal; }
+    uint32_t TrimsTotal() const { return m_trimsTotal; }
 
 private:
     bool MakeSegment();
+    bool CarryOn();
     void SilentSegment();
     void Compact();
     float Mono(int64_t frame) const;
     int64_t FindSplice(int64_t lo, int64_t hi) const;
+    void NoteSlack(size_t frameCount);
+    void NextSlackBucket(bool passthrough);
+    void ForgetSlack();
+    bool Trim();
+    bool Pad();
+    void Splice(int64_t c);
 
     uint32_t m_rate = 0;
     int64_t m_hop = 0;      // output frames per segment
@@ -47,6 +65,7 @@ private:
     std::vector<int16_t> m_in;  // interleaved stereo, frame 0 = oldest kept
     double m_nominal = 0.0;     // analysis position
     int64_t m_cont = 0;         // natural continuation of the last segment
+    int64_t m_passLeft = 0;     // frames of the current tempo-1 segment not copied out yet
     bool m_playing = false;
     float m_tempo = 1.0f;
     float m_inputRate = 1.0f;  // input frames per output frame, over the last two seconds
@@ -61,11 +80,31 @@ private:
     float m_lumpRate = 0.0f;     // lumps over two segments, with a 4 s memory
     float m_pullPeak = 0.0f;     // largest output request lately (device burst), frames
 
+    // Trimming. Slack: what a pull left over past the overlap kept for a fade-out, i.e. how much
+    // input could have been missing without a gap; its lowest per second of tempo-1 play is kept for
+    // the last few seconds, and a lowest above the margin is input never needed.
+    bool m_trimEnabled = true;
+    float m_trimMarginMs = 8.0f;       // before half the spread of the seconds judged is added
+    int64_t m_trimBase = 0;            // margin kept, frames
+    int64_t m_trimMin = 0;             // smallest splice worth making, frames
+    int64_t m_bucketSegments = 1;      // segments a second
+    int64_t m_trimLearned = 0;         // added after a gap in a trimmed backlog, wears off
+    bool m_trimmed = false;            // the backlog was trimmed below what stretching needs
+    std::vector<int64_t> m_slackMins;  // lowest slack of each of the last seconds
+    size_t m_slackFilled = 0;          // seconds of tempo-1 play in m_slackMins since the last reset
+    size_t m_slackAt = 0;
+    int64_t m_slackNow = 0;            // lowest slack of the second in progress
+    int64_t m_slackSegments = 0;       // segments in the second in progress
+    int64_t m_sinceTrim = 0;           // segments since the last trim or pad
+    int64_t m_cleanSegments = 0;       // trimmed segments since the last gap (wears m_trimLearned off)
+
     std::vector<int16_t> m_out;
     size_t m_outPos = 0;
 
     Stats m_stats;
     bool m_statsFresh = true;
+    uint32_t m_gapsTotal = 0;
+    uint32_t m_trimsTotal = 0;
 };
 
 // Sample rate conversion for the host output (stereo int16, windowed sinc, 32 taps): the game mixes at

@@ -20,6 +20,21 @@ bool StretchWanted() {
     return value == nullptr || std::strcmp(value, "0") != 0;
 }
 
+// BASARA_AUDIO_TRIM=0: the stretcher keeps its whole start cushion at full speed (64-82 ms behind on the
+// phones of 2026-12-15) instead of trimming it to what the last seconds needed.
+bool TrimWanted() {
+    const char* value = std::getenv("BASARA_AUDIO_TRIM");
+    return value == nullptr || std::strcmp(value, "0") != 0;
+}
+
+// BASARA_AUDIO_TRIM_MS=n: the margin trimming keeps above the lowest the backlog ran, before half its
+// spread is added (8 ms; 0-100).
+float TrimMarginWantedMs() {
+    const char* value = std::getenv("BASARA_AUDIO_TRIM_MS");
+    const float ms = value != nullptr ? static_cast<float>(std::atof(value)) : 8.0f;
+    return std::clamp(ms, 0.0f, 100.0f);
+}
+
 // No pull from the device for this long while the game is pushing audio: the output was lost (on
 // Android AAudio reports AAUDIO_ERROR_DISCONNECTED on a route change and may stay silent).
 constexpr uint64_t kStalledPullMs = 1500;
@@ -287,13 +302,25 @@ void AudioBackend::LogLatencyLocked() {
     const double heard = static_cast<double>(position) + static_cast<double>(nowNs - timeNs) * rate / 1e9;
     const double deviceMs = (static_cast<double>(AAudioStream_getFramesWritten(m_aaudio)) - heard) * 1000.0 / rate;
     float stretchMs = 0.0f;
+    float marginMs = 0.0f;
+    uint32_t gaps = 0;
+    uint32_t trims = 0;
     {
         std::lock_guard<std::mutex> lock(m_stretchMutex);
         stretchMs = m_stretcher.BufferedMs();
+        marginMs = m_stretcher.TrimMarginMs();
+        gaps = m_stretcher.GapsTotal();
+        trims = m_stretcher.TrimsTotal();
     }
+    // Gaps and trims since the last line: a trimmed backlog that still runs dry shows as gaps here, and
+    // its margin grows (BASARA_AUDIO_TRIM=0 / BASARA_AUDIO_TRIM_MS=n to compare).
     RT_LOGF(RT_TAG_AUDIO, "latency: sound about %.0f ms behind the game (device %.0f ms, stretcher %.0f ms), %s at %d Hz, "
-            "buffer %d frames\n", deviceMs + stretchMs, deviceMs, stretchMs,
-            PerfModeName(AAudioStream_getPerformanceMode(m_aaudio)), rate, AAudioStream_getBufferSizeInFrames(m_aaudio));
+            "buffer %d frames; stretcher %u gaps, %u trims, margin %.0f ms\n", deviceMs + stretchMs, deviceMs,
+            stretchMs, PerfModeName(AAudioStream_getPerformanceMode(m_aaudio)), rate,
+            AAudioStream_getBufferSizeInFrames(m_aaudio), gaps >= m_latencyGaps ? gaps - m_latencyGaps : gaps,
+            trims >= m_latencyTrims ? trims - m_latencyTrims : trims, marginMs);
+    m_latencyGaps = gaps;
+    m_latencyTrims = trims;
 }
 
 void AudioBackend::CloseAAudioLocked() {
@@ -411,6 +438,7 @@ bool AudioBackend::EnsureInitializedLocked(uint32_t sampleRate, uint32_t channel
     m_stretch = channels == 2 && StretchWanted();
     if (m_stretch) {
         std::lock_guard<std::mutex> lock(m_stretchMutex);
+        m_stretcher.SetTrim(TrimWanted(), TrimMarginWantedMs());
         m_stretcher.Reset(sampleRate);
     }
 #if defined(__ANDROID__)

@@ -9,6 +9,8 @@
 #include "memory.h"
 #include "runtime_log.h"
 
+#include <dolphin/gx/GXAurora.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -120,6 +122,20 @@ extern "C" void BasaraMovieToRgba8_HLE_80407c38(CpuContext* ctx) {
     const uint32_t src = ctx->gpr[3];
     const uint32_t dst = ctx->gpr[4];
     const uint32_t customTables = Memory::Read32(ctx->gpr[5]);
+    // Proportional HUD keeps a movie in its 4:3 shape (pillarboxed) where a full-frame picture would
+    // otherwise be taken for a layer and stretched to the screen's edges: aurora knows the movie's
+    // texture by its size. Only the ones that fill the screen (the disc's 512x448; its 128x96 ones
+    // are small and stay in the middle with the rest of the 2D). The picture's own width as well when
+    // the buffer is wider: which of the two the game gives its texture was never seen in a log.
+    const uint32_t outWidth = Memory::Read32(dst + 0x10u);
+    const uint32_t outHeight = Memory::Read32(dst + 0xCu);
+    const uint32_t width = Memory::Read32(src + 0x10u);
+    if (outWidth >= 256u && outWidth <= 1024u && outHeight <= 1024u) {
+        AuroraNoteMovieFrame(outWidth, outHeight);
+        if (width != outWidth && width >= 256u && width <= outWidth) {
+            AuroraNoteMovieFrame(width, outHeight);
+        }
+    }
     if (customTables == 0u) {
         // The guest leaves its GQR4 here while it borrows the register; keep that visible.
         Memory::Write32(kSavedGqr4, ctx->gqr[4]);

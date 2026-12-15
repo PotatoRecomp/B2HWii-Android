@@ -53,6 +53,38 @@ bool DeviceRateWanted() {
     return value == nullptr || std::strcmp(value, "0") != 0;
 }
 
+// A/B variants for phones refused the low-latency path even at their own rate (vivo I2405, SM8735: "none"
+// at 48 kHz, 95 ms in the device). AOSP's fast-track test (rate equal to the output's, a fast mixer, a free
+// fast slot) is met by the device-rate open, and a large capacity does not fail it, so the cause is on the
+// phone's side: a vendor route for game audio, its fast slots taken, or no shared MMAP. Defaults unchanged.
+// BASARA_AUDIO_USAGE=media: AAUDIO_USAGE_MEDIA instead of GAME, which some vendors route through their own
+// game-sound processing.
+aaudio_usage_t UsageWanted() {
+    const char* value = std::getenv("BASARA_AUDIO_USAGE");
+    return value != nullptr && std::strcmp(value, "media") == 0 ? AAUDIO_USAGE_MEDIA : AAUDIO_USAGE_GAME;
+}
+
+// BASARA_AUDIO_EXCLUSIVE=1: the low-latency opens ask for an exclusive stream (MMAP straight to the device,
+// past the mixer and its fast slots); AAudio falls back to shared on its own. Screen recordings may then
+// be silent, as with BASARA_AUDIO_RECORDABLE's reason.
+bool ExclusiveWanted() {
+    const char* value = std::getenv("BASARA_AUDIO_EXCLUSIVE");
+    return value != nullptr && std::strcmp(value, "1") == 0;
+}
+
+// BASARA_AUDIO_CAPACITY=n: the buffer capacity asked, in frames (4096; 0 leaves it to AAudio).
+int32_t CapacityWanted() {
+    const char* value = std::getenv("BASARA_AUDIO_CAPACITY");
+    return value != nullptr ? std::clamp(std::atoi(value), 0, 16384) : 4096;
+}
+
+// BASARA_AUDIO_BURSTS=n: the device buffer it starts at, in bursts (2; 1-8). 1 takes a burst off the
+// latency (20 ms on the 640-frame "none" path) and grows back by itself on an underrun.
+int32_t BurstsWanted() {
+    const char* value = std::getenv("BASARA_AUDIO_BURSTS");
+    return value != nullptr ? std::clamp(std::atoi(value), 1, 8) : 2;
+}
+
 const char* PerfModeName(aaudio_performance_mode_t mode) {
     switch (mode) {
     case AAUDIO_PERFORMANCE_MODE_LOW_LATENCY: return "low latency";
@@ -165,17 +197,21 @@ bool AudioBackend::TryOpenAAudioLocked(aaudio_performance_mode_t mode, bool devi
     }
     AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
     AAudioStreamBuilder_setPerformanceMode(builder, mode);
-    AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
+    const bool exclusive = mode == AAUDIO_PERFORMANCE_MODE_LOW_LATENCY && ExclusiveWanted();
+    AAudioStreamBuilder_setSharingMode(builder, exclusive ? AAUDIO_SHARING_MODE_EXCLUSIVE : AAUDIO_SHARING_MODE_SHARED);
     AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_I16);
     // deviceRate: no rate asked, so the stream opens at the device's own (OpenAAudioLocked).
     if (!deviceRate) {
         AAudioStreamBuilder_setSampleRate(builder, static_cast<int32_t>(m_sampleRate));
     }
     AAudioStreamBuilder_setChannelCount(builder, 2);
-    AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_GAME);
+    const aaudio_usage_t usage = UsageWanted();
+    AAudioStreamBuilder_setUsage(builder, usage);
     // No fixed callback size (ARMSX2): AAudio calls back with the device's native bursts, so the
     // output drains the stretcher as the device consumes instead of in large adapter-sized lumps.
-    AAudioStreamBuilder_setBufferCapacityInFrames(builder, 4096);
+    if (const int32_t capacity = CapacityWanted(); capacity > 0) {
+        AAudioStreamBuilder_setBufferCapacityInFrames(builder, capacity);
+    }
     AAudioStreamBuilder_setDataCallback(builder, &AudioBackend::AAudioData, this);
     AAudioStreamBuilder_setErrorCallback(builder, &AudioBackend::AAudioError, this);
     AAudioStream* stream = nullptr;
@@ -193,8 +229,10 @@ bool AudioBackend::TryOpenAAudioLocked(aaudio_performance_mode_t mode, bool devi
     }
     const int32_t rate = AAudioStream_getSampleRate(stream);
     if (deviceRate && (AAudioStream_getPerformanceMode(stream) != AAUDIO_PERFORMANCE_MODE_LOW_LATENCY || rate <= 0)) {
-        RT_LOGF(RT_TAG_AUDIO, "AAudio at the device rate (%d Hz): %s, not low latency; staying at %u Hz\n", rate,
-                PerfModeName(AAudioStream_getPerformanceMode(stream)), m_sampleRate);
+        RT_LOGF(RT_TAG_AUDIO, "AAudio at the device rate (%d Hz): %s, not low latency (%s, burst %d, usage %s); "
+                "staying at %u Hz\n", rate, PerfModeName(AAudioStream_getPerformanceMode(stream)),
+                AAudioStream_getSharingMode(stream) == AAUDIO_SHARING_MODE_EXCLUSIVE ? "exclusive" : "shared",
+                AAudioStream_getFramesPerBurst(stream), usage == AAUDIO_USAGE_MEDIA ? "media" : "game", m_sampleRate);
         AAudioStream_close(stream);
         m_deviceRateRefused = true;
         return false;
@@ -217,19 +255,21 @@ bool AudioBackend::TryOpenAAudioLocked(aaudio_performance_mode_t mode, bool devi
             return false;
         }
     }
-    // The device buffer starts at two bursts, the latency of the SDL path before it (the default is
-    // the whole 4096-frame capacity: 128 ms at 32 kHz, audibly late), and grows a burst per underrun.
+    // The device buffer starts at two bursts (BASARA_AUDIO_BURSTS), the latency of the SDL path before it
+    // (the default is the whole 4096-frame capacity: 128 ms at 32 kHz, audibly late), and grows a burst
+    // per underrun.
     const int32_t burst = AAudioStream_getFramesPerBurst(stream);
     if (burst > 0) {
-        AAudioStream_setBufferSizeInFrames(stream, burst * 2);
+        AAudioStream_setBufferSizeInFrames(stream, burst * BurstsWanted());
     }
     m_lastXruns = AAudioStream_getXRunCount(stream);
-    RT_LOGF(RT_TAG_AUDIO, "AAudio output: %d Hz, %s (asked %s), %s, burst %d, buffer %d of %d frames\n",
+    RT_LOGF(RT_TAG_AUDIO, "AAudio output: %d Hz, %s (asked %s), %s%s, burst %d, buffer %d of %d frames, usage %s\n",
             AAudioStream_getSampleRate(stream), PerfModeName(AAudioStream_getPerformanceMode(stream)),
             PerfModeName(mode),
             AAudioStream_getSharingMode(stream) == AAUDIO_SHARING_MODE_EXCLUSIVE ? "exclusive" : "shared",
-            AAudioStream_getFramesPerBurst(stream), AAudioStream_getBufferSizeInFrames(stream),
-            AAudioStream_getBufferCapacityInFrames(stream));
+            exclusive ? " (asked exclusive)" : "", AAudioStream_getFramesPerBurst(stream),
+            AAudioStream_getBufferSizeInFrames(stream), AAudioStream_getBufferCapacityInFrames(stream),
+            usage == AAUDIO_USAGE_MEDIA ? "media" : "game");
     if (m_deviceRate != 0) {
         RT_LOGF(RT_TAG_AUDIO, "AAudio: the game's %u Hz converted to the device's %d Hz for the low-latency path\n",
                 m_sampleRate, m_deviceRate);

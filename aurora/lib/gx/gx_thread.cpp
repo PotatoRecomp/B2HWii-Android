@@ -546,6 +546,8 @@ bool wait_stream_mark(uint64_t mark, SyncReason reason, Clock::duration timeout,
   }
   g_syncs[static_cast<int>(reason)].fetch_add(1, std::memory_order_relaxed);
   if (deferred()) {
+    // BASARA_GX_THREAD=4 runs the queue on the producer; a timed wait (the retrace's) leaves it there.
+    if (timeout != Clock::duration::max()) return false;
     run_deferred(0);
     return true;
   }
@@ -651,6 +653,13 @@ extern "C" void AuroraGxThreadWaitMark(uint64_t ticket) {
 
 extern "C" bool AuroraGxThreadMarkReached(uint64_t ticket) {
   return aurora::gx::thread::stream_mark_reached(ticket);
+}
+
+// AuroraGxThreadWaitMark for at most timeoutMicros, without running the guest's alarm/retrace pump
+// meanwhile (the retrace delivery itself waits here); true once the mark is reached.
+extern "C" bool AuroraGxThreadWaitMarkFor(uint64_t ticket, uint32_t timeoutMicros) {
+  return aurora::gx::thread::wait_stream_mark(ticket, aurora::gx::thread::SyncReason::EndFrame,
+                                              std::chrono::microseconds(timeoutMicros), false);
 }
 
 // Run fn(arg) on the GX thread after everything submitted so far, or now when it is off.

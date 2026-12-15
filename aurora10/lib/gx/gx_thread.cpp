@@ -350,6 +350,28 @@ bool fence_reached(uint64_t ticket) {
   return g_state.fenceDone >= ticket;
 }
 
+// wait_fence() for at most `timeout`, without the guest's alarm/retrace pump; true once reached.
+bool wait_fence_for(uint64_t ticket, std::chrono::microseconds timeout) {
+  if (ticket == 0 || !offload()) {
+    return true;
+  }
+  if (deferred()) {
+    // BASARA_GX_THREAD=4 runs the queue on the producer; a timed wait (the retrace's) leaves it there.
+    return fence_reached(ticket);
+  }
+  std::unique_lock lock(g_state.mutex);
+  if (g_state.fenceDone >= ticket) {
+    return true;
+  }
+  g_state.cv.notify_one();
+  const auto started = Clock::now();
+  const bool reached = g_state.idleCv.wait_for(lock, timeout, [ticket] { return g_state.fenceDone >= ticket; });
+  g_producerWaitNanos.fetch_add(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - started).count(),
+      std::memory_order_relaxed);
+  return reached;
+}
+
 void wait_fence(uint64_t ticket, SyncReason reason) {
   if (ticket == 0 || !offload()) {
     return;
@@ -482,6 +504,12 @@ extern "C" void AuroraGxThreadWaitMark(uint64_t ticket) {
 
 extern "C" bool AuroraGxThreadMarkReached(uint64_t ticket) {
   return aurora::gx::thread::fence_reached(ticket);
+}
+
+// AuroraGxThreadWaitMark for at most timeoutMicros, without running the guest's alarm/retrace pump
+// meanwhile (the retrace delivery itself waits here); true once the mark is reached.
+extern "C" bool AuroraGxThreadWaitMarkFor(uint64_t ticket, uint32_t timeoutMicros) {
+  return aurora::gx::thread::wait_fence_for(ticket, std::chrono::microseconds(timeoutMicros));
 }
 
 // Run fn(arg) on the GX thread after everything submitted so far, or now when it is off.

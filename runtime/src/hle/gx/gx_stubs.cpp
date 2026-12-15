@@ -57,10 +57,14 @@ static constexpr uint32_t kGxBreakPtCallbackAddr = 0x80662dbcu;  // BreakPointCB
 // lets the game reuse vertex/matrix/texture buffers the GX thread has yet to read (flicker).
 extern "C" uint64_t AuroraGxThreadMark();
 extern "C" bool AuroraGxThreadMarkReached(uint64_t ticket);
+extern "C" bool AuroraGxThreadWaitMarkFor(uint64_t ticket, uint32_t timeoutMicros);
 extern "C" void AuroraGxThreadPostCall(void (*fn)(uint32_t), uint32_t arg);
 static std::atomic<bool> s_breakPtArmed{false};
 static std::atomic<uint64_t> s_breakPtMark{0};
 static std::atomic<uint32_t> s_drawSyncToken{0};
+// The GX thread's queue position just after the latest draw-sync token (0 with the GX thread off).
+static std::atomic<uint64_t> s_drawSyncMark{0};
+static std::atomic<uint32_t> s_retraceWaits{0}, s_retraceWaitsGaveUp{0};
 
 extern "C" void GX__EnableBreakPt_803804e8(uint32_t ptr) {
     try { Memory::Write32(kGxBreakPtPtrAddr, ptr); } catch (...) {}
@@ -88,7 +92,39 @@ extern "C" uint32_t GX_HLE_TakeBreakPtCallback() {
 
 extern "C" void GX__SetDrawSync_8038172c(uint32_t token) {
     AuroraGxThreadPostCall([](uint32_t t) { s_drawSyncToken.store(t); }, token & 0xFFFFu);
+    s_drawSyncMark.store(AuroraGxThreadMark());
     GX__SetDrawSync_8016ed08(token);
+}
+
+// GX thread: Basara's pre-retrace callback (func_803385F8) shows a new frame only when the draw-sync
+// token set at the end of its drawing has come back, and the GX thread sets it only once it has run
+// everything before it. A token the GX thread reaches 1 ms after the retrace waits a whole retrace
+// more: the 2026-12-15 POCO F4 battles settled on 33 ms frames with 12.6 ms of game-thread CPU. With
+// the GX thread off the token is back as soon as it is written. AdvanceRetrace (vi.cpp) calls this
+// before the retrace callbacks while Basara's main loop waits for that retrace, when the game thread
+// has nothing else to run: it waits up to BASARA_GX_RETRACE_WAIT_US (default 8000, 0 turns it off)
+// for the GX thread to reach the latest token and the armed breakpoint, so the frame shows on this
+// retrace as it would with the GX thread off. Past the limit the callbacks run as before.
+extern "C" void GX_HLE_WaitForGpAtRetrace() {
+    static const uint32_t s_waitUs = [] {
+        const char* env = std::getenv("BASARA_GX_RETRACE_WAIT_US");
+        const long value = env != nullptr ? std::strtol(env, nullptr, 10) : 8000L;
+        const uint32_t us = static_cast<uint32_t>(std::clamp(value, 0L, 16000L));
+        RT_LOGF(RT_TAG_GX, "GX thread: retraces wait up to %u us for the draw-sync token (BASARA_GX_RETRACE_WAIT_US)\n", us);
+        return us;
+    }();
+    if (s_waitUs == 0) return;
+    uint64_t mark = s_drawSyncMark.load();
+    if (s_breakPtArmed.load()) mark = std::max(mark, s_breakPtMark.load());
+    if (mark == 0 || AuroraGxThreadMarkReached(mark)) return;
+    s_retraceWaits.fetch_add(1, std::memory_order_relaxed);
+    if (!AuroraGxThreadWaitMarkFor(mark, s_waitUs)) s_retraceWaitsGaveUp.fetch_add(1, std::memory_order_relaxed);
+}
+
+// Retraces that waited for the GX thread (above) and those of them that gave up, since the last call.
+extern "C" void GX_HLE_TakeRetraceWaitStats(uint32_t* waits, uint32_t* gaveUp) {
+    *waits = s_retraceWaits.exchange(0, std::memory_order_relaxed);
+    *gaveUp = s_retraceWaitsGaveUp.exchange(0, std::memory_order_relaxed);
 }
 PPC_NATIVE_OVERRIDE_VOID(8038172c, GX__SetDrawSync_8038172c, (uint32_t token), (token));
 

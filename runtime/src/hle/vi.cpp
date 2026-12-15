@@ -69,6 +69,7 @@ extern "C" void OSWakeupThread_HLE_801aaaa4(CpuContext* ctx);
 extern "C" void OSSleepThread_HLE_801aa9b8(CpuContext* cpu);
 
 extern "C" uint32_t GX_HLE_TakeBreakPtCallback();
+extern "C" void GX_HLE_WaitForGpAtRetrace();
 extern "C" bool AuroraGxThreadEnabled();
 extern "C" void AuroraTakeGxThreadStats(uint64_t* chunks, uint64_t* closures, uint64_t* bytes, uint64_t* syncs,
                                         uint32_t syncCount, uint64_t* producerWaitNanos, uint64_t* gxBusyNanos);
@@ -623,6 +624,8 @@ void StartStallWatchdogOnce() {
 // (NSMBW logged its four pre-linked boot RELs and dScene_c scene switches here, from
 // __OSModuleInfoList and 0x80428730; Basara has no such RELs and 0x80428730 is its .text.)
 
+extern std::atomic<int64_t> g_mainRetraceWaitNanos;
+
 void AdvanceRetrace(CpuContext* ctx, Clock::time_point retraceStamp, bool serviceAurora) {
     // Prevent re-entry - this can happen if OSWakeupThread triggers SelectThread
     // which goes idle and calls ProcessTimerEvents again
@@ -723,6 +726,11 @@ void AdvanceRetrace(CpuContext* ctx, Clock::time_point retraceStamp, bool servic
         RT_LOGF(RT_TAG_VI, "[retrace %u] preCb=0x%08X postCb=0x%08X\n", retraceValue, preCb, postCb);
     }
     if (ctx) {
+        // GX thread: the frame the main loop waits to show needs its draw-sync token back from the GX
+        // thread first (GX_HLE_WaitForGpAtRetrace, gx_stubs.cpp).
+        if (g_mainRetraceWaitNanos.load(std::memory_order_acquire) != 0 && AuroraGxThreadEnabled()) {
+            GX_HLE_WaitForGpAtRetrace();
+        }
         // Basara: GX breakpoint interrupt, see GX_HLE_TakeBreakPtCallback (gx_stubs.cpp).
         if (const uint32_t bpCb = GX_HLE_TakeBreakPtCallback()) {
             InvokeIndirectCpu(bpCb, ctx);

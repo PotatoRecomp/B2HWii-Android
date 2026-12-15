@@ -100,7 +100,8 @@ public sealed partial class CxxLinearCodeGenerator
         bool gqrConstantsRequireRuntimeGuard = false,
         bool enableLeafAbiSpillElision = false,
         IReadOnlySet<uint>? modOverridableCallTargets = null,
-        bool enableGpuFifoBurstCoalescing = true)
+        bool enableGpuFifoBurstCoalescing = true,
+        bool enableStackRestoredFprProof = false)
     {
         modOverridableCallTargets ??= new HashSet<uint>();
         nonReturningCallTargets ??= new HashSet<uint>();
@@ -125,6 +126,11 @@ public sealed partial class CxxLinearCodeGenerator
             ElideFctiwStackLowWordLoads(
                 ElideOverwrittenPsqStackLoads(leafStackFunction),
                 types));
+        // Before GQR specialization and range lowering: the same register writes, with psq and stack
+        // accesses still in the forms StackRestoredNonvolatileFprMask reads.
+        var stackRestoredFprMask = enableStackRestoredFprProof
+            ? StackRestoredNonvolatileFprMask(func, lrContinuationCallTargets)
+            : 0u;
         var isGuestCallFree = FunctionEligibleForLeafRegisterCache(func);
         var hasProvenKernelEntry = isGuestCallFree && gqrEntryConstants is { Count: > 0 };
         func = GqrConstantPropagation.Specialize(
@@ -159,7 +165,8 @@ public sealed partial class CxxLinearCodeGenerator
                 new SortedSet<int>(), new SortedSet<int>()),
             _guestAbiProvider);
         var leafPreservedFprMask = LeafStackPreservedFprMask(architecturalFunc);
-        var nonvolatileFprWriteMask = FunctionNonvolatileFprWriteMask(architecturalFunc) & ~leafPreservedFprMask;
+        var nonvolatileFprWriteMask = FunctionNonvolatileFprWriteMask(architecturalFunc) &
+                                      ~leafPreservedFprMask & ~stackRestoredFprMask;
         var preservesNonvolatileFprs = nonvolatileFprWriteMask == 0;
         var stackFacts = StackAddressFacts.Build(func);
         // Register residency supersedes the leaf register cache (localizes state via the

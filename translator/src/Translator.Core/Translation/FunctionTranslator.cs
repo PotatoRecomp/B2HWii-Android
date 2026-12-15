@@ -48,6 +48,12 @@ public sealed record TranslationOptions(
     IReadOnlyDictionary<uint, byte>? GqrCalleeWriteMasks = null,
     bool GqrConstantsRequireRuntimeGuard = false,
     bool EnableLeafAbiSpillElision = false,
+    /// <summary>
+    /// Leaves out of a body's nonvolatile FPR write mask (the caller's FPR guard) the registers its
+    /// epilogue reloads from the stack slot its prologue saved them to
+    /// (CxxLinearCodeGenerator.StackRestoredNonvolatileFprMask).
+    /// </summary>
+    bool EnableStackRestoredFprProof = false,
     IReadOnlySet<uint>? ModOverridableCallTargets = null,
     bool GenerateCxx = true,
     bool DiscoveryOnly = false,
@@ -746,7 +752,8 @@ public sealed class FunctionTranslator
             gqrCalleeWriteMasks: options.GqrCalleeWriteMasks,
             gqrConstantsRequireRuntimeGuard: options.GqrConstantsRequireRuntimeGuard,
             enableLeafAbiSpillElision: options.EnableLeafAbiSpillElision,
-            modOverridableCallTargets: options.ModOverridableCallTargets);
+            modOverridableCallTargets: options.ModOverridableCallTargets,
+            enableStackRestoredFprProof: options.EnableStackRestoredFprProof);
     }
 
     private static IrTracePpc CreateTrace(PpcInstruction instruction)

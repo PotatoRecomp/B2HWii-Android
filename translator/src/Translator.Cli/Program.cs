@@ -3986,6 +3986,10 @@ static TranslationOptions WithProjectCodegenPolicy(
         // leaf, so a partial mod chunk that only carries one half of an ABI
         // prologue is rejected rather than mis-transformed.
         EnableLeafAbiSpillElision = true,
+        // Self-guarding too: a register is left out of the FPR guard only when every return path
+        // reloads it from the slot the entry value was saved to. WII_FPR_RESTORE_PROOF=0 turns it off
+        // (every written f14-f31 guarded, as before), for an A/B.
+        EnableStackRestoredFprProof = Environment.GetEnvironmentVariable("WII_FPR_RESTORE_PROOF") != "0",
     };
 
 /// <summary>

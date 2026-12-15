@@ -1216,6 +1216,11 @@ PresenterState g_presenter;
 std::atomic<bool> g_presenterStarted{false};
 
 void presenter_main() noexcept {
+#if defined(__linux__)
+  // Unnamed, it inherited "FrameWorker" from the worker that starts it, and CPU placement
+  // (runtime cpu_boost.cpp) treated it as a second frame worker; it still does, by this name.
+  pthread_setname_np(pthread_self(), "Presenter");
+#endif
   if (!SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_HIGH)) {
     Log.warn("Could not raise the asynchronous presenter thread priority: {}", SDL_GetError());
   }

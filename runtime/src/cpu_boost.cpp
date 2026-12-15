@@ -87,8 +87,19 @@ bool IsHelperThread(const char* name) {
         const char* value = std::getenv("BASARA_MIX_WORKER_OFFCORE");
         return value != nullptr && value[0] == '1';
     }();
-    return std::strncmp(name, "FrameWorker", 11) == 0 || std::strncmp(name, "SDLAudio", 8) == 0 ||
-           (s_mixOffCore && std::strncmp(name, "AXMixWorker", 11) == 0);
+    // BASARA_CPU_HELPERS=all (an experiment for phones with two big cores, Helio G85: the game thread
+    // has both and is CPU-bound there): the Vulkan submit and completion threads and the pipeline
+    // compile workers are kept off the game thread's cores too. They never hold a frame up on the
+    // CPU, but unpinned they may run on the game thread's core and take time from it.
+    static const bool s_allOffCore = [] {
+        const char* value = std::getenv("BASARA_CPU_HELPERS");
+        return value != nullptr && std::strcmp(value, "all") == 0;
+    }();
+    // "Presenter" is the presentation worker: before it had a name it inherited "FrameWorker".
+    return std::strncmp(name, "FrameWorker", 11) == 0 || std::strncmp(name, "Presenter", 9) == 0 ||
+           std::strncmp(name, "SDLAudio", 8) == 0 || (s_mixOffCore && std::strncmp(name, "AXMixWorker", 11) == 0) ||
+           (s_allOffCore && (std::strncmp(name, "VkSubmit", 8) == 0 || std::strncmp(name, "VkCompletion", 12) == 0 ||
+                             std::strncmp(name, "PipelineWorker", 14) == 0));
 }
 
 bool ReadThreadName(int tid, char* name, size_t size) {
@@ -183,7 +194,7 @@ void PinHelpers() {
         return;
     }
     ForEachThread([&](int tid, const char* name) {
-        const bool worker = std::strncmp(name, "FrameWorker", 11) == 0;
+        const bool worker = std::strncmp(name, "FrameWorker", 11) == 0 || std::strncmp(name, "Presenter", 9) == 0;
         const bool gx = std::strncmp(name, "GxThread", 8) == 0;
         const cpu_set_t* target = nullptr;
         if (s_shareFast && (worker || gx)) {

@@ -30,6 +30,9 @@ typedef unsigned long VisualID;
 // the loader directly.
 extern "C" void* aurora_custom_vulkan_loader();
 #include <dlfcn.h>
+#if defined(__linux__)
+#include <pthread.h>
+#endif
 
 #include <cstdlib>
 #include <string>
@@ -1534,6 +1537,10 @@ void WaitPresentsDone(WGPUDeviceImpl* dev) {
 }
 
 void SubmitThread(WGPUDeviceImpl* dev) {
+#if defined(__linux__)
+  // Named for profilers and CPU placement (runtime cpu_boost.cpp, BASARA_CPU_HELPERS=all).
+  pthread_setname_np(pthread_self(), "VkSubmit");
+#endif
   std::unique_lock lock(dev->submitMutex);
   for (;;) {
     dev->submitCv.wait(lock, [dev] { return dev->submitStop || !dev->submitJobs.empty(); });
@@ -1835,6 +1842,9 @@ size_t FireReady(WGPUDeviceImpl* dev, const std::function<bool(const FutureRec&)
 }
 
 void CompletionThread(WGPUDeviceImpl* dev) {
+#if defined(__linux__)
+  pthread_setname_np(pthread_self(), "VkCompletion");
+#endif
   while (!dev->stopping.load(std::memory_order_acquire)) {
     uint64_t target = 0;
     {

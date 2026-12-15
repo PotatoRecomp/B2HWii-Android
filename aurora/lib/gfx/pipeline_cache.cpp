@@ -17,6 +17,9 @@
 #include <mutex>
 #include <thread>
 #include <vector>
+#if defined(__linux__)
+#include <pthread.h>
+#endif
 
 #include <SDL3/SDL_iostream.h>
 #include <absl/container/flat_hash_map.h>
@@ -1011,6 +1014,10 @@ static void compile_pending_pipeline(PendingPipeline pending) {
 static void pipeline_worker() {
 #ifdef TRACY_ENABLE
   tracy::SetThreadName("Pipeline compilation thread");
+#endif
+#if defined(__linux__)
+  // Named for profilers and CPU placement (runtime cpu_boost.cpp, BASARA_CPU_HELPERS=all).
+  pthread_setname_np(pthread_self(), "PipelineWorker");
 #endif
 
   while (true) {

@@ -80,7 +80,15 @@ bool PinTo(const long long* freq, long long minKhz, int known) {
 // The GX thread is not one: it is in the hint session instead and the scheduler places it (except on
 // the Android 10 four-big-core phones of PinHelpers).
 bool IsHelperThread(const char* name) {
-    return std::strncmp(name, "FrameWorker", 11) == 0 || std::strncmp(name, "SDLAudio", 8) == 0;
+    // The AX mix worker, only as an experiment (BASARA_MIX_WORKER_OFFCORE=1): an OPPO A54 battle spent
+    // ~30 us an AX frame handing each mix to it on the game thread's own cluster; off those cores its
+    // wakeup cannot displace the game thread, but each mix runs on slower cores.
+    static const bool s_mixOffCore = [] {
+        const char* value = std::getenv("BASARA_MIX_WORKER_OFFCORE");
+        return value != nullptr && value[0] == '1';
+    }();
+    return std::strncmp(name, "FrameWorker", 11) == 0 || std::strncmp(name, "SDLAudio", 8) == 0 ||
+           (s_mixOffCore && std::strncmp(name, "AXMixWorker", 11) == 0);
 }
 
 bool ReadThreadName(int tid, char* name, size_t size) {
@@ -145,6 +153,32 @@ void PinHelpers() {
         }
         return android_get_device_api_level() < 30 && CPU_COUNT(&g_pinMask) >= 4;
     }();
+    // The AX mix worker where the game thread has a core of its own (a POCO F4: the prime core). The game
+    // thread wakes it about six times a frame and the scheduler kept it on the waker's core: on a 1.0.9-perf1
+    // log every mix ran there and pre-empted the game thread, 0.9 ms a frame. It goes to the next fastest
+    // cores instead (the F4's three 2.4 GHz ones) rather than to any other core, where a little one would
+    // make each mix slower. BASARA_MIX_WORKER_OFFCORE=0 leaves it to the scheduler, 1 keeps it off the game
+    // thread's cores on every phone (IsHelperThread).
+    static const cpu_set_t nextFastest = [] {
+        long long best = -1;
+        for (int cpu = 0; cpu < kMaxCpus; ++cpu) {
+            if (!CPU_ISSET(cpu, &g_pinMask)) {
+                best = std::max(best, MaxFreqKhz(cpu));
+            }
+        }
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        for (int cpu = 0; cpu < kMaxCpus; ++cpu) {
+            if (best > 0 && !CPU_ISSET(cpu, &g_pinMask) && MaxFreqKhz(cpu) == best) {
+                CPU_SET(cpu, &set);
+            }
+        }
+        return set;
+    }();
+    static const bool s_mixNextFastest = [] {
+        return std::getenv("BASARA_MIX_WORKER_OFFCORE") == nullptr && CPU_COUNT(&g_pinMask) == 1 &&
+               CPU_COUNT(&nextFastest) > 0;
+    }();
     if (!s_enabled || CPU_COUNT(&others) == 0) {
         return;
     }
@@ -154,6 +188,8 @@ void PinHelpers() {
         const cpu_set_t* target = nullptr;
         if (s_shareFast && (worker || gx)) {
             target = &g_pinMask;
+        } else if (s_mixNextFastest && std::strncmp(name, "AXMixWorker", 11) == 0) {
+            target = &nextFastest;
         } else if (IsHelperThread(name)) {
             target = &others;
         } else {
@@ -165,7 +201,9 @@ void PinHelpers() {
         }
         if (sched_setaffinity(tid, sizeof(*target), target) == 0 && ++g_helperPins <= 6) {
             RT_LOGF(RT_TAG_RUNTIME, "cpu boost: %s (%d) %s (%d cores)\n", name, tid,
-                    target == &g_pinMask ? "shares the game thread's cluster" : "kept off the game thread's cores",
+                    target == &g_pinMask     ? "shares the game thread's cluster"
+                    : target == &nextFastest ? "on the next fastest cores"
+                                             : "kept off the game thread's cores",
                     CPU_COUNT(target));
         }
     });

@@ -144,6 +144,9 @@ bool g_vertexLoader = false;
 // PowerVR: swapchain width rounded down to a multiple of 32 (see choose_gpu_compat).
 static bool g_alignSwapchainWidth32 = false;
 uint32_t g_shaderDebug = 0;
+// GX TEV and texcoords in float math (gx/shader.cpp; see choose_gpu_compat).
+bool g_fastTev = false;
+bool g_fastTexcoords = false;
 static std::string g_adapterName;
 // Written by Dawn's device-loss callback and consumed at ordered frame boundaries. Keep the
 // callback free of logging, allocation, teardown and renderer state mutation.
@@ -340,6 +343,28 @@ static void choose_gpu_compat() {
   g_alignSwapchainWidth32 = !gfx_flag("nopvralign") && (powervr || gfx_flag("pvralign"));
   if (g_alignSwapchainWidth32) {
     Log.info("Swapchain width rounded down to a multiple of 32 (PowerVR)");
+  }
+  // Fast TEV and texcoords (gx/shader.cpp), from SB3Utage 4c2a622/acbb071 (on there since 1.0.7 on every
+  // GPU but PowerVR Rogue). The integer-exact TEV emulation is ~130 scalar instructions a colour stage
+  // against ~10 in float, and B2H's scene pass is where the weak GPUs spend their frame: 35-37 ms for
+  // ~230 draws at 1070x480 on a Mali-G52 MC2 (vivo V2109, malisx2) and 25-38 ms for ~400 draws at
+  // 1604x720 on an Adreno 610 (OPPO CPH2631, stock driver), 2026-12-15. PowerVR keeps the integer
+  // forms: its compiler crashed on the float ones in SB3Utage (Rogue GE8320 on Vulkan 1.1.131, B-Series
+  // BXM-8-256 on 1.1.170), and B2H has no crash guard that would fall back on such a phone; a B-Series on
+  // Vulkan 1.3 played on them there (battles ~34 ms of GPU a frame against ~76 ms). BASARA_FAST_TEV /
+  // BASARA_FAST_UV =0 turn either off, =1 on anywhere (gfx flags nofasttev / nofastuv turn them off).
+  {
+    const auto choose = [powervr](const char* env, std::string_view off) {
+      bool want = !gfx_flag(off) && !powervr;
+      if (const char* v = std::getenv(env); v != nullptr && v[0] != '\0') {
+        want = v[0] == '1';
+      }
+      return want;
+    };
+    g_fastTev = choose("BASARA_FAST_TEV", "nofasttev");
+    g_fastTexcoords = choose("BASARA_FAST_UV", "nofastuv");
+    Log.info("GX TEV: {} math, texcoords {} (BASARA_FAST_TEV, BASARA_FAST_UV)",
+             g_fastTev ? "float" : "8-bit integer", g_fastTexcoords ? "float" : "s24 fixed point");
   }
   if (oldAndroid && adreno5) {
     Log.warn("Unsupported GPU: Adreno 5xx on Android 10 ({}); its Vulkan driver loses the device on the "

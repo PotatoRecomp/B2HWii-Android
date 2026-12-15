@@ -33,8 +33,11 @@ import java.util.zip.ZipOutputStream;
 final class LogShare {
     private LogShare() {}
 
-    /** Files bigger than this (memory dumps) are left out of the zip and listed in skipped.txt. */
-    private static final long MAX_FILE = 8L << 20;
+    /**
+     * Files bigger than this (memory dumps) are left out of the zip and listed in skipped.txt. 32 MB: with the
+     * frame log on (the perf builds, BASARA_LOG_FPS) console.log grows ~8 MB an hour and compresses ~10 times.
+     */
+    private static final long MAX_FILE = 32L << 20;
     /** Discord's upload limit without Nitro: a bigger zip gets a warning. */
     private static final long DISCORD_LIMIT = 10L << 20;
 

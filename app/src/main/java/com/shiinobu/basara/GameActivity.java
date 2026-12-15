@@ -233,6 +233,14 @@ public final class GameActivity extends SDLActivity
             appliedSustained = sustainedMode();
             if (appliedSustained) Os.setenv("BASARA_CPU_BOOST", "0", false);
             if (settings.recordingAudio()) Os.setenv("BASARA_AUDIO_RECORDABLE", "1", false);
+            // Performance test builds (a version name with "perf"): the frame log (every 2 s: where each
+            // frame's time went, the GX and render threads, the GPU, clocks and temperatures) and the CPU
+            // sampler (perf_sampler.cpp, perf-profile.txt) are on, so Send Log carries what a performance
+            // analysis needs. env.txt still wins.
+            if (BuildConfig.VERSION_NAME.contains("perf")) {
+                Os.setenv("BASARA_LOG_FPS", "1", false);
+                Os.setenv("BASARA_PERF_SAMPLER", "1", false);
+            }
             // Low RAM (ARMSX2 caps its texture pools on weak phones): a smaller cache for replaced textures.
             final long ram = DeviceProfile.ramMb(this);
             if (ram > 0 && ram < 4608) Os.setenv("AURORA_REPLACEMENT_CACHE_MB", settings.hdTextures() != 0 ? "192" : "512", false);

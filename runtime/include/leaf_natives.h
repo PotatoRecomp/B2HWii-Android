@@ -24,7 +24,9 @@
 // here, and on the few calls that pump retraces, alarms and audio, the registry path's guard and
 // scope around the pump (OS__RestoreInterrupts_Leaf_8035ff64, hle/os/os_interrupt.cpp); and OSGetTime
 // (9 million calls; it reads the time base into r3/r4). Basara has no preemption at either (SB3Utage
-// added it in 0fc74c6, the reason they stay out there).
+// added it in 0fc74c6, the reason they stay out there). And sin and cos (186 and 177 million calls;
+// Sin_Leaf_80394f3c/Cos_Leaf_80394b30, hle/c_math.cpp: f1 in, f1 out, the guest's own code on a scratch
+// copy of the context for the reductions they leave to it).
 // From the GX-thread round (2026-12-15 POCO F4 profile, calls through the registry a frame):
 // GXGetProjectionv (417) and GXGetViewportv (60), which copy the HLE's projection and viewport into
 // the caller's array, and GXLoadNrmMtxImm (GXLoadPosMtxImm's twin for the normal matrix).
@@ -87,6 +89,8 @@ void GX__GetViewportv_801733e0(uint32_t);
 void GX__LoadNrmMtxImm_80173188(uint32_t, uint32_t);
 void OS__RestoreInterrupts_Leaf_8035ff64(CpuContext*);
 void OS__GetTime_HLE(CpuContext*);
+void Sin_Leaf_80394f3c(CpuContext*);
+void Cos_Leaf_80394b30(CpuContext*);
 }
 
 #define MKW_GUARD_FREE_NATIVE(addr, invoke)                       \
@@ -100,6 +104,8 @@ MKW_GUARD_FREE_NATIVE(8035FF64, OS__RestoreInterrupts_Leaf_8035ff64(c);)  // 798
 MKW_GUARD_FREE_NATIVE(8035FF3C, c->gpr[3] = static_cast<uint32_t>(OS__DisableInterrupts_801a65ac());)  // 648 call sites
 MKW_GUARD_FREE_NATIVE(80004338, Memcpy_HLE_80004338(c);)  // 528 call sites
 MKW_GUARD_FREE_NATIVE(802BF564, BasaraAngleWrap_HLE_802bf564(c);)  // 351 call sites
+MKW_GUARD_FREE_NATIVE(80394F3C, Sin_Leaf_80394f3c(c);)  // 162 call sites
+MKW_GUARD_FREE_NATIVE(80394B30, Cos_Leaf_80394b30(c);)  // 154 call sites
 MKW_GUARD_FREE_NATIVE(80384738, GX__SetTevOrder_8017214c(static_cast<uint32_t>(c->gpr[3]), static_cast<uint32_t>(c->gpr[4]), static_cast<uint32_t>(c->gpr[5]), static_cast<uint32_t>(c->gpr[6]));)  // 79 call sites
 MKW_GUARD_FREE_NATIVE(8035BE7C, DCFlushRange_801a162c(static_cast<uint32_t>(c->gpr[3]), static_cast<uint32_t>(c->gpr[4]));)  // 45 call sites
 MKW_GUARD_FREE_NATIVE(80382E34, GX__SetChanCtrl_80170570(static_cast<uint32_t>(c->gpr[3]), static_cast<uint32_t>(c->gpr[4]), static_cast<uint32_t>(c->gpr[5]), static_cast<uint32_t>(c->gpr[6]), static_cast<uint32_t>(c->gpr[7]), static_cast<uint32_t>(c->gpr[8]), static_cast<uint32_t>(c->gpr[9]));)  // 45 call sites

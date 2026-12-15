@@ -3,7 +3,8 @@
 // against a second reading of it. Integer, branch and condition-register instructions as the Gekko
 // defines them (XER[CA] included), the scalar double loads, stores and arithmetic a few library
 // routines use, and nothing it does not know: an unknown instruction stops the run. Guest RAM is a
-// flat 24 MiB at 0x80000000 (`g_ram`).
+// flat 24 MiB at 0x80000000 (`g_ram`). With `g_followCalls` set, bl calls into the callee (LR saved
+// and restored by the guest code as usual) instead of asking which targets may be skipped.
 #pragma once
 #include <bit>
 #include <cmath>
@@ -17,6 +18,7 @@ namespace ppc {
 
 constexpr uint32_t kBase = 0x80000000u, kSize = 0x01800000u;
 inline uint8_t* g_ram = nullptr;
+inline bool g_followCalls = false;
 
 inline uint8_t* At(uint32_t a, uint32_t n) {
     if (a < kBase || uint64_t(a) + n > uint64_t(kBase) + kSize) {
@@ -123,7 +125,7 @@ inline void Run(uint32_t pc, State& s, AllowedCall&& allowedCall) {
             const uint32_t target = pc + li;
             if (w & 2) goto bad;
             if (w & 1) {
-                const int verdict = static_cast<int>(allowedCall(target));
+                const int verdict = g_followCalls ? 2 : static_cast<int>(allowedCall(target));
                 if (verdict == 0) goto bad;
                 if (verdict == 2) {
                     s.lr = pc + 4;
@@ -250,6 +252,16 @@ inline void Run(uint32_t pc, State& s, AllowedCall&& allowedCall) {
             if (xo10 == 32 || xo10 == 0) FCompare(s, rd >> 2, D(s.f[ra]), D(s.f[rb]));  // fcmpo / fcmpu
             else if (xo10 == 72) s.f[rd] = s.f[rb];                                    // fmr
             else if (xo10 == 40) s.f[rd] = s.f[rb] ^ 0x8000000000000000ull;            // fneg
+            else if (xo10 == 264) s.f[rd] = s.f[rb] & ~0x8000000000000000ull;          // fabs
+            else if (xo10 == 15) {                                                      // fctiwz
+                // The runtime's: NaN and the low end to INT_MIN, the high end to INT_MAX, the word in
+                // the low half and zero above it (PpcClampIntegerWordInline, PpcPackIntegerWordInline).
+                const double v = D(s.f[rb]);
+                const int32_t i = std::isnan(v) || v <= -2147483648.0 ? INT32_MIN
+                                  : v >= 2147483647.0                 ? INT32_MAX
+                                                                      : int32_t(v);
+                s.f[rd] = uint32_t(i);
+            }
             else if (xo5 == 25) s.f[rd] = B(D(s.f[ra]) * D(s.f[rcf]));                 // fmul
             else if (xo5 == 21) s.f[rd] = B(D(s.f[ra]) + D(s.f[rb]));                  // fadd
             else if (xo5 == 20) s.f[rd] = B(D(s.f[ra]) - D(s.f[rb]));                  // fsub

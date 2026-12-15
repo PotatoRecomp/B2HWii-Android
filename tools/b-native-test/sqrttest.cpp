@@ -18,6 +18,10 @@
 
 static long g_translatedCalls = 0;
 
+// sin and cos, in the same file, have their own check (trigtest.cpp).
+extern "C" void func_80394F3C(CpuContext*) {}
+extern "C" void func_80394B30(CpuContext*) {}
+
 // The translated original: the game's bytes in the interpreter, x in f1, the root back in f1.
 extern "C" void func_803950A0(CpuContext* ctx) {
     ++g_translatedCalls;

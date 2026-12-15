@@ -14,3 +14,8 @@ struct CpuContext {
 #define MKW_PPC_COLD __attribute__((cold, noinline))
 #define PPC_NATIVE_OVERRIDE(addr_hex, name, ret_type, arg_list, call_list)
 #define PPC_NATIVE_OVERRIDE_VOID(addr_hex, name, arg_list, call_list)
+#define REGISTER_NATIVE_FUNCTION_AS(address, fn, pretty_name)
+// The thread's current context (CpuContextScope) and the persistent one, as the runtime keeps them.
+inline CpuContext* g_testCurrentContext = nullptr;
+inline CpuContext* TryGetCpuContext() { return g_testCurrentContext; }
+inline CpuContext& GetPersistentCpuContext() { static CpuContext persistent{}; return persistent; }

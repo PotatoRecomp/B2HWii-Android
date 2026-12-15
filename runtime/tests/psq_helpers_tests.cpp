@@ -13,6 +13,12 @@ static void Require(bool condition, const char* message) {
 }
 static void Hash(uint64_t value) { checksum = (checksum ^ value) * 1099511628211ull; }
 
+// The reserved-encoding entry points the generic bodies end in (ppc_helpers.cpp in the runtime,
+// which re-reads the GQR from the context): here they only count.
+static unsigned reservedRoutes = 0;
+extern "C" double PPC_PsqL(uint32_t, uint32_t, uint32_t) { ++reservedRoutes; return 0.0; }
+extern "C" void PPC_PsqSt(uint32_t, double, uint32_t, uint32_t) { ++reservedRoutes; }
+
 template <uint32_t W> static double ReferenceLoad(uint32_t type, uint32_t scale, uint32_t addr) {
     if constexpr (W == 0u) {
         switch (type) {
@@ -101,6 +107,46 @@ template <uint32_t W, uint32_t I> static void Check() {
             Hash(PsqTestMemory::ReadHost<uint64_t>(PsqTestMemory::Pointer(addr)));
             Require(PsqTestMemory::accesses == ((mode == 0 || mode == 4) ? 0u : 1u), "store route");
             if (PsqTestMemory::accesses) Require(PsqTestMemory::address == addr && PsqTestMemory::width == width, "store slow address / width");
+
+            // The GQR-hoisted forms the translated code calls against the cold generic bodies they
+            // fall back to: same bits, same route (reserved encodings reach PPC_PsqL/PPC_PsqSt alike),
+            // on the checked route here and, below, through the flat window (a plain address, and an
+            // MMIO store the write policy keeps off the window).
+            if (mode == 2 || mode == 3) {
+                for (int route = 0; route < 3; ++route) {
+                    const uint32_t at = route == 0 ? addr : route == 1 ? 32u : 0xCC008000u;
+                    PsqTestMemory::checkedAccess = route == 0;
+                    for (const uint32_t gqr : {loadGqr, storeGqr, loadGqr | storeGqr}) {
+                        if (route != 2) {
+                            PsqTestMemory::bytes.fill(0xCD);
+                            BigEndian::Write64(PsqTestMemory::Pointer(at), raw);
+                            reservedRoutes = 0;
+                            PsqTestMemory::accesses = 0;
+                            const auto generic = PpcBitCastToU64Inline(PPC_PsqLGeneric<W, I>(gqr, at));
+                            const unsigned genericRoute = PsqTestMemory::accesses + 16u * reservedRoutes;
+                            reservedRoutes = 0;
+                            PsqTestMemory::accesses = 0;
+                            Require(PpcBitCastToU64Inline(PPC_PsqLGqrInline<W, I>(gqr, at)) == generic, "hoisted load bits");
+                            Require(PsqTestMemory::accesses + 16u * reservedRoutes == genericRoute, "hoisted load route");
+                            Hash(generic);
+                        }
+
+                        PsqTestMemory::bytes.fill(0xCD);
+                        reservedRoutes = 0;
+                        PsqTestMemory::accesses = 0;
+                        PPC_PsqStGeneric<W, I>(gqr, at, value);
+                        const auto genericBytes = PsqTestMemory::bytes;
+                        const unsigned genericStoreRoute = PsqTestMemory::accesses + 16u * reservedRoutes;
+                        PsqTestMemory::bytes.fill(0xCD);
+                        reservedRoutes = 0;
+                        PsqTestMemory::accesses = 0;
+                        PPC_PsqStGqrInline<W, I>(gqr, at, value);
+                        Require(PsqTestMemory::bytes == genericBytes, "hoisted store bits");
+                        Require(PsqTestMemory::accesses + 16u * reservedRoutes == genericStoreRoute, "hoisted store route");
+                    }
+                }
+                PsqTestMemory::checkedAccess = true;
+            }
         }
     }
 }
@@ -129,7 +175,7 @@ int main(int argc, char** argv) {
 #if defined(__x86_64__)
             MkwSetHostFpControl((MkwGetHostFpControl() & ~(3u << 13)) | (rounding << 13));
 #endif
-            Check<0, 0>(); Check<1, 0>(); Check<0, 7>(); Check<1, 7>();
+            Check<0, 0>(); Check<1, 0>(); Check<0, 7>(); Check<1, 7>(); Check<0, 6>(); Check<1, 6>();
         }
         MkwRestoreHostMxcsr(saved);
         std::cout << "passed " << checks << " checks, checksum " << std::hex << checksum << '\n';

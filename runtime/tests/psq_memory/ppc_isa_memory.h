@@ -12,6 +12,9 @@ inline uint32_t address = 0;
 inline size_t width = 0;
 inline unsigned accesses = 0;
 inline bool directStack = false;
+// False: the flat guest window answers (MKW_FLAT_GUEST_BASE + address, low addresses only), and only
+// the MMIO window takes the write policy.
+inline bool checkedAccess = true;
 inline uint8_t* Pointer(uint32_t addr) { return bytes.data() + (addr & 255u); }
 inline void Record(uint32_t addr, size_t size) { address = addr; width = size; ++accesses; }
 template <typename T> T ReadHost(const uint8_t* host) {
@@ -35,7 +38,7 @@ template <typename T> void Write(uint32_t addr, T value) {
 }
 
 namespace GuestFlat {
-inline bool RequiresCheckedAccess() noexcept { return true; }
+inline bool RequiresCheckedAccess() noexcept { return PsqTestMemory::checkedAccess; }
 }
 #define MKW_FLAT_GUEST_BASE (PsqTestMemory::bytes.data())
 
@@ -52,7 +55,7 @@ public:
 };
 
 namespace MemoryInline {
-inline bool FlatWriteNeedsPolicy(uint32_t) { return true; }
+inline bool FlatWriteNeedsPolicy(uint32_t a) { return PsqTestMemory::checkedAccess || (a & 0xFE000000u) == 0xCC000000u; }
 inline bool TryGetPointerFast(uint32_t a, size_t, uint8_t*& host) {
     host = PsqTestMemory::directStack ? PsqTestMemory::Pointer(a) : nullptr;
     return host != nullptr;

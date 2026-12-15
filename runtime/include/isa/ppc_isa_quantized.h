@@ -187,7 +187,7 @@ inline float PpcPsqPow2Inline(int exponent)
 }
 
 template <typename SignedType>
-inline SignedType PpcScaleAndClampPsqInline(float value, uint32_t scale)
+MKW_PPC_FORCE_INLINE SignedType PpcScaleAndClampPsqInline(float value, uint32_t scale)
 {
     if (scale == 0u)
     {
@@ -206,7 +206,7 @@ inline SignedType PpcScaleAndClampPsqInline(float value, uint32_t scale)
 }
 
 template <typename SignedType>
-inline float PpcDequantizePsqInline(SignedType value, uint32_t scale)
+MKW_PPC_FORCE_INLINE float PpcDequantizePsqInline(SignedType value, uint32_t scale)
 {
     if (scale == 0u)
     {
@@ -915,6 +915,58 @@ MKW_PPC_FORCE_INLINE double PPC_PsqLInline(uint32_t addr)
     return PPC_PsqLInline<W, I>(TryGetCpuContext(), addr);
 }
 
+// The s16 forms of PpcLoadPairPsqIntegerFastInline, PpcLoadSinglePsqQuantizedFastInline,
+// PpcStorePairPsqQuantizedFastInline and PpcStoreSinglePsqQuantizedFastInline for the GQR-hoisted
+// entry points below, forced inline: the same host-pointer test, the same big-endian halfwords and
+// the same dequantize/quantize, and the very helper for any access the flat window does not take.
+// Translated code reaches them only from a quantization GQR's hot loop (func_8016574C's), where a
+// plain inline helper was left out of line at -O2.
+MKW_PPC_FORCE_INLINE double PpcLoadPairPsqS16HoistedInline(uint32_t addr, uint32_t scale)
+{
+    if (const uint8_t* host = PpcTryGetPsqReadableHostInline(addr)) [[likely]]
+    {
+        return PpcMakePairedResultInline(
+            PpcDequantizePsqInline(static_cast<int16_t>(BigEndian::Read16(host)), scale),
+            PpcDequantizePsqInline(static_cast<int16_t>(BigEndian::Read16(host + 2)), scale)).d;
+    }
+    return PpcLoadPairPsqIntegerFastInline<int16_t>(addr, scale);
+}
+
+MKW_PPC_FORCE_INLINE double PpcLoadSinglePsqS16HoistedInline(uint32_t addr, uint32_t scale)
+{
+    if (const uint8_t* host = PpcTryGetPsqReadableHostInline(addr)) [[likely]]
+    {
+        return PpcMakePairedResultInline(
+            PpcDequantizePsqInline(static_cast<int16_t>(BigEndian::Read16(host)), scale), 1.0f).d;
+    }
+    return PpcLoadSinglePsqQuantizedFastInline<int16_t>(addr, scale);
+}
+
+MKW_PPC_FORCE_INLINE void PpcStorePairPsqS16HoistedInline(uint32_t addr, double value, uint32_t scale)
+{
+    if (uint8_t* host = PpcTryGetPsqWritableHostInline(addr)) [[likely]]
+    {
+        PPC_FPR fpr{};
+        fpr.d = value;
+        BigEndian::Write16(host, static_cast<uint16_t>(PpcScaleAndClampPsqInline<int16_t>(fpr.paired.ps0, scale)));
+        BigEndian::Write16(host + 2, static_cast<uint16_t>(PpcScaleAndClampPsqInline<int16_t>(fpr.paired.ps1, scale)));
+        return;
+    }
+    PpcStorePairPsqQuantizedFastInline<int16_t>(addr, value, scale);
+}
+
+MKW_PPC_FORCE_INLINE void PpcStoreSinglePsqS16HoistedInline(uint32_t addr, double value, uint32_t scale)
+{
+    if (uint8_t* host = PpcTryGetPsqWritableHostInline(addr)) [[likely]]
+    {
+        PPC_FPR fpr{};
+        fpr.d = value;
+        BigEndian::Write16(host, static_cast<uint16_t>(PpcScaleAndClampPsqInline<int16_t>(fpr.paired.ps0, scale)));
+        return;
+    }
+    PpcStoreSinglePsqQuantizedFastInline<int16_t>(addr, value, scale);
+}
+
 // GQR-hoisting entry points (audit T-GQR). Identical bodies to PPC_PsqLInline/PPC_PsqStInline
 // above, but the GQR value arrives as an argument instead of being reloaded from ctx->gqr[I]
 // at every access, since pointer indirection otherwise forces a reload after every intervening
@@ -939,6 +991,23 @@ MKW_PPC_FORCE_INLINE double PPC_PsqLGqrInline(uint32_t gqrValue, uint32_t addr)
         if (((gqrValue >> 16) & 0x7u) == 0u) [[likely]]
         {
             return PpcLoadSinglePsqFloatFastInline(addr);
+        }
+    }
+
+    // GQR1-7 are the ones code sets up for quantized data: Basara's skinning kernel func_8016574C
+    // loads and stores its normals as s16 with a scale through GQR6, once a vertex, and the four
+    // cold generic calls with the register spills around them were 2.5 % of every block count in
+    // the PGO profile of 2026-12-15. The s16 type (7) is decoded here instead, as the generic body
+    // decodes it (any scale, the ignored GQR bits ignored likewise; PpcLoadPairPsqS16HoistedInline
+    // and its siblings are its calls, inline); every other encoding still goes there. GQR0, which
+    // the compiler keeps at float and nearly every psq site uses, keeps the small inline form.
+    if constexpr (I != 0u)
+    {
+        if (((gqrValue >> 16) & 0x7u) == 7u)
+        {
+            const uint32_t scale = (gqrValue >> 24) & 0x3Fu;
+            if constexpr (W == 0u) return PpcLoadPairPsqS16HoistedInline(addr, scale);
+            else return PpcLoadSinglePsqS16HoistedInline(addr, scale);
         }
     }
 
@@ -1265,6 +1334,19 @@ MKW_PPC_FORCE_INLINE void PPC_PsqStGqrInline(uint32_t gqrValue, uint32_t addr, d
         if ((gqrValue & 0x7u) == 0u) [[likely]]
         {
             PpcStoreSinglePsqFloatFastInline(addr, value);
+            return;
+        }
+    }
+
+    // GQR1-7: s16 inline, as in PPC_PsqLGqrInline (the generic body's exact unscaled case is the
+    // same call with scale 0).
+    if constexpr (I != 0u)
+    {
+        if ((gqrValue & 0x7u) == 7u)
+        {
+            const uint32_t scale = (gqrValue >> 8) & 0x3Fu;
+            if constexpr (W == 0u) PpcStorePairPsqS16HoistedInline(addr, value, scale);
+            else PpcStoreSinglePsqS16HoistedInline(addr, value, scale);
             return;
         }
     }

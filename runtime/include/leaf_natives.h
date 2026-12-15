@@ -13,6 +13,8 @@
 // draw-sync and copy calls, the DSP mail and AI DMA calls. Arguments as AbiTrampoline::LoadArgument
 // takes them: integers from r3 up (the ninth from the caller's stack), floats from f1 up.
 // BASARA_LEAF_NATIVES=0 sends them back through the registry.
+// Sqrt_HLE_803952ec (hle/c_math.cpp) reads and writes f1 instead of r3, and runs the translated sqrt
+// for the inputs it leaves to the guest: translated code that only computes.
 
 extern "C" {
 void DCStoreRangeNoSync_801a16b8(uint32_t, uint32_t);
@@ -63,6 +65,7 @@ void GX__SetNumChans_8017054c(uint32_t);
 void GX__SetVtxAttrFmtv_8016de08(uint32_t, uint32_t);
 void GX__LoadLightObjImm_80170320(uint32_t, uint32_t);
 void GX__SetCullMode_8016f3b8(uint32_t);
+void Sqrt_HLE_803952ec(CpuContext*);
 }
 
 #define MKW_GUARD_FREE_NATIVE(addr, invoke)                       \
@@ -79,6 +82,7 @@ MKW_GUARD_FREE_NATIVE(80384894, GX__SetNumTevStages_801722a8(static_cast<uint32_
 MKW_GUARD_FREE_NATIVE(8035BE50, DCInvalidateRange_801a1600(static_cast<uint32_t>(c->gpr[3]), static_cast<uint32_t>(c->gpr[4]));)  // 42 call sites
 MKW_GUARD_FREE_NATIVE(80380C78, GX__ClearVtxDesc_8016dc34();)  // 38 call sites
 MKW_GUARD_FREE_NATIVE(803810E0, GX__SetTexCoordGen2_8016e37c(static_cast<uint32_t>(c->gpr[3]), static_cast<uint32_t>(c->gpr[4]), static_cast<uint32_t>(c->gpr[5]), static_cast<uint32_t>(c->gpr[6]), static_cast<uint32_t>(c->gpr[7]), static_cast<uint32_t>(c->gpr[8]));)  // 38 call sites
+MKW_GUARD_FREE_NATIVE(803952EC, Sqrt_HLE_803952ec(c);)  // 38 call sites
 MKW_GUARD_FREE_NATIVE(803835F8, GX__LoadTexObj_80170f2c(static_cast<uint32_t>(c->gpr[3]), static_cast<uint32_t>(c->gpr[4]));)  // 34 call sites
 MKW_GUARD_FREE_NATIVE(80381090, GX__SetArray_8016e32c(static_cast<uint32_t>(c->gpr[3]), static_cast<uint32_t>(c->gpr[4]), static_cast<uint32_t>(c->gpr[5]));)  // 33 call sites
 MKW_GUARD_FREE_NATIVE(80381308, GX__SetNumTexGens_8016e5a4(static_cast<uint32_t>(c->gpr[3]));)  // 32 call sites

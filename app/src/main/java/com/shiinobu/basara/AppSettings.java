@@ -354,8 +354,13 @@ final class AppSettings {
      * The menu's switch keeps the player's own choice. The GL backend still turns it off by itself.
      */
     boolean gxThreadAtStart() { return gxThread() || (lowEndLevel() == 2 && fpsLock30()); }
-    /** Real (Hor+) widescreen; off stretches the 4:3 picture, lighter on the CPU. */
-    boolean realWidescreen() { return prefs.getBoolean("real_widescreen", false); }
+    /**
+     * Real (Hor+) widescreen: 16:9 and Fill Screen widen the game's own camera instead of stretching its
+     * 4:3 picture. It also wakes the enemies at the sides, more work for the CPU, so with a Low-End preset
+     * it is off unless turned on; otherwise on (it was off unless turned on, and on a 20:9 phone every
+     * character and cutscene face came out 1.67x as wide). Off stretches the picture, lighter on the CPU.
+     */
+    boolean realWidescreen() { return prefs.getBoolean("real_widescreen", !lowEndApplied()); }
     void setRealWidescreen(boolean on) { prefs.edit().putBoolean("real_widescreen", on).commit(); }
     /**
      * Proportional HUD: 16:9 and Fill Screen keep the HUD, text, menus and movies in the game's 4:3 shape

@@ -1100,8 +1100,9 @@ inline bool GxThread() {
 }
 
 // Hor+ widescreen widens the game's own camera, so it also wakes the enemies at the sides: more
-// work on the game thread, and players heard the sound break up. Off (the default) stretches the
-// 4:3 picture as 1.0 did. BASARA_WIDE_GUEST=1/0 forces it.
+// work on the game thread, and players heard the sound break up. Off stretches the 4:3 picture as
+// 1.0 did. The Android app writes it (Real Widescreen, on unless a Low-End preset is);
+// BASARA_WIDE_GUEST=1/0 forces it.
 inline bool RealWidescreen() {
     if (const char* env = std::getenv("BASARA_WIDE_GUEST"); env && *env) return *env != '0';
     return Get().realWidescreen.value_or(false);

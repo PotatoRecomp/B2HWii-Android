@@ -387,13 +387,22 @@ bool DynamicResolutionTick() {
 // from it (markers over enemies) follows. BASARA_WIDE_GUEST=0 leaves it (aurora alone then widens).
 // 803586AC's C_MTXLightPerspective (a screen effect projecting the camera's EFB copy) reads its own
 // 10/7 copy (0x80668B08); it has to match the camera or the effect slides off the picture.
+// Cutscene cameras are among them: 802BF3F4 is the game's only MTXPerspective caller (m11 x 1.8667
+// instead when game state +0x130 bit 0x20 is set, the split screen's half-height views), and the
+// only viewports it sets (8004BF68, 8004BFD4, 8004C04C) are the whole 448x392 frame and its two
+// halves. A cutscene's letterbox (56 of 392 lines at the top and bottom) is no camera of its own:
+// the picture between the bars comes from the same full-frame camera, so the 1.67x wide faces in
+// 20:9 cutscene screenshots came from Real Widescreen being off, not from a camera it misses.
+// BASARA_LOG_ORTHO logs each perspective aspect the game sets, with its caller, to check one.
 constexpr uint32_t kCameraAspectAddrs[] = {0x80667784u, 0x80668B08u};
 constexpr float kCameraAspectStock = 10.0f / 7.0f;
 constexpr float kCameraHeightScale = 0.93333334f;
 
-// Real widescreen (Hor+, 1.1) only when Config.toml real_widescreen asks (BASARA_WIDE_GUEST). Off,
-// the default: 16:9 and Fill stretch the 4:3 picture as 1.0 did, without the extra enemies the wider
-// camera wakes (the sound broke up on slower phones). Network play always uses it: the camera's width decides which enemies wake.
+// Real widescreen (Hor+, 1.1) when Config.toml real_widescreen asks (BASARA_WIDE_GUEST): the Android
+// app's Real Widescreen, on unless a Low-End preset is (it was off unless turned on, and on a 20:9
+// phone every character and cutscene face came out 1.67x as wide). Off: 16:9 and Fill stretch the 4:3
+// picture as 1.0 did, without the extra enemies the wider camera wakes (the sound broke up on slower
+// phones). Network play always uses it: the camera's width decides which enemies wake.
 bool RealWidescreen() {
     static const bool s_on = RuntimeConfigFile::RealWidescreen();
     return s_on || DetClock::Enabled();

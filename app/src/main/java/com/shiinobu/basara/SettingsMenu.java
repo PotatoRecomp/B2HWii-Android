@@ -135,7 +135,7 @@ final class SettingsMenu {
         restart(null);
         toggleRow(Tr.t("Real Widescreen"), Tr.t("16:9 and Fill Screen show more of the field to the sides instead of "
                         + "stretching it. It also wakes more enemies, so slower phones run heavier and the sound "
-                        + "can break up. Off: stretched, as in 1.0."),
+                        + "can break up. On unless the Low-End preset is on. Off: stretched, as in 1.0."),
                 settings.realWidescreen(), true, on -> {
                     settings.setRealWidescreen(on);
                     confirmRestart(Tr.t("Real Widescreen"), on ? "on" : "off", on ? "off" : "on",

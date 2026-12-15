@@ -776,7 +776,7 @@ No mods yet. Put each mod in its own folder in 	Belum ada mod. Taruh tiap mod di
 Mods Folder	Folder Mod
 Rescan	Pindai Ulang
 Real Widescreen	Layar Lebar Asli
-16:9 and Fill Screen show more of the field to the sides instead of stretching it. It also wakes more enemies, so slower phones run heavier and the sound can break up. Off: stretched, as in 1.0.	16:9 dan Fill Screen memperlihatkan medan lebih luas ke samping, bukan gambar yang ditarik. Musuh yang aktif juga bertambah, jadi HP lambat makin berat dan suara bisa pecah. Mati: gambar ditarik seperti 1.0.
+16:9 and Fill Screen show more of the field to the sides instead of stretching it. It also wakes more enemies, so slower phones run heavier and the sound can break up. On unless the Low-End preset is on. Off: stretched, as in 1.0.	16:9 dan Penuhi Layar memperlihatkan medan lebih luas ke samping, bukan gambar yang ditarik. Musuh yang aktif juga bertambah, jadi HP lambat makin berat dan suara bisa pecah. Menyala kecuali saat preset Low-End aktif. Mati: gambar ditarik seperti 1.0.
 Proportional HUD	HUD Proporsional
 16:9 and Fill Screen keep the HUD, text, menus and movies in their own shape instead of stretching them; bars and fades still reach the edges. Off: stretched to the screen.	16:9 dan Penuhi Layar menjaga HUD, teks, menu, dan video dalam bentuk aslinya, tidak ditarik melebar; bar dan efek gelap-terang tetap sampai ke tepi. Mati: ditarik selebar layar.
 V-Sync now applies at once while playing, without a restart.	V-Sync kini langsung berlaku saat bermain, tanpa restart.

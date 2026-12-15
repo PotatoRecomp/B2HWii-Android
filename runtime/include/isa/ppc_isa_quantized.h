@@ -650,7 +650,7 @@ inline T PpcReadUnpairedPsqStackInline(uint32_t addr)
 }
 
 template <typename T>
-inline void PpcWriteUnpairedPsqStackInline(uint32_t addr, T value)
+MKW_PPC_FORCE_INLINE void PpcWriteUnpairedPsqStackInline(uint32_t addr, T value)
 {
     if constexpr (sizeof(T) == 1)
     {
@@ -790,7 +790,7 @@ inline void PpcStoreSinglePsqFloatStackInline(uint32_t addr, double value)
 }
 
 template <typename QuantizedType>
-inline void PpcStoreSinglePsqQuantizedStackInline(uint32_t addr, double value, uint32_t scale)
+MKW_PPC_FORCE_INLINE void PpcStoreSinglePsqQuantizedStackInline(uint32_t addr, double value, uint32_t scale)
 {
     PPC_FPR fpr{};
     fpr.d = value;
@@ -915,56 +915,82 @@ MKW_PPC_FORCE_INLINE double PPC_PsqLInline(uint32_t addr)
     return PPC_PsqLInline<W, I>(TryGetCpuContext(), addr);
 }
 
-// The s16 forms of PpcLoadPairPsqIntegerFastInline, PpcLoadSinglePsqQuantizedFastInline,
-// PpcStorePairPsqQuantizedFastInline and PpcStoreSinglePsqQuantizedFastInline for the GQR-hoisted
-// entry points below, forced inline: the same host-pointer test, the same big-endian halfwords and
-// the same dequantize/quantize, and the very helper for any access the flat window does not take.
-// Translated code reaches them only from a quantization GQR's hot loop (func_8016574C's), where a
-// plain inline helper was left out of line at -O2.
-MKW_PPC_FORCE_INLINE double PpcLoadPairPsqS16HoistedInline(uint32_t addr, uint32_t scale)
+// The forms of PpcLoadPairPsqIntegerFastInline, PpcLoadSinglePsqQuantizedFastInline,
+// PpcStorePairPsqQuantizedFastInline and PpcStoreSinglePsqQuantizedFastInline the GQR-hoisted entry
+// points below use for GQR1-7, forced inline: the same host-pointer test, the same bytes or
+// big-endian halfwords, the same dequantize/quantize, and the very helper for any access the flat
+// window does not take (and for U8 scale 61's own store path). Translated code reaches them from
+// quantization GQRs' hot loops (the skinning kernels'), where a plain inline helper was left out of
+// line at -O2.
+template <typename ValueType>
+MKW_PPC_FORCE_INLINE ValueType PpcReadPsqHostInline(const uint8_t* host)
 {
+    if constexpr (sizeof(ValueType) == 1) return static_cast<ValueType>(host[0]);
+    else return static_cast<ValueType>(BigEndian::Read16(host));
+}
+
+template <typename ValueType>
+MKW_PPC_FORCE_INLINE void PpcWritePsqHostInline(uint8_t* host, ValueType value)
+{
+    if constexpr (sizeof(ValueType) == 1) host[0] = static_cast<uint8_t>(value);
+    else BigEndian::Write16(host, static_cast<uint16_t>(value));
+}
+
+template <typename ValueType>
+MKW_PPC_FORCE_INLINE double PpcLoadPairPsqIntHoistedInline(uint32_t addr, uint32_t scale)
+{
+    using UnsignedType = std::make_unsigned_t<ValueType>;
     if (const uint8_t* host = PpcTryGetPsqReadableHostInline(addr)) [[likely]]
     {
         return PpcMakePairedResultInline(
-            PpcDequantizePsqInline(static_cast<int16_t>(BigEndian::Read16(host)), scale),
-            PpcDequantizePsqInline(static_cast<int16_t>(BigEndian::Read16(host + 2)), scale)).d;
+            PpcDequantizePsqInline(static_cast<ValueType>(PpcReadPsqHostInline<UnsignedType>(host)), scale),
+            PpcDequantizePsqInline(static_cast<ValueType>(PpcReadPsqHostInline<UnsignedType>(host + sizeof(ValueType))), scale)).d;
     }
-    return PpcLoadPairPsqIntegerFastInline<int16_t>(addr, scale);
+    return PpcLoadPairPsqIntegerFastInline<ValueType>(addr, scale);
 }
 
-MKW_PPC_FORCE_INLINE double PpcLoadSinglePsqS16HoistedInline(uint32_t addr, uint32_t scale)
+template <typename ValueType>
+MKW_PPC_FORCE_INLINE double PpcLoadSinglePsqIntHoistedInline(uint32_t addr, uint32_t scale)
 {
+    using UnsignedType = std::make_unsigned_t<ValueType>;
     if (const uint8_t* host = PpcTryGetPsqReadableHostInline(addr)) [[likely]]
     {
         return PpcMakePairedResultInline(
-            PpcDequantizePsqInline(static_cast<int16_t>(BigEndian::Read16(host)), scale), 1.0f).d;
+            PpcDequantizePsqInline(static_cast<ValueType>(PpcReadPsqHostInline<UnsignedType>(host)), scale), 1.0f).d;
     }
-    return PpcLoadSinglePsqQuantizedFastInline<int16_t>(addr, scale);
+    return PpcLoadSinglePsqQuantizedFastInline<ValueType>(addr, scale);
 }
 
-MKW_PPC_FORCE_INLINE void PpcStorePairPsqS16HoistedInline(uint32_t addr, double value, uint32_t scale)
+template <typename ValueType>
+MKW_PPC_FORCE_INLINE void PpcStorePairPsqIntHoistedInline(uint32_t addr, double value, uint32_t scale)
 {
+    using UnsignedType = std::make_unsigned_t<ValueType>;
+    uint8_t* host = nullptr;
+    if (!(std::is_same_v<ValueType, uint8_t> && scale == 61u)) host = PpcTryGetPsqWritableHostInline(addr);
+    if (host != nullptr) [[likely]]
+    {
+        PPC_FPR fpr{};
+        fpr.d = value;
+        PpcWritePsqHostInline(host, static_cast<UnsignedType>(PpcScaleAndClampPsqInline<ValueType>(fpr.paired.ps0, scale)));
+        PpcWritePsqHostInline(host + sizeof(ValueType),
+                              static_cast<UnsignedType>(PpcScaleAndClampPsqInline<ValueType>(fpr.paired.ps1, scale)));
+        return;
+    }
+    PpcStorePairPsqQuantizedFastInline<ValueType>(addr, value, scale);
+}
+
+template <typename ValueType>
+MKW_PPC_FORCE_INLINE void PpcStoreSinglePsqIntHoistedInline(uint32_t addr, double value, uint32_t scale)
+{
+    using UnsignedType = std::make_unsigned_t<ValueType>;
     if (uint8_t* host = PpcTryGetPsqWritableHostInline(addr)) [[likely]]
     {
         PPC_FPR fpr{};
         fpr.d = value;
-        BigEndian::Write16(host, static_cast<uint16_t>(PpcScaleAndClampPsqInline<int16_t>(fpr.paired.ps0, scale)));
-        BigEndian::Write16(host + 2, static_cast<uint16_t>(PpcScaleAndClampPsqInline<int16_t>(fpr.paired.ps1, scale)));
+        PpcWritePsqHostInline(host, static_cast<UnsignedType>(PpcScaleAndClampPsqInline<ValueType>(fpr.paired.ps0, scale)));
         return;
     }
-    PpcStorePairPsqQuantizedFastInline<int16_t>(addr, value, scale);
-}
-
-MKW_PPC_FORCE_INLINE void PpcStoreSinglePsqS16HoistedInline(uint32_t addr, double value, uint32_t scale)
-{
-    if (uint8_t* host = PpcTryGetPsqWritableHostInline(addr)) [[likely]]
-    {
-        PPC_FPR fpr{};
-        fpr.d = value;
-        BigEndian::Write16(host, static_cast<uint16_t>(PpcScaleAndClampPsqInline<int16_t>(fpr.paired.ps0, scale)));
-        return;
-    }
-    PpcStoreSinglePsqQuantizedFastInline<int16_t>(addr, value, scale);
+    PpcStoreSinglePsqQuantizedFastInline<ValueType>(addr, value, scale);
 }
 
 // GQR-hoisting entry points (audit T-GQR). Identical bodies to PPC_PsqLInline/PPC_PsqStInline
@@ -994,20 +1020,33 @@ MKW_PPC_FORCE_INLINE double PPC_PsqLGqrInline(uint32_t gqrValue, uint32_t addr)
         }
     }
 
-    // GQR1-7 are the ones code sets up for quantized data: Basara's skinning kernel func_8016574C
-    // loads and stores its normals as s16 with a scale through GQR6, once a vertex, and the four
-    // cold generic calls with the register spills around them were 2.5 % of every block count in
-    // the PGO profile of 2026-12-15. The s16 type (7) is decoded here instead, as the generic body
-    // decodes it (any scale, the ignored GQR bits ignored likewise; PpcLoadPairPsqS16HoistedInline
-    // and its siblings are its calls, inline); every other encoding still goes there. GQR0, which
-    // the compiler keeps at float and nearly every psq site uses, keeps the small inline form.
+    // GQR1-7 are the ones code sets up for quantized data: Basara's skinning kernels load s16
+    // normals through GQR6 (func_8016574C, once a vertex) and weights through GQR3 (func_80165844),
+    // and the cold generic calls with the register spills around them were about 3 % of every block
+    // count in the PGO profile of 2026-12-15. The integer types (4-7) are decoded here instead, as
+    // the generic body decodes them (any scale, the ignored GQR bits ignored likewise;
+    // PpcLoadPairPsqIntHoistedInline and its siblings are its calls, inline); the float type with a
+    // scale and the reserved types still go there. GQR0, which the compiler keeps at float and
+    // nearly every psq site uses, keeps the small inline form.
     if constexpr (I != 0u)
     {
-        if (((gqrValue >> 16) & 0x7u) == 7u)
+        const uint32_t scale = (gqrValue >> 24) & 0x3Fu;
+        switch ((gqrValue >> 16) & 0x7u)
         {
-            const uint32_t scale = (gqrValue >> 24) & 0x3Fu;
-            if constexpr (W == 0u) return PpcLoadPairPsqS16HoistedInline(addr, scale);
-            else return PpcLoadSinglePsqS16HoistedInline(addr, scale);
+        case 4u:
+            if constexpr (W == 0u) return PpcLoadPairPsqIntHoistedInline<uint8_t>(addr, scale);
+            else return PpcLoadSinglePsqIntHoistedInline<uint8_t>(addr, scale);
+        case 5u:
+            if constexpr (W == 0u) return PpcLoadPairPsqIntHoistedInline<uint16_t>(addr, scale);
+            else return PpcLoadSinglePsqIntHoistedInline<uint16_t>(addr, scale);
+        case 6u:
+            if constexpr (W == 0u) return PpcLoadPairPsqIntHoistedInline<int8_t>(addr, scale);
+            else return PpcLoadSinglePsqIntHoistedInline<int8_t>(addr, scale);
+        case 7u:
+            if constexpr (W == 0u) return PpcLoadPairPsqIntHoistedInline<int16_t>(addr, scale);
+            else return PpcLoadSinglePsqIntHoistedInline<int16_t>(addr, scale);
+        default:
+            break;
         }
     }
 
@@ -1338,16 +1377,31 @@ MKW_PPC_FORCE_INLINE void PPC_PsqStGqrInline(uint32_t gqrValue, uint32_t addr, d
         }
     }
 
-    // GQR1-7: s16 inline, as in PPC_PsqLGqrInline (the generic body's exact unscaled case is the
-    // same call with scale 0).
+    // GQR1-7: the integer types inline, as in PPC_PsqLGqrInline (the generic body's exact
+    // unscaled cases, U8 scale 61 included, are the same calls with the scale they encode).
     if constexpr (I != 0u)
     {
-        if ((gqrValue & 0x7u) == 7u)
+        const uint32_t scale = (gqrValue >> 8) & 0x3Fu;
+        switch (gqrValue & 0x7u)
         {
-            const uint32_t scale = (gqrValue >> 8) & 0x3Fu;
-            if constexpr (W == 0u) PpcStorePairPsqS16HoistedInline(addr, value, scale);
-            else PpcStoreSinglePsqS16HoistedInline(addr, value, scale);
+        case 4u:
+            if constexpr (W == 0u) PpcStorePairPsqIntHoistedInline<uint8_t>(addr, value, scale);
+            else PpcStoreSinglePsqIntHoistedInline<uint8_t>(addr, value, scale);
             return;
+        case 5u:
+            if constexpr (W == 0u) PpcStorePairPsqIntHoistedInline<uint16_t>(addr, value, scale);
+            else PpcStoreSinglePsqIntHoistedInline<uint16_t>(addr, value, scale);
+            return;
+        case 6u:
+            if constexpr (W == 0u) PpcStorePairPsqIntHoistedInline<int8_t>(addr, value, scale);
+            else PpcStoreSinglePsqIntHoistedInline<int8_t>(addr, value, scale);
+            return;
+        case 7u:
+            if constexpr (W == 0u) PpcStorePairPsqIntHoistedInline<int16_t>(addr, value, scale);
+            else PpcStoreSinglePsqIntHoistedInline<int16_t>(addr, value, scale);
+            return;
+        default:
+            break;
         }
     }
 
@@ -1504,6 +1558,21 @@ MKW_PPC_FORCE_INLINE void PPC_PsqStStackInline(CpuContext* cpu, uint32_t addr, d
         {
             PpcStoreSinglePsqFloatStackInline(addr, value);
             return;
+        }
+        // GQR1-7: a float stored to the stack as an integer, the conversion idiom the game runs
+        // through GQR2 (322 million cold calls in the PGO profile of 2026-12-15). The generic
+        // body's calls for the integer types, inline.
+        if constexpr (I != 0u)
+        {
+            const uint32_t scale = (gqr >> 8) & 0x3Fu;
+            switch (gqr & 0x7u)
+            {
+            case 4u: PpcStoreSinglePsqQuantizedStackInline<uint8_t>(addr, value, scale); return;
+            case 5u: PpcStoreSinglePsqQuantizedStackInline<uint16_t>(addr, value, scale); return;
+            case 6u: PpcStoreSinglePsqQuantizedStackInline<int8_t>(addr, value, scale); return;
+            case 7u: PpcStoreSinglePsqQuantizedStackInline<int16_t>(addr, value, scale); return;
+            default: break;
+            }
         }
     }
 

@@ -146,6 +146,29 @@ template <uint32_t W, uint32_t I> static void Check() {
                     }
                 }
                 PsqTestMemory::checkedAccess = true;
+
+                // The stack-form store (the GQR from the context) against its generic body, through
+                // the checked stack accessors and directly.
+                for (const bool direct : {false, true}) {
+                    PsqTestMemory::directStack = direct;
+                    for (const uint32_t gqr : {loadGqr, storeGqr, loadGqr | storeGqr}) {
+                        CpuContext stackCtx{};
+                        stackCtx.gqr[I] = gqr;
+                        PsqTestMemory::bytes.fill(0xCD);
+                        reservedRoutes = 0;
+                        PsqTestMemory::accesses = 0;
+                        PPC_PsqStStackGeneric<W, I>(gqr, addr, value);
+                        const auto genericBytes = PsqTestMemory::bytes;
+                        const unsigned genericRoute = PsqTestMemory::accesses + 16u * reservedRoutes;
+                        PsqTestMemory::bytes.fill(0xCD);
+                        reservedRoutes = 0;
+                        PsqTestMemory::accesses = 0;
+                        PPC_PsqStStackInline<W, I>(&stackCtx, addr, value);
+                        Require(PsqTestMemory::bytes == genericBytes, "stack store bits");
+                        Require(PsqTestMemory::accesses + 16u * reservedRoutes == genericRoute, "stack store route");
+                    }
+                }
+                PsqTestMemory::directStack = false;
             }
         }
     }
@@ -176,6 +199,7 @@ int main(int argc, char** argv) {
             MkwSetHostFpControl((MkwGetHostFpControl() & ~(3u << 13)) | (rounding << 13));
 #endif
             Check<0, 0>(); Check<1, 0>(); Check<0, 7>(); Check<1, 7>(); Check<0, 6>(); Check<1, 6>();
+            Check<0, 2>(); Check<1, 2>(); Check<0, 3>(); Check<1, 3>();
         }
         MkwRestoreHostMxcsr(saved);
         std::cout << "passed " << checks << " checks, checksum " << std::hex << checksum << '\n';

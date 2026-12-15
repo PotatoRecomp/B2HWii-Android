@@ -395,6 +395,23 @@ std::chrono::microseconds IntervalForFormat(uint32_t tvFormat) {
 // presenter spin window). Larger windows burn a core for no visible gain.
 constexpr std::chrono::microseconds kFinalSpinWindow{500};
 
+// The idle loop's spin before a retrace (BASARA_VI_SPIN_US, 0-4000, default 500 as before). An
+// experiment for phones whose game thread wakes late from the sleep before a retrace (the retraces
+// line's "idle sleep overshoot"): a longer spin keeps the thread on its core through the deadline,
+// at the cost of that much more busy-waiting a frame.
+std::chrono::microseconds RetraceSpinWindow() {
+    static const std::chrono::microseconds window = [] {
+        const char* v = std::getenv("BASARA_VI_SPIN_US");
+        if (v == nullptr) {
+            return kFinalSpinWindow;
+        }
+        const long us = std::clamp(std::strtol(v, nullptr, 10), 0L, 4000L);
+        RT_LOGF(RT_TAG_VI, "retrace spin window %ld us (BASARA_VI_SPIN_US)\n", us);
+        return std::chrono::microseconds(us);
+    }();
+    return window;
+}
+
 void SleepPreciselyUntil(Clock::time_point deadline, bool finishWithSpin = false,
                          std::chrono::microseconds spinWindow = 750us) {
     const auto now = Clock::now();
@@ -1020,10 +1037,11 @@ void VI_HLE_WaitForNextRetracePoll() {
     // Audio DMA and alarm queues still need regular service even when the VI
     // deadline is farther away. The high-resolution wait removes the 1 ms
     // scheduler overshoot when retrace is the next event.
-    const bool retraceIsNext = retraceDeadline <= now + 1ms;
+    const auto spinWindow = RetraceSpinWindow();
+    const bool retraceIsNext = retraceDeadline <= now + std::max<Clock::duration>(1ms, spinWindow);
     g_retracePollEntries.fetch_add(1, std::memory_order_relaxed);
     const auto wakeAt = retraceIsNext ? retraceDeadline : now + 1ms;
-    SleepPreciselyUntil(wakeAt, retraceIsNext, kFinalSpinWindow);
+    SleepPreciselyUntil(wakeAt, retraceIsNext, spinWindow);
     const auto woke = Clock::now();
     g_retracePollSleeps.fetch_add(1, std::memory_order_relaxed);
     g_retracePollSleepNanos.fetch_add(static_cast<uint64_t>(

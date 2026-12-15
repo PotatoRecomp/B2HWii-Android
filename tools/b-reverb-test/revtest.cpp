@@ -1,17 +1,20 @@
-// Host check of the native AXFX reverb against the game's own code: a tiny PowerPC interpreter runs
-// func_803773E0's bytes from main.dol (Gekko single ops as double-then-narrow, as the translator
+// Host check of the native AXFX reverbs against the game's own code: a tiny PowerPC interpreter runs
+// the callback's bytes from main.dol (Gekko single ops as double-then-narrow, as the translator
 // does), the native Callback runs on a copy of the same guest RAM, and every byte outside the stack
 // must match. Random states, lengths, indices, gains, bus buffers on and off, pre-delay on and off.
 // Build and run from this folder (Linux or WSL; the stub headers stand in for the runtime):
 //   clang++ -std=c++20 -O2 -fno-fast-math -ffp-contract=off -Istub revtest.cpp -o revtest
-//   ./revtest ../../assets/basara-heroes/sys/main.dol [trials=300] [seed=12345]
-// 2026-12-15: 75,600 blocks over four seeds, 0 differed; a reassociated sum or a write to the early
-// line (SB3Utage's variant) shows within 60 trials.
+//   ./revtest ../../assets/basara-heroes/sys/main.dol [trials=300] [seed=12345] [dpl2|standard]
+// dpl2 is func_803773E0 (Pro Logic II, four channels), standard func_80376514 (three channels);
+// without either, both.
+// 2026-12-15: dpl2 75,600 blocks over four seeds, 0 differed; a reassociated sum or a write to the
+// early line (SB3Utage's variant) shows within 60 trials.
 #include <bit>
 #include "../../runtime/src/hle/audio/axfx_reverb_native.cpp"
 
 #include <cinttypes>
 #include <random>
+#include <string>
 
 static uint32_t Be32(const uint8_t* p) { uint32_t v; std::memcpy(&v, p, 4); return __builtin_bswap32(v); }
 static uint8_t* At(uint32_t a) {
@@ -85,8 +88,10 @@ static void Interpret(uint32_t pc, Ppc& s) {
             const uint32_t target = pc + li;
             if (w & 2) goto bad;
             if (w & 1) {
-                // _savegpr_24 / _restgpr_24 (r11-based saves of r24..r31): the stack only.
-                if (target != 0x803869ACu && target != 0x803869F8u) goto bad;
+                // _savegpr_24/_restgpr_24 and _savegpr_25/_restgpr_25 (r11-based saves of r24 or r25
+                // up to r31): the stack only.
+                if (target != 0x803869ACu && target != 0x803869F8u && target != 0x803869B0u &&
+                    target != 0x803869FCu) goto bad;
             } else {
                 next = target;
             }
@@ -174,6 +179,11 @@ extern "C" void func_803773E0(CpuContext* ctx) {
     for (int i = 0; i < 32; ++i) s.r[i] = ctx->gpr[i];
     Interpret(0x803773E0u, s);
 }
+extern "C" void func_80376514(CpuContext* ctx) {
+    Ppc s;
+    for (int i = 0; i < 32; ++i) s.r[i] = ctx->gpr[i];
+    Interpret(0x80376514u, s);
+}
 
 static std::vector<uint8_t> LoadDol(const char* path) {
     FILE* f = std::fopen(path, "rb");
@@ -186,15 +196,16 @@ static std::vector<uint8_t> LoadDol(const char* path) {
     return d;
 }
 
-int main(int argc, char** argv) {
-    const auto dol = LoadDol(argc > 1 ? argv[1] : "main.dol");
-    const int trials = argc > 2 ? std::atoi(argv[2]) : 300;
+// One callback, laid out as L says (the native code's own table; the guest code, which never reads
+// that table, is the reference, so a wrong offset there shows as a difference).
+template <const AxfxReverbNative::Layout& L, int N>
+static int Test(const std::vector<uint8_t>& dol, int trials, uint64_t seed) {
     std::vector<uint8_t> ram(Memory::kSize), ramA(Memory::kSize);
     for (int i = 0; i < 18; ++i) {
         const uint32_t off = Be32(&dol[i * 4]), addr = Be32(&dol[0x48 + i * 4]), size = Be32(&dol[0x90 + i * 4]);
         if (size && addr >= Memory::kBase) std::memcpy(&ram[addr - Memory::kBase], &dol[off], size);
     }
-    std::mt19937_64 rng(argc > 3 ? std::strtoull(argv[3], nullptr, 0) : 12345);
+    std::mt19937_64 rng(seed);
     auto uni = [&](double lo, double hi) { return std::uniform_real_distribution<double>(lo, hi)(rng); };
     auto pick = [&](uint32_t lo, uint32_t hi) { return uint32_t(std::uniform_int_distribution<uint64_t>(lo, hi)(rng)); };
     long blocks = 0, mismatches = 0, earlyReturns = 0;
@@ -207,61 +218,62 @@ int main(int argc, char** argv) {
             for (uint32_t i = 0; i < len; ++i) W32(a + 4 * i, std::bit_cast<uint32_t>(float(uni(-amp, amp))));
             return a;
         };
+        auto gain = [&](uint32_t a, double lo, double hi) { W32(a, std::bit_cast<uint32_t>(float(uni(lo, hi)))); };
         const uint32_t S = alloc(0x200);
         for (uint32_t o = 0; o < 0x200; o += 4) W32(S + o, 0);
         const double amp = (t % 3 == 0) ? 1e7 : (t % 3 == 1 ? 3e4 : 1e-30);  // loud, typical, near-subnormal
         const uint32_t earlyLen = pick(3, 300), preLen = (t % 2) ? pick(1, 300) : 0;
-        uint32_t combLen[3], apLen[2], lastLen[4];
+        uint32_t combLen[3], apLen[2], lastLen[N];
         for (auto& v : combLen) v = pick(97, 700);
         for (auto& v : apLen) v = pick(20, 300);
         for (auto& v : lastLen) v = pick(20, 300);
-        W32(S + 0x1C, earlyLen);
-        for (int k = 0; k < 3; ++k) W32(S + 0x10 + 4 * k, pick(0, earlyLen - 1));
-        for (int k = 0; k < 3; ++k) W32(S + 0x24 + 4 * k, std::bit_cast<uint32_t>(float(uni(-1, 1))));
-        W32(S + 0x44, preLen);
-        W32(S + 0x40, preLen ? pick(0, preLen - 1) : pick(0, 5));
+        W32(S + L.earlyLen, earlyLen);
+        for (int k = 0; k < 3; ++k) W32(S + L.earlyIdx + 4 * k, pick(0, earlyLen - 1));
+        for (int k = 0; k < 3; ++k) gain(S + L.taps + 4 * k, -1, 1);
+        W32(S + L.preLen, preLen);
+        W32(S + L.preIdx, preLen ? pick(0, preLen - 1) : pick(0, 5));
         for (int k = 0; k < 3; ++k) {
-            W32(S + 0x88 + 4 * k, combLen[k]);
-            W32(S + 0x7C + 4 * k, pick(0, combLen[k] - 1));
-            W32(S + 0xA0 + 4 * k, std::bit_cast<uint32_t>(float(uni(-0.95, 0.95))));
+            W32(S + L.combLen + 4 * k, combLen[k]);
+            W32(S + L.combIdx + 4 * k, pick(0, combLen[k] - 1));
+            gain(S + L.combCoef + 4 * k, -0.95, 0.95);
         }
-        for (int k = 0; k < 2; ++k) { W32(S + 0xD4 + 4 * k, apLen[k]); W32(S + 0xCC + 4 * k, pick(0, apLen[k] - 1)); }
-        W32(S + 0x124, std::bit_cast<uint32_t>(float(uni(0.3, 0.9))));
-        W32(S + 0x138, std::bit_cast<uint32_t>(float(uni(0, 1))));
-        W32(S + 0x15C, std::bit_cast<uint32_t>(float(uni(0, 1))));
-        W32(S + 0x164, std::bit_cast<uint32_t>(float(uni(0, 1))));
-        W32(S + 0x170, std::bit_cast<uint32_t>(float(uni(0.2, 1.5))));
-        W32(S + 0x174, std::bit_cast<uint32_t>(float(uni(0.2, 1.5))));
-        for (int ch = 0; ch < 4; ++ch) {
-            W32(S + 0x00 + 4 * ch, line(earlyLen, amp));
-            if (preLen) W32(S + 0x30 + 4 * ch, line(preLen, amp));
-            for (int k = 0; k < 3; ++k) W32(S + 0x4C + 12 * ch + 4 * k, line(combLen[k], amp));
-            for (int k = 0; k < 2; ++k) W32(S + 0xAC + 8 * ch + 4 * k, line(apLen[k], amp));
-            W32(S + 0xE4 + 4 * ch, line(lastLen[ch], amp));
-            W32(S + 0xF4 + 4 * ch, pick(0, lastLen[ch] - 1));
-            W32(S + 0x104 + 4 * ch, lastLen[ch]);
-            W32(S + 0x128 + 4 * ch, std::bit_cast<uint32_t>(float(uni(-amp, amp))));
+        for (int k = 0; k < 2; ++k) { W32(S + L.apLen + 4 * k, apLen[k]); W32(S + L.apIdx + 4 * k, pick(0, apLen[k] - 1)); }
+        gain(S + L.allpass, 0.3, 0.9);
+        gain(S + L.damping, 0, 1);
+        gain(S + L.mix, 0, 1);
+        gain(S + L.tail, 0, 1);
+        gain(S + L.gain, 0.2, 1.5);
+        gain(S + L.busGain, 0.2, 1.5);
+        for (int ch = 0; ch < N; ++ch) {
+            W32(S + L.earlyLine + 4 * ch, line(earlyLen, amp));
+            if (preLen) W32(S + L.preLine + 4 * ch, line(preLen, amp));
+            for (int k = 0; k < 3; ++k) W32(S + L.combLine + 12 * ch + 4 * k, line(combLen[k], amp));
+            for (int k = 0; k < 2; ++k) W32(S + L.apLine + 8 * ch + 4 * k, line(apLen[k], amp));
+            W32(S + L.lastLine + 4 * ch, line(lastLen[ch], amp));
+            W32(S + L.lastIdx + 4 * ch, pick(0, lastLen[ch] - 1));
+            W32(S + L.lastLen + 4 * ch, lastLen[ch]);
+            W32(S + L.lowpass + 4 * ch, std::bit_cast<uint32_t>(float(uni(-amp, amp))));
         }
         const uint32_t update = alloc(16);
-        uint32_t in[4];
-        for (int ch = 0; ch < 4; ++ch) { in[ch] = alloc(96 * 4); W32(update + 4 * ch, in[ch]); }
+        uint32_t in[N];
+        for (int ch = 0; ch < N; ++ch) { in[ch] = alloc(96 * 4); W32(update + 4 * ch, in[ch]); }
         const bool bus = t % 4 >= 2;
         if (bus) {
             const uint32_t bi = alloc(16), bo = alloc(16);
-            for (int ch = 0; ch < 4; ++ch) { W32(bi + 4 * ch, alloc(96 * 4)); W32(bo + 4 * ch, alloc(96 * 4)); }
-            W32(S + 0x168, bi);
-            W32(S + 0x16C, bo);
+            for (int ch = 0; ch < N; ++ch) { W32(bi + 4 * ch, alloc(96 * 4)); W32(bo + 4 * ch, alloc(96 * 4)); }
+            W32(S + L.busIn, bi);
+            W32(S + L.busOut, bo);
         }
         for (int b = 0; b < 12; ++b, ++blocks) {
             const int32_t sampleAmp = (t % 3 == 2) ? 3 : (1 << 23);
-            for (int ch = 0; ch < 4; ++ch) {
+            for (int ch = 0; ch < N; ++ch) {
                 for (int i = 0; i < 96; ++i) W32(in[ch] + 4 * i, uint32_t(int32_t(pick(0, 2 * sampleAmp)) - sampleAmp));
                 if (bus) {
-                    const uint32_t p = R32(R32(S + 0x168) + 4 * ch);
+                    const uint32_t p = R32(R32(S + L.busIn) + 4 * ch);
                     for (int i = 0; i < 96; ++i) W32(p + 4 * i, uint32_t(int32_t(pick(0, 2 * sampleAmp)) - sampleAmp));
                 }
             }
-            W32(S + 0x13C, (b == 5) ? pick(1, 7) : 0);  // now and then the flag word's early return
+            W32(S + L.flags, (b == 5) ? pick(1, 7) : 0);  // now and then the flag word's early return
             if (b == 5) ++earlyReturns;
             CpuContext ctx{};
             ctx.gpr[1] = kStackEnd - 0x1000;
@@ -271,9 +283,9 @@ int main(int argc, char** argv) {
             ctx.gpr[4] = S;
             ramA = ram;
             Memory::ram = ramA.data();
-            AxfxReverbNative::Callback(&ctx);  // the native one, on the copy
+            AxfxReverbNative::Callback<L, N>(&ctx);  // the native one, on the copy
             Memory::ram = ram.data();
-            func_803773E0(&ctx);               // the game's code, on the original
+            L.translated(&ctx);                     // the game's code, on the original
             const size_t s0 = kStack - Memory::kBase, s1 = kStackEnd - Memory::kBase;
             if (std::memcmp(ram.data(), ramA.data(), s0) != 0 || std::memcmp(ram.data() + s1, ramA.data() + s1, ram.size() - s1) != 0) {
                 ++mismatches;
@@ -289,6 +301,17 @@ int main(int argc, char** argv) {
             }
         }
     }
-    std::printf("%ld blocks (%ld flag returns), %ld differed\n", blocks, earlyReturns, mismatches);
+    std::printf("%s: %ld blocks (%ld flag returns), %ld differed\n", L.name, blocks, earlyReturns, mismatches);
     return mismatches != 0;
+}
+
+int main(int argc, char** argv) {
+    const auto dol = LoadDol(argc > 1 ? argv[1] : "main.dol");
+    const int trials = argc > 2 ? std::atoi(argv[2]) : 300;
+    const uint64_t seed = argc > 3 ? std::strtoull(argv[3], nullptr, 0) : 12345;
+    const std::string which = argc > 4 ? argv[4] : "";
+    int failed = 0;
+    if (which != "standard") failed |= Test<AxfxReverbNative::kDpl2, 4>(dol, trials, seed);
+    if (which != "dpl2") failed |= Test<AxfxReverbNative::kStandard, 3>(dol, trials, seed);
+    return failed;
 }

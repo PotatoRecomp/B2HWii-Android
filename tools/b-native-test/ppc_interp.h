@@ -72,8 +72,9 @@ inline uint32_t AddCarry(State& s, uint32_t a, uint32_t b, uint32_t cin) {
     return uint32_t(sum);
 }
 
-// Runs from `pc` until the function returns to `s.lr`'s sentinel. `allowedCall` says which bl
-// targets may be skipped (register save/restore helpers that only touch the stack).
+// Runs from `pc` until the function returns to `s.lr`'s sentinel. `allowedCall` says what a bl does:
+// false (0) stops the run, true (1) skips the call (register save/restore helpers that only touch the
+// stack), 2 follows it into the callee, which returns through LR as the guest's would.
 template <typename AllowedCall>
 inline void Run(uint32_t pc, State& s, AllowedCall&& allowedCall) {
     constexpr uint32_t kReturn = 0xDEAD0000u;
@@ -122,7 +123,12 @@ inline void Run(uint32_t pc, State& s, AllowedCall&& allowedCall) {
             const uint32_t target = pc + li;
             if (w & 2) goto bad;
             if (w & 1) {
-                if (!allowedCall(target)) goto bad;
+                const int verdict = static_cast<int>(allowedCall(target));
+                if (verdict == 0) goto bad;
+                if (verdict == 2) {
+                    s.lr = pc + 4;
+                    next = target;
+                }
             } else {
                 next = target;
             }
@@ -232,6 +238,7 @@ inline void Run(uint32_t pc, State& s, AllowedCall&& allowedCall) {
         case 38: W8(ea0, s.r[rd]); break;                                     // stb
         case 39: W8(ea0, s.r[rd]); s.r[ra] = ea0; break;                      // stbu
         case 40: s.r[rd] = R16(ea0); break;                                   // lhz
+        case 42: s.r[rd] = uint32_t(int32_t(int16_t(R16(ea0)))); break;       // lha
         case 44: W16(ea0, s.r[rd]); break;                                    // sth
         case 48: s.f[rd] = B(double(std::bit_cast<float>(R32(ea0)))); break;  // lfs
         case 50: s.f[rd] = R64(ea0); break;                                   // lfd

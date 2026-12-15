@@ -252,9 +252,11 @@ PPC_NATIVE_OVERRIDE_VOID(80382084, GX__SetPointSize_8016f348, (uint32_t pointSiz
 // ============================================================================
 
 namespace {
-thread_local bool g_inGxBeginOrFifo = false;
-thread_local std::chrono::steady_clock::time_point g_nextDeferredTimingPoll{};
-thread_local uint32_t g_deferredTimingCalls = 0;
+// Game thread only, as every GX HLE entry (GXBegin, the HLE FIFO): plain statics, not thread_local,
+// which in a dlopen'ed library cost a dynamic TLS resolver call per access, three a GXBegin.
+bool g_inGxBeginOrFifo = false;
+std::chrono::steady_clock::time_point g_nextDeferredTimingPoll{};
+uint32_t g_deferredTimingCalls = 0;
 
 void ServiceDeferredTimingDuringGxWork() {
     // Wall-clock driven, so where it lands in the guest's execution depends on host speed; the

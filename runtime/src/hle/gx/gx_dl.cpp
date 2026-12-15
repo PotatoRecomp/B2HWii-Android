@@ -554,8 +554,11 @@ static uint64_t DlScanCacheKey(uint32_t listAddr, uint32_t nbytes, uint64_t layo
     return GxDisplayListScanCache::MakeIdentityKey(listAddr, nbytes, layoutHash);
 }
 
+// A plain static, like the scan's layout cache and the flatten scratch: GX HLE runs on the game thread
+// only (guest threads are fibers on it, and aurora's GX thread never calls back into it). As
+// thread_local in a dlopen'ed library each access was a call into the dynamic TLS resolver.
 static DlScanCacheState& DlScanCache() {
-    static thread_local DlScanCacheState s_cache;
+    static DlScanCacheState s_cache;
     return s_cache;
 }
 
@@ -1010,11 +1013,11 @@ struct DlIndexScanVisitor {
     static constexpr bool kHandlesDraw = true;
 
     static std::array<ScanLayoutCacheEntry, 8>& LayoutCache() {
-        static thread_local std::array<ScanLayoutCacheEntry, 8> cache;
+        static std::array<ScanLayoutCacheEntry, 8> cache;
         return cache;
     }
     static uint32_t NextLayoutGeneration() {
-        static thread_local uint32_t counter = 0;
+        static uint32_t counter = 0;
         return ++counter;
     }
 
@@ -1167,7 +1170,7 @@ static bool FlattenDisplayListForAurora(const uint8_t* data, uint32_t nbytes,
 }
 
 static std::vector<uint8_t>& FlattenDisplayListScratch() {
-    static thread_local std::vector<uint8_t> s_scratch;
+    static std::vector<uint8_t> s_scratch;
     return s_scratch;
 }
 

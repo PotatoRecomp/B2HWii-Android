@@ -587,20 +587,41 @@ static inline uint64_t stat_now_ns() {
 // phones (erratum 1188873) the kernel traps every counter read from user space, and timing each of the
 // ~10,000 calls a battle frame cost 13% of the game thread. Over a 2 s log window the estimate holds.
 constexpr uint32_t kStatSampleEvery = 16;
+// Where a counter read is cheap every outermost call is timed: sampled, a menu frame's few calls came
+// out as 0 or sixteen times one call, so slow-frame lines showed "gx 50 ms" in a 22 ms frame (garnet,
+// 2026-12-15). A trapped read costs microseconds and a plain one nanoseconds, so 64 reads tell them
+// apart; measured once, on the first timed call.
+static uint32_t stat_sample_every() {
+  static const uint32_t every = [] {
+    const auto t0 = std::chrono::steady_clock::now();
+    uint64_t sink = 0;
+    for (int i = 0; i < 64; ++i) {
+      sink += stat_now_ns();
+    }
+    const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+    asm volatile("" : : "r"(sink));
+    const uint32_t chosen = ns / 64 > 200 ? kStatSampleEvery : 1u;
+    Log.info("GX timing: {} (counter read {} ns)", chosen == 1 ? "every call" : "1 call in 16", ns / 64);
+    return chosen;
+  }();
+  return every;
+}
 thread_local uint32_t t_statCalls = 0;
 thread_local bool t_statSampled = false;  // the current outermost call is being timed
+thread_local uint32_t t_statWeight = 0;   // how many calls the timed one stands for
 
 struct ProcessTimer {
   uint64_t start = 0;
   ProcessTimer() {
     if (StatTiming() && t_statDepth++ == 0) {
-      t_statSampled = ++t_statCalls % kStatSampleEvery == 0;
+      t_statWeight = stat_sample_every();
+      t_statSampled = ++t_statCalls % t_statWeight == 0;
       if (t_statSampled) start = stat_now_ns();
     }
   }
   ~ProcessTimer() {
     if (StatTiming() && --t_statDepth == 0 && t_statSampled) {
-      const uint64_t elapsed = (stat_now_ns() - start) * kStatSampleEvery;
+      const uint64_t elapsed = (stat_now_ns() - start) * t_statWeight;
       g_statProcessTotalNanos.fetch_add(elapsed, std::memory_order_relaxed);
       g_statProcessNanos.fetch_add(elapsed,
                                    std::memory_order_relaxed);
@@ -635,7 +656,7 @@ uint32_t process(const u8* data, u32 size, bool bigEndian) {
   const uint64_t lockStart = timeLock ? stat_now_ns() : 0;
   std::lock_guard gpuLock(aurora::renderer_gpu_mutex());
   if (timeLock) {
-    g_statLockNanos.fetch_add((stat_now_ns() - lockStart) * kStatSampleEvery, std::memory_order_relaxed);
+    g_statLockNanos.fetch_add((stat_now_ns() - lockStart) * t_statWeight, std::memory_order_relaxed);
   }
   u32 pos = 0;
 

@@ -13,10 +13,14 @@
 // draw-sync and copy calls, the DSP mail and AI DMA calls. Arguments as AbiTrampoline::LoadArgument
 // takes them: integers from r3 up (the ninth from the caller's stack), floats from f1 up.
 // BASARA_LEAF_NATIVES=0 sends them back through the registry.
-// Two take the context instead: Memcpy_HLE_80004338 (hle/c_string.cpp) also sets the scratch
-// registers the guest's loop leaves (r0, r4-r6, cr0, XER[CA]), and Sqrt_HLE_803952ec (hle/c_math.cpp)
-// reads and writes f1 and runs the translated sqrt for the inputs it leaves to the guest, translated
-// code that only computes.
+// Basara's own additions, from the PGO profile of 2026-12-15: OSDisableInterrupts (59 million calls
+// through the registry; it flips the interrupt flag and the current OSContext's mode bit and never
+// switches threads, unlike OSRestoreInterrupts, which services pending interrupts and stays out),
+// and three that take the context: BasaraAngleWrap_HLE_802bf564 (hle/basara_angle.cpp, 42 million
+// calls; reads f1, writes f0-f3), Memcpy_HLE_80004338 (hle/c_string.cpp; also sets the scratch
+// registers the guest's loop leaves: r0, r4-r6, cr0, XER[CA]) and Sqrt_HLE_803952ec (hle/c_math.cpp;
+// reads and writes f1, and runs the translated sqrt, translated code that only computes, for the
+// inputs it leaves to the guest).
 
 extern "C" {
 void DCStoreRangeNoSync_801a16b8(uint32_t, uint32_t);
@@ -69,6 +73,8 @@ void GX__LoadLightObjImm_80170320(uint32_t, uint32_t);
 void GX__SetCullMode_8016f3b8(uint32_t);
 void Sqrt_HLE_803952ec(CpuContext*);
 void Memcpy_HLE_80004338(CpuContext*);
+int32_t OS__DisableInterrupts_801a65ac();
+void BasaraAngleWrap_HLE_802bf564(CpuContext*);
 }
 
 #define MKW_GUARD_FREE_NATIVE(addr, invoke)                       \
@@ -78,7 +84,9 @@ void Memcpy_HLE_80004338(CpuContext*);
         static inline void Invoke(CpuContext* c) { invoke }       \
     };
 
+MKW_GUARD_FREE_NATIVE(8035FF3C, c->gpr[3] = static_cast<uint32_t>(OS__DisableInterrupts_801a65ac());)  // 648 call sites
 MKW_GUARD_FREE_NATIVE(80004338, Memcpy_HLE_80004338(c);)  // 528 call sites
+MKW_GUARD_FREE_NATIVE(802BF564, BasaraAngleWrap_HLE_802bf564(c);)  // 351 call sites
 MKW_GUARD_FREE_NATIVE(80384738, GX__SetTevOrder_8017214c(static_cast<uint32_t>(c->gpr[3]), static_cast<uint32_t>(c->gpr[4]), static_cast<uint32_t>(c->gpr[5]), static_cast<uint32_t>(c->gpr[6]));)  // 79 call sites
 MKW_GUARD_FREE_NATIVE(8035BE7C, DCFlushRange_801a162c(static_cast<uint32_t>(c->gpr[3]), static_cast<uint32_t>(c->gpr[4]));)  // 45 call sites
 MKW_GUARD_FREE_NATIVE(80382E34, GX__SetChanCtrl_80170570(static_cast<uint32_t>(c->gpr[3]), static_cast<uint32_t>(c->gpr[4]), static_cast<uint32_t>(c->gpr[5]), static_cast<uint32_t>(c->gpr[6]), static_cast<uint32_t>(c->gpr[7]), static_cast<uint32_t>(c->gpr[8]), static_cast<uint32_t>(c->gpr[9]));)  // 45 call sites

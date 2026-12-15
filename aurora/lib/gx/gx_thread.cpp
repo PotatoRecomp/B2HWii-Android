@@ -41,12 +41,13 @@ struct Item {
   Chunk chunk;
   std::function<void()> fn;
   uint64_t fence = 0;
+  uint64_t seq = 0; // position in the queue (stream marks)
 };
 
 struct State {
   std::mutex mutex;
   std::condition_variable cv;     // producer -> GX thread: work queued or stop
-  std::condition_variable idleCv; // GX thread -> producer: queue ran empty
+  std::condition_variable idleCv; // GX thread -> producer: queue ran empty, a fence or a mark passed
   std::deque<Item> queue;
   std::vector<Chunk> freeChunks;
   std::thread thread;
@@ -55,19 +56,61 @@ struct State {
   bool stop = false;
   bool busy = false;
   uint64_t nextFence = 0;
-  uint64_t fenceDone = 0;
+  // Written under the mutex, read without it by fence_reached().
+  std::atomic<uint64_t> fenceDone{0};
+  // Who sleeps on the condition variables, so a wake-up is sent only when someone waits. Bionic's
+  // condition variables make every notify a futex system call, waiter or not, and each battle frame
+  // handed the GX thread ~300 chunks and ~300 fences, two notifies each.
+  bool consumerWaiting = false; // the GX thread, in cv.wait
+  uint32_t idleWaiters = 0;     // producers in idleCv waits (sync, wait_fence, stream marks)
 };
 
 State g_state;
 // A forwarded call running on the producer (BASARA_GX_THREAD=2) owns GX state like the GX thread.
 thread_local bool t_runningForwarded = false;
 
+// Stream marks (AuroraGxThreadMark): every queued item (chunk or closure) is numbered, and the GX
+// thread publishes the number of the last one it ran. Items run in order, so "everything up to N has
+// run" is one atomic load. The marks used to be empty fenced closures: the display-list array
+// packing queued one after nearly every list (292 a frame in the 2026-12-15 Poco F4 profile, each a
+// mutex, a closure, a split chunk and two futex wake-ups) and checked slots under the mutex (837 a
+// frame).
+std::atomic<uint64_t> g_itemsQueued{0}; // written by the producer under the mutex
+std::atomic<uint64_t> g_itemsDone{0};
+// The mark a producer sleeps for in wait_stream_mark(), ~0 when none: the GX thread wakes it once
+// the mark has run instead of only at fences and when the queue runs empty.
+std::atomic<uint64_t> g_wakeAtItem{~uint64_t{0}};
+
+uint64_t next_item_seq_locked() noexcept {
+  const uint64_t seq = g_itemsQueued.load(std::memory_order_relaxed) + 1;
+  g_itemsQueued.store(seq, std::memory_order_relaxed);
+  return seq;
+}
+
 std::atomic<uint64_t> g_chunks{0};
 std::atomic<uint64_t> g_closures{0};
 std::atomic<uint64_t> g_bytes{0};
 std::atomic<uint64_t> g_syncs[static_cast<int>(SyncReason::Count)]{};
 std::atomic<uint64_t> g_producerWaitNanos{0};
+std::atomic<uint64_t> g_producerWaitTotalNanos{0}; // never reset: the slow-frame line takes deltas
 std::atomic<uint64_t> g_gxBusyNanos{0};
+
+void add_producer_wait(Clock::duration waited) noexcept {
+  const auto nanos = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(waited).count());
+  g_producerWaitNanos.fetch_add(nanos, std::memory_order_relaxed);
+  g_producerWaitTotalNanos.fetch_add(nanos, std::memory_order_relaxed);
+}
+
+// The GX thread, after running item `seq`: publishes it, and wakes a producer sleeping for it.
+void publish_item_done(uint64_t seq) noexcept {
+  // Sequentially consistent on both sides with wait_stream_mark(): either it sees this store, or
+  // this sees its g_wakeAtItem.
+  g_itemsDone.store(seq, std::memory_order_seq_cst);
+  if (seq >= g_wakeAtItem.load(std::memory_order_seq_cst)) {
+    std::lock_guard lock(g_state.mutex);
+    g_state.idleCv.notify_all();
+  }
+}
 
 void run_item(Item& item) {
   if (item.fn) {
@@ -111,10 +154,24 @@ void thread_main() {
   // traps the counter read), which was 7.7% of this thread on a Redmi (Adreno 618).
   Clock::time_point busySince{};
   bool timing = false;
+  // The chunk and the fence of the item just run go back under the lock that takes the next item:
+  // one lock a item instead of up to three.
+  Chunk doneChunk;
+  uint64_t doneFence = 0;
   for (;;) {
     Item item;
+    bool wakeIdle = false;
     {
       std::unique_lock lock(g_state.mutex);
+      if (doneChunk.data != nullptr) {
+        g_state.freeChunks.push_back(doneChunk);
+        doneChunk = {};
+      }
+      if (doneFence != 0) {
+        g_state.fenceDone.store(doneFence, std::memory_order_release);
+        doneFence = 0;
+        wakeIdle = g_state.idleWaiters != 0;
+      }
       if (g_state.queue.empty()) {
         g_state.busy = false;
         if (timing) {
@@ -123,8 +180,11 @@ void thread_main() {
               std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - busySince).count(),
               std::memory_order_relaxed);
         }
-        g_state.idleCv.notify_all();
+        if (g_state.idleWaiters != 0) g_state.idleCv.notify_all();
+        wakeIdle = false;
+        g_state.consumerWaiting = true;
         g_state.cv.wait(lock, [] { return g_state.stop || !g_state.queue.empty(); });
+        g_state.consumerWaiting = false;
       }
       if (g_state.queue.empty() && g_state.stop) {
         g_state.busy = false;
@@ -135,6 +195,7 @@ void thread_main() {
       g_state.queue.pop_front();
       g_state.busy = true;
     }
+    if (wakeIdle) g_state.idleCv.notify_all();
     if (!timing) {
       timing = true;
       busySince = Clock::now();
@@ -144,18 +205,12 @@ void thread_main() {
     } catch (const std::exception& e) {
       Log.error("GX thread item failed: {}", e.what());
     }
+    if (item.seq != 0) publish_item_done(item.seq);
     if (item.chunk.data != nullptr) {
       item.chunk.size = 0;
-      std::lock_guard lock(g_state.mutex);
-      g_state.freeChunks.push_back(item.chunk);
+      doneChunk = item.chunk;
     }
-    if (item.fence != 0) {
-      {
-        std::lock_guard lock(g_state.mutex);
-        g_state.fenceDone = item.fence;
-      }
-      g_state.idleCv.notify_all();
-    }
+    doneFence = item.fence;
   }
 }
 
@@ -200,12 +255,13 @@ void run_deferred(uint64_t ticket) {
       Log.error("deferred GX item failed: {}", e.what());
     }
     t_runningForwarded = false;
+    if (item.seq != 0) g_itemsDone.store(item.seq, std::memory_order_release);
     std::lock_guard lock(g_state.mutex);
     if (item.chunk.data != nullptr) {
       item.chunk.size = 0;
       g_state.freeChunks.push_back(item.chunk);
     }
-    if (item.fence != 0) g_state.fenceDone = item.fence;
+    if (item.fence != 0) g_state.fenceDone.store(item.fence, std::memory_order_release);
   }
   g_inlineRunning = false;
 }
@@ -256,7 +312,7 @@ void enqueue_pending_bytes_locked() {
   fifo::detail::sBufferSize = 0;
   g_bytes.fetch_add(full.size, std::memory_order_relaxed);
   g_chunks.fetch_add(1, std::memory_order_relaxed);
-  g_state.queue.push_back(Item{full, nullptr});
+  g_state.queue.push_back(Item{full, nullptr, 0, next_item_seq_locked()});
 }
 
 // Dawn's GL backend has one EGL context; GX work on a second thread fails with EGL_BAD_ACCESS.
@@ -315,12 +371,14 @@ void submit() {
   if (!offload() || fifo::detail::sBufferSize == 0) {
     return;
   }
+  bool wake = false;
   {
     std::lock_guard lock(g_state.mutex);
     ensure_started_locked();
     enqueue_pending_bytes_locked();
+    wake = g_state.consumerWaiting;
   }
-  g_state.cv.notify_one();
+  if (wake) g_state.cv.notify_one();
   if (lockstep()) sync(SyncReason::Other);
   maybe_run_deferred();
 }
@@ -350,15 +408,17 @@ uint64_t post_impl(std::function<void()> fn, const char* name, bool fenced) {
     return 0;
   }
   uint64_t ticket = 0;
+  bool wake = false;
   {
     std::lock_guard lock(g_state.mutex);
     ensure_started_locked();
     enqueue_pending_bytes_locked();
     if (fenced) ticket = ++g_state.nextFence;
-    g_state.queue.push_back(Item{{}, std::move(fn), ticket});
+    g_state.queue.push_back(Item{{}, std::move(fn), ticket, next_item_seq_locked()});
     g_closures.fetch_add(1, std::memory_order_relaxed);
+    wake = g_state.consumerWaiting;
   }
-  g_state.cv.notify_one();
+  if (wake) g_state.cv.notify_one();
   if (lockstep()) sync(SyncReason::Other);
   else sync_after(kSyncAfterPost);
   maybe_run_deferred();
@@ -392,8 +452,7 @@ bool fence_reached(uint64_t ticket) {
   if (ticket == 0 || !offload()) {
     return true;
   }
-  std::lock_guard lock(g_state.mutex);
-  return g_state.fenceDone >= ticket;
+  return g_state.fenceDone.load(std::memory_order_acquire) >= ticket;
 }
 
 void wait_fence(uint64_t ticket, SyncReason reason) {
@@ -410,7 +469,8 @@ void wait_fence(uint64_t ticket, SyncReason reason) {
     return;
   }
   g_syncs[static_cast<int>(reason)].fetch_add(1, std::memory_order_relaxed);
-  g_state.cv.notify_one();
+  if (g_state.consumerWaiting) g_state.cv.notify_one();
+  ++g_state.idleWaiters;
   const auto started = Clock::now();
   while (g_state.fenceDone < ticket) {
     if (g_state.idleCv.wait_for(lock, std::chrono::milliseconds(1), [ticket] { return g_state.fenceDone >= ticket; })) {
@@ -423,9 +483,8 @@ void wait_fence(uint64_t ticket, SyncReason reason) {
     }
     lock.lock();
   }
-  g_producerWaitNanos.fetch_add(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - started).count(),
-      std::memory_order_relaxed);
+  --g_state.idleWaiters;
+  add_producer_wait(Clock::now() - started);
 }
 
 void sync(SyncReason reason) {
@@ -447,7 +506,8 @@ void sync(SyncReason reason) {
   if (g_state.queue.empty() && !g_state.busy) {
     return;
   }
-  g_state.cv.notify_one();
+  if (g_state.consumerWaiting) g_state.cv.notify_one();
+  ++g_state.idleWaiters;
   const auto started = Clock::now();
   while (!g_state.queue.empty() || g_state.busy) {
     if (g_state.idleCv.wait_for(lock, std::chrono::milliseconds(1),
@@ -461,10 +521,72 @@ void sync(SyncReason reason) {
     }
     lock.lock();
   }
-  g_producerWaitNanos.fetch_add(
-      std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - started).count(),
-      std::memory_order_relaxed);
+  --g_state.idleWaiters;
+  add_producer_wait(Clock::now() - started);
 }
+
+uint64_t stream_mark() {
+  if (!offload()) {
+    return 0;
+  }
+  // The pending bytes become the last item: the marks after each display list that packed arrays
+  // hand the list over here, which keeps the GX thread decoding alongside the game (left to the
+  // 16 KB batches the two threads took turns, Utage 1.0.6-dev1).
+  submit();
+  return g_itemsQueued.load(std::memory_order_relaxed);
+}
+
+bool stream_mark_reached(uint64_t mark) noexcept {
+  return mark == 0 || g_itemsDone.load(std::memory_order_acquire) >= mark;
+}
+
+bool wait_stream_mark(uint64_t mark, SyncReason reason, Clock::duration timeout, bool pump) {
+  if (stream_mark_reached(mark) || !offload()) {
+    return true;
+  }
+  g_syncs[static_cast<int>(reason)].fetch_add(1, std::memory_order_relaxed);
+  if (deferred()) {
+    run_deferred(0);
+    return true;
+  }
+  const auto started = Clock::now();
+  std::unique_lock lock(g_state.mutex);
+  if (g_state.consumerWaiting) g_state.cv.notify_one();
+  ++g_state.idleWaiters;
+  // The mark the producer sleeps for, read by publish_item_done(). A wait inside this one's pump
+  // (a retrace delivered meanwhile) keeps the lower mark and puts this one's back when it ends.
+  const uint64_t outerWake = g_wakeAtItem.load(std::memory_order_relaxed);
+  g_wakeAtItem.store(std::min(outerWake, mark), std::memory_order_seq_cst);
+  bool reached = false;
+  for (;;) {
+    const auto left = timeout == Clock::duration::max() ? Clock::duration::max() : timeout - (Clock::now() - started);
+    const auto slice = std::min<Clock::duration>(left, std::chrono::milliseconds(1));
+    if (slice <= Clock::duration::zero()) {
+      reached = g_itemsDone.load(std::memory_order_seq_cst) >= mark;
+      break;
+    }
+    if (g_state.idleCv.wait_for(lock, slice,
+                                [mark] { return g_itemsDone.load(std::memory_order_seq_cst) >= mark; })) {
+      reached = true;
+      break;
+    }
+    if (pump) {
+      // Keep the guest's alarm/retrace pump alive while waiting, as wait_fence() does.
+      lock.unlock();
+      if (const auto callback = g_frameWorkerWaitCallback.load(std::memory_order_acquire)) {
+        callback();
+      }
+      lock.lock();
+    }
+  }
+  g_wakeAtItem.store(outerWake, std::memory_order_relaxed);
+  --g_state.idleWaiters;
+  lock.unlock();
+  add_producer_wait(Clock::now() - started);
+  return reached;
+}
+
+uint64_t producer_wait_total_nanos() noexcept { return g_producerWaitTotalNanos.load(std::memory_order_relaxed); }
 
 Stats take_stats() noexcept {
   Stats s;
@@ -518,18 +640,17 @@ extern "C" void AuroraTakeGxThreadStats(uint64_t* chunks, uint64_t* closures, ui
 
 extern "C" bool AuroraGxThreadEnabled() { return aurora::gx::thread::enabled(); }
 
-// Fence after everything submitted so far (0 when the GX thread is off: already reached).
-extern "C" uint64_t AuroraGxThreadMark() {
-  if (!aurora::gx::thread::offload()) return 0;
-  return aurora::gx::thread::post_fenced([] {}, nullptr);
-}
+// Mark after everything submitted so far, which it hands over (0 when the GX thread is off: already
+// reached). A position in the GX thread's queue, not a queued fence.
+extern "C" uint64_t AuroraGxThreadMark() { return aurora::gx::thread::stream_mark(); }
 
 extern "C" void AuroraGxThreadWaitMark(uint64_t ticket) {
-  aurora::gx::thread::wait_fence(ticket, aurora::gx::thread::SyncReason::EndFrame);
+  aurora::gx::thread::wait_stream_mark(ticket, aurora::gx::thread::SyncReason::EndFrame,
+                                       std::chrono::steady_clock::duration::max(), true);
 }
 
 extern "C" bool AuroraGxThreadMarkReached(uint64_t ticket) {
-  return aurora::gx::thread::fence_reached(ticket);
+  return aurora::gx::thread::stream_mark_reached(ticket);
 }
 
 // Run fn(arg) on the GX thread after everything submitted so far, or now when it is off.

@@ -10,6 +10,7 @@
 // Off by default; with it off every function here is a no-op and offload() is false.
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 
@@ -82,6 +83,17 @@ uint64_t post_fenced(std::function<void()> fn, const char* name = nullptr);
 void wait_fence(uint64_t ticket, SyncReason reason);
 // True once the GX thread has finished the fenced item `ticket` (0 counts as finished).
 bool fence_reached(uint64_t ticket);
+
+// Stream marks: a position in the queue, every item up to it included, with nothing queued for it.
+// The producer's pending bytes are handed over first, so the mark covers everything written so far
+// (0 when not offloading: already reached).
+uint64_t stream_mark();
+bool stream_mark_reached(uint64_t mark) noexcept;
+// Waits up to `timeout` for `mark` (true once reached); with `pump` the guest's alarm/retrace pump
+// keeps running every millisecond of the wait, as in wait_fence().
+bool wait_stream_mark(uint64_t mark, SyncReason reason, std::chrono::steady_clock::duration timeout, bool pump);
+// Every wait of the producer for the GX thread, in total (never reset).
+uint64_t producer_wait_total_nanos() noexcept;
 
 // Bisecting (BASARA_GX_SYNC_AFTER=mask): the producer syncs right after the call sites in `bit`
 // (1 GXCallDisplayList, 2 GXEnd, 4 GXLoadTexObj, 8 every posted closure). No-op when not offloading.

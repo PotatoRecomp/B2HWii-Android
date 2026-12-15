@@ -70,6 +70,7 @@ private:
     void CloseOutputLocked();
     static bool SDLCALL LifecycleWatch(void* userdata, SDL_Event* event);
     void SetBackgroundLocked(bool background);
+    void OutputRestartedLocked();
 #if defined(__ANDROID__)
     // Android with time stretching: the stretcher feeds AAudio straight from its data callback, the
     // way ARMSX2's Oboe output does (no SDL audio thread and triple buffer in between).
@@ -97,6 +98,7 @@ private:
     uint64_t m_nextLatencyLogMs = 0;
     uint32_t m_latencyGaps = 0;   // the stretcher's totals at the last latency line
     uint32_t m_latencyTrims = 0;
+    uint32_t m_latencyQuick = 0;
 #endif
     bool m_useAAudio = false;
     bool m_background = false;

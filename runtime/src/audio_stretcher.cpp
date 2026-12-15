@@ -36,10 +36,15 @@ constexpr float kTempoDeadBand = 0.12f;
 // lowest the backlog ran (hitches, lumps, device bursts all in it); what stayed above that plus the
 // margin (8 ms by default, and half the spread between the calmest second and the worst) is spliced
 // out, once a second at most (shorter windows kept trimming deeper as a hitch left them, and the next
-// one ran dry). A gap in a trimmed backlog adds 24 ms to the margin (up to 64),
-// which wears off at 1 ms a minute.
+// one ran dry). A gap in a trimmed backlog adds 12 ms to the margin (up to 64), which wears off at 1 ms a
+// minute, but only when the input came back before an untrimmed backlog would have run dry too: on a Poco
+// F4 (pgo5 logs, 2026-12-15) the gaps that taught the margin 24 ms each came with loads (150-660 ms
+// without a pump) and the app leaving the screen, which no margin bridges, and the sound stayed ~80 ms
+// behind for the rest of the session. A session also starts with 12 ms more margin
+// (BASARA_AUDIO_TRIM_START_MS), worn off the same way: the first 20 s are menus, smoother than any
+// battle, and the first long frame of the first battle ran a backlog trimmed to them dry.
 constexpr size_t kSlackSeconds = 20;
-constexpr int64_t kLearnedStepMs = 24;
+constexpr int64_t kLearnedStepMs = 12;
 constexpr int64_t kLearnedMaxMs = 64;
 constexpr int64_t kLearnedWearSeconds = 60;
 
@@ -82,20 +87,30 @@ void AudioStretcher::Reset(uint32_t sampleRate) {
     m_passLeft = 0;
     m_bucketSegments = std::max<int64_t>(1, sampleRate / m_hop);
     m_trimMin = std::max<int64_t>(1, sampleRate * 4 / 1000);
-    m_trimLearned = 0;
+    m_trimLearned = static_cast<int64_t>(static_cast<float>(sampleRate) * m_trimStartMs / 1000.0f);
     m_trimmed = false;
     m_slackMins.assign(kSlackSeconds, 0);
     ForgetSlack();
     m_sinceTrim = 0;
     m_cleanSegments = 0;
+    m_trimSpread = 0;
+    m_trimDebt = 0;
+    m_lessonPending = false;
+    m_lessonDebt = 0;
+    m_lessonDry = 0;
+    m_noLessons = 0;
+    m_quickRestart = false;
     m_gapsTotal = 0;
     m_trimsTotal = 0;
-    SetTrim(m_trimEnabled, m_trimMarginMs);
+    m_quickRestartsTotal = 0;
+    SetTrim(m_trimEnabled, m_trimMarginMs, m_trimStartMs, m_quickRestartEnabled);
 }
 
-void AudioStretcher::SetTrim(bool enabled, float marginMs) {
+void AudioStretcher::SetTrim(bool enabled, float marginMs, float startMs, bool quickRestart) {
     m_trimEnabled = enabled;
     m_trimMarginMs = std::max(0.0f, marginMs);
+    m_trimStartMs = std::max(0.0f, startMs);
+    m_quickRestartEnabled = quickRestart;
     m_trimBase = static_cast<int64_t>(static_cast<float>(m_rate) * m_trimMarginMs / 1000.0f);
 }
 
@@ -160,10 +175,12 @@ bool AudioStretcher::Trim() {
         calmest = std::max(calmest, slack);
     }
     const int64_t room = static_cast<int64_t>(m_in.size() / 2) - m_cont - 2 * m_overlap;
-    const int64_t want = std::min(lowest - m_trimBase - m_trimLearned - (calmest - lowest) / 2, room);
+    const int64_t spread = (calmest - lowest) / 2;
+    const int64_t want = std::min(lowest - m_trimBase - m_trimLearned - spread, room);
     if (want < m_trimMin) {
         return false;
     }
+    m_trimSpread = spread;
     const int64_t hi = m_cont + want;
     Splice(FindSplice(std::max(m_cont + want / 2, hi - 2 * m_search), hi));
     m_trimmed = true;
@@ -205,6 +222,7 @@ void AudioStretcher::Splice(int64_t c) {
         }
     }
     const int64_t skipped = c - m_cont;
+    m_trimDebt = std::max<int64_t>(0, m_trimDebt + skipped);
     for (int64_t& slack : m_slackMins) {
         slack -= skipped;
     }
@@ -235,6 +253,20 @@ bool AudioStretcher::CarryOn() {
 void AudioStretcher::Push(const int16_t* frames, size_t frameCount) {
     m_in.insert(m_in.end(), frames, frames + frameCount * 2);
     m_pushedFrames += static_cast<int64_t>(frameCount);
+    if (m_lessonPending) {
+        // The input is back: had the backlog not been trimmed, would it have lasted? Then the margin was too
+        // thin for this phone; otherwise it was a drought nothing would have bridged (a load, a stopped game).
+        m_lessonPending = false;
+        if (m_lessonDry < m_lessonDebt) {
+            m_trimLearned = std::min(m_trimLearned + m_rate * kLearnedStepMs / 1000, m_rate * kLearnedMaxMs / 1000);
+            m_cleanSegments = 0;
+        }
+    }
+}
+
+void AudioStretcher::Interrupted() {
+    m_lessonPending = false;
+    m_noLessons = m_rate;
 }
 
 float AudioStretcher::Mono(int64_t frame) const {
@@ -293,10 +325,13 @@ void AudioStretcher::SilentSegment() {
         ++m_stats.gaps;
         ++m_gapsTotal;
         m_nominal = static_cast<double>(std::min(m_cont, inFrames));  // resume where it stopped
-        if (m_trimmed) {
-            // Trimmed too far for this phone: keep more from now on.
-            m_trimLearned = std::min(m_trimLearned + m_rate * kLearnedStepMs / 1000, m_rate * kLearnedMaxMs / 1000);
-            m_cleanSegments = 0;
+        // A trimmed backlog ran dry: it restarts at its margin rather than after a whole cushion, and whether
+        // the margin was too thin is known once input comes back (Push).
+        m_quickRestart = m_trimmed;
+        if (m_trimmed && m_noLessons <= 0) {
+            m_lessonPending = true;
+            m_lessonDebt = m_trimDebt;
+            m_lessonDry = 0;
         }
     }
     m_playing = false;
@@ -315,6 +350,7 @@ bool AudioStretcher::MakeSegment() {
         resync = true;
         ++m_stats.skips;
         m_trimmed = false;
+        m_trimDebt = 0;
     }
     const float backlogMs = static_cast<float>(backlog) * 1000.0f / static_cast<float>(m_rate);
     m_stats.minBacklogMs = m_stats.minBacklogMs < 0.0f ? backlogMs : std::min(m_stats.minBacklogMs, backlogMs);
@@ -345,8 +381,15 @@ bool AudioStretcher::MakeSegment() {
 
     if (!m_playing) {
         // Start (or restart after running dry) only with a full backlog, so a slow game does not
-        // flicker between sound and silence.
-        if (backlog < m_need + cushion) {
+        // flicker between sound and silence. A trimmed backlog that ran dry while the game kept its full
+        // rate restarts at the level it was trimmed to (its margin, half its spread, a pull and the two
+        // overlaps): a lump a little longer than the margin then costs that much silence, not the 74 ms or
+        // more of a whole cushion.
+        const bool quick = m_quickRestart && m_trimEnabled && m_quickRestartEnabled &&
+                           std::fabs(m_inputRate - 1.0f) < kTempoDeadBand;
+        const int64_t quickLevel = 2 * m_overlap + static_cast<int64_t>(m_pullPeak) + m_trimBase + m_trimLearned +
+                                   m_trimSpread;
+        if (backlog < (quick ? std::min(quickLevel, m_need + cushion) : m_need + cushion)) {
             SilentSegment();
             return false;
         }
@@ -356,6 +399,28 @@ bool AudioStretcher::MakeSegment() {
         m_rateSum = m_hop * static_cast<int64_t>(m_rateHops.size());
         m_avgBacklog = static_cast<float>(backlog);
         const int64_t c = static_cast<int64_t>(m_nominal);
+        m_quickRestart = false;
+        if (quick && backlog < m_need + cushion) {
+            // The fade-in now, the rest of the segment as input allows (CarryOn), trimmed from the start.
+            const size_t start = m_out.size();
+            m_out.resize(start + static_cast<size_t>(m_overlap) * 2);
+            for (int64_t i = 0; i < m_overlap; ++i) {
+                const float w = (static_cast<float>(i) + 0.5f) / static_cast<float>(m_overlap);
+                m_out[start + i * 2] = ToSample(m_in[(c + i) * 2] * w);
+                m_out[start + i * 2 + 1] = ToSample(m_in[(c + i) * 2 + 1] * w);
+            }
+            m_cont = c + m_overlap;
+            m_nominal = static_cast<double>(m_cont);
+            m_passLeft = m_hop - m_overlap;
+            m_playing = true;
+            m_trimmed = true;
+            m_trimDebt = m_need + cushion - backlog;
+            ++m_stats.quickRestarts;
+            ++m_quickRestartsTotal;
+            CarryOn();
+            return true;
+        }
+        m_trimDebt = 0;
         const size_t start = m_out.size();
         m_out.resize(start + static_cast<size_t>(m_hop) * 2);
         for (int64_t i = 0; i < m_hop; ++i) {
@@ -395,6 +460,9 @@ bool AudioStretcher::MakeSegment() {
     if (m_trimmed && (backlog >= m_need + cushion ||
                       (backlog >= m_need && std::fabs(m_inputRate - 1.0f) >= kTempoDeadBand))) {
         m_trimmed = false;
+        if (backlog >= m_need + cushion) {
+            m_trimDebt = 0;
+        }
     }
     if (m_trimmed) {
         m_tempo = 1.0f;
@@ -474,6 +542,12 @@ void AudioStretcher::Pull(int16_t* out, size_t frameCount) {
     // dry inside it and restarts from silence every few pulls: crackle. Size the cushion to it.
     m_pullPeak = std::max(static_cast<float>(frameCount), m_pullPeak * kPullDecay);
     NoteSlack(frameCount);
+    if (m_lessonPending) {
+        m_lessonDry += static_cast<int64_t>(frameCount);
+    }
+    if (m_noLessons > 0) {
+        m_noLessons -= static_cast<int64_t>(frameCount);
+    }
     while ((m_out.size() - m_outPos) / 2 < frameCount) {
         if (m_passLeft > 0) {
             if (!CarryOn()) {

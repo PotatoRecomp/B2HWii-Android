@@ -4,11 +4,13 @@
 // The reference stretcher (a git revision, renamed RefAudioStretcher) and the working tree's run on the
 // same event streams: once with trimming off (output must be sample-identical wherever the reference had
 // no gap) and once as shipped. The scenarios are models, not measurements: pump stretches, hitches,
-// lumps, stalls, a slow game, and device clocks off by 150 ppm.
+// lumps, stalls, a slow game, and device clocks off by 150 ppm; the f4-* ones follow a Poco F4's steps/s
+// log 10 s at a time (long frames without pumps, loads, the app leaving the screen; -calm without the
+// last two).
 // Build and run (Linux or WSL):  ./run.sh [reference revision=133a886]  [-v] [scenario]
 // Columns: the stretcher's backlog (BufferedMs, as the latency line reads it) just before each push after
 // 15 s, in ms (mean, 95th percentile, min, max, mean of the second half); gaps, skips, trims, pads and the
-// silence the device played, summed over three seeds.
+// silence the device played, summed over three seeds. GAPLOG=1 prints when each gap and trim happened.
 #define AudioStretcher RefAudioStretcher
 #define AudioRateConverter RefAudioRateConverter
 #include "ref_audio_stretcher.h"
@@ -38,6 +40,15 @@ struct Scenario {
     double slowFrom, slowTo, slowRate;  // seconds; game audio at slowRate of real time in [from, to)
     double seconds;
     double ppm = 50.0;   // device clock against the wall clock
+    // Frame model from a log (nullptr: 60 fps): the game's steps/s for each 10 s, cycled. A frame is 16.7 ms
+    // or, often enough to make that rate, a long one of 22-36 ms, of which longNoPump of it runs without
+    // a pump (a busy game thread); short frames keep noPumpMax.
+    const float* steps = nullptr;
+    int stepsLen = 0;
+    double longNoPumpMin = 0, longNoPumpMax = 0;
+    double loadEveryS = 0, loadMinMs = 0, loadMaxMs = 0;  // loading stalls: no pumps
+    double pauseEveryS = 0, pauseMs = 0;  // the app in the background: no pulls either, the game back up to 60 ms later
+    bool pollCap = false;  // a pump's delta capped at 100 ms (ConsumeAudioPollDeltaMicros)
 };
 
 struct Result {
@@ -72,6 +83,9 @@ Result Run(const Scenario& sc, uint32_t seed, bool verbose, int trim = -1, float
     double noPumpFrom = 0.0, noPumpTo = 0.0;
     double nextHitch = sc.hitchEveryS > 0 ? sc.hitchEveryS * (0.5 + U(rng)) : 1e30;
     double nextStall = sc.stallEveryS > 0 ? sc.stallEveryS * (0.5 + U(rng)) : 1e30;
+    double nextLoad = sc.loadEveryS > 0 ? sc.loadEveryS * (0.5 + U(rng)) : 1e30;
+    double nextPause = sc.pauseEveryS > 0 ? sc.pauseEveryS * (0.5 + U(rng)) : 1e30;
+    double frameLen = 1 / 60.0;
     double hitchUntil = -1;
     uint64_t sampleIndex = 0;
     std::vector<int16_t> block(96 * 2), pull, convIn;
@@ -86,10 +100,21 @@ Result Run(const Scenario& sc, uint32_t seed, bool verbose, int trim = -1, float
         return static_cast<int16_t>(v);
     };
     uint64_t silentFrames = 0;
+    uint32_t lastGaps = 0, lastTrims = 0;
     while (t < sc.seconds) {
         // next event
         const double tn = std::min(nextPull, nextPump);
         t = tn;
+        if (t == nextPull && t >= nextPause) {
+            // The app leaves the screen: the output pauses, the game stops; back, the output restarts
+            // first and the game follows within 60 ms.
+            const double len = sc.pauseMs / 1000.0 * (0.8 + 0.4 * U(rng));
+            nextPull = t + len;
+            hitchUntil = std::max(hitchUntil, t + len + 0.06 * U(rng));
+            nextPause = t + sc.pauseEveryS * (0.5 + U(rng));
+            if constexpr (requires { st.Interrupted(); }) st.Interrupted();
+            continue;
+        }
         if (t == nextPull) {
             size_t want = sc.burst;
             if (convert) {
@@ -106,15 +131,39 @@ Result Run(const Scenario& sc, uint32_t seed, bool verbose, int trim = -1, float
                 st.Pull(pull.data(), want);
             }
             for (size_t i = 0; i < want; ++i) silentFrames += (pull[i * 2] == 0 && pull[i * 2 + 1] == 0);
+            if constexpr (requires { st.GapsTotal(); }) {
+                // GAPLOG=1: when each gap and trim happened, the backlog and margin then.
+                static const bool gapLog = std::getenv("GAPLOG") != nullptr;
+                if (gapLog && (st.GapsTotal() != lastGaps || st.TrimsTotal() != lastTrims)) {
+                    std::printf("    seed %u t=%7.2f %s backlog %5.1f ms margin %4.1f ms (gaps %u trims %u)\n", seed, t,
+                                st.GapsTotal() != lastGaps ? "GAP " : "trim", st.BufferedMs(), st.TrimMarginMs(),
+                                st.GapsTotal(), st.TrimsTotal());
+                    lastGaps = st.GapsTotal();
+                    lastTrims = st.TrimsTotal();
+                }
+            }
             for (size_t i = 0; i < want * 2; ++i) r.hash = (r.hash ^ static_cast<uint16_t>(pull[i])) * 1099511628211ull;
             nextPull += devPeriod;
             continue;
         }
         // a pump
-        if (t >= frameStart + 1 / 60.0) {
-            frameStart += 1 / 60.0;
-            const double len = U(rng) * sc.noPumpMaxMs / 1000.0;
-            noPumpFrom = frameStart + U(rng) * (1 / 60.0 - len);
+        if (t >= frameStart + frameLen) {
+            frameStart += frameLen;
+            double len = 0;
+            if (sc.steps != nullptr) {
+                const double mean = 1.0 / sc.steps[static_cast<int>(frameStart / 10.0) % sc.stepsLen];
+                const double p = std::clamp((mean - 1 / 60.0) / (0.029 - 1 / 60.0), 0.0, 1.0);
+                if (U(rng) < p) {
+                    frameLen = 0.022 + 0.014 * U(rng);
+                    len = frameLen * (sc.longNoPumpMin + U(rng) * (sc.longNoPumpMax - sc.longNoPumpMin));
+                } else {
+                    frameLen = 1 / 60.0;
+                    len = U(rng) * sc.noPumpMaxMs / 1000.0;
+                }
+            } else {
+                len = U(rng) * sc.noPumpMaxMs / 1000.0;
+            }
+            noPumpFrom = frameStart + U(rng) * (frameLen - len);
             noPumpTo = noPumpFrom + len;
         }
         bool pumps = true;
@@ -127,10 +176,15 @@ Result Run(const Scenario& sc, uint32_t seed, bool verbose, int trim = -1, float
             hitchUntil = t + 0.3;
             nextStall = t + sc.stallEveryS * (0.5 + U(rng));
         }
+        if (t >= nextLoad) {
+            hitchUntil = std::max(hitchUntil, t + (sc.loadMinMs + U(rng) * (sc.loadMaxMs - sc.loadMinMs)) / 1000.0);
+            nextLoad = t + sc.loadEveryS * (0.5 + U(rng));
+        }
         if (t < hitchUntil) pumps = false;
         if (pumps) {
             double dt = t - lastPump;
             lastPump = t;
+            if (sc.pollCap) dt = std::min(dt, 0.1);
             if (t >= sc.slowFrom && t < sc.slowTo) dt *= sc.slowRate;
             acc = std::min(acc + dt, 0.150);
             int blocks = 0;
@@ -180,6 +234,30 @@ Result Run(const Scenario& sc, uint32_t seed, bool verbose, int trim = -1, float
 
 // MARGIN=ms: the trim margin (BASARA_AUDIO_TRIM_MS); TRIMONLY=1: only the trimming run.
 static float g_margin = 8.0f;
+// Steps/s of each 10 s on a Poco F4, pgo5 logs of 2026-12-15: 18-53 (menus, then a battle at 31-60 steps/s,
+// frameskip off, GX thread on) and 19-11 (GX thread off, battles mostly at 60 steps/s with 11-12 ms of game
+// thread a frame).
+static const float kF4Munch[] = {60.1f, 60.1f, 60.1f, 59.2f, 57.8f, 60.0f, 55.7f, 45.2f, 54.9f, 54.3f, 47.9f, 46.0f,
+                                 49.1f, 32.1f, 40.0f, 46.8f, 51.0f, 55.3f, 57.7f, 49.9f, 57.6f, 46.9f, 38.0f, 55.1f,
+                                 54.2f, 54.9f, 50.1f, 53.0f, 32.2f, 31.3f, 41.6f, 37.0f, 46.0f, 41.2f, 55.6f, 33.5f,
+                                 48.4f, 38.7f, 35.2f, 57.3f, 59.8f, 60.0f, 59.9f, 54.4f, 42.3f, 52.6f, 37.7f, 45.1f};
+static const float kF4GxOff[] = {58.2f, 58.7f, 60.1f, 60.1f, 60.1f, 59.6f, 54.4f, 60.0f, 45.1f, 59.4f,
+                                 60.1f, 58.0f, 54.4f, 40.5f, 59.5f, 59.6f, 60.1f, 60.1f};
+static Scenario LogScenario(const char* name, const float* steps, int n, double noPumpMax, double longMin,
+                            double longMax, double loadEvery, double pauseEvery) {
+    Scenario s{name, 48000, 192, 1.0, noPumpMax, 0, 0, 0, 0, 0, 0, 0, 0, 1, 600};
+    s.steps = steps;
+    s.stepsLen = n;
+    s.longNoPumpMin = longMin;
+    s.longNoPumpMax = longMax;
+    s.loadEveryS = loadEvery;
+    s.loadMinMs = 150;
+    s.loadMaxMs = 660;
+    s.pauseEveryS = pauseEvery;
+    s.pauseMs = 2700;
+    s.pollCap = true;
+    return s;
+}
 int main(int argc, char** argv) {
     if (const char* m = std::getenv("MARGIN")) g_margin = std::atof(m);
     const bool verbose = argc > 1 && std::strcmp(argv[1], "-v") == 0;
@@ -202,6 +280,10 @@ int main(int argc, char** argv) {
         {"fastdev-ll48", 48000, 192, 1.0, 4.0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 600, 150.0},
         {"slowdev-ll48", 48000, 192, 1.0, 4.0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 600, -150.0},
         {"fastdev-vivo", 32000, 640, 1.0, 4.0, 3.0, 8, 20, 0, 0, 0, 0, 0, 1, 600, 150.0},
+        LogScenario("f4-munch", kF4Munch, 48, 8.0, 0.3, 0.8, 150, 300),
+        LogScenario("f4-munch-calm", kF4Munch, 48, 8.0, 0.3, 0.8, 0, 0),
+        LogScenario("f4-gxoff", kF4GxOff, 18, 14.0, 0.5, 0.9, 150, 300),
+        LogScenario("f4-gxoff-calm", kF4GxOff, 18, 14.0, 0.5, 0.9, 0, 0),
     };
     std::printf("%-14s %-6s %7s %7s %7s %7s %7s %5s %5s %5s %5s %8s\n", "scenario", "ver", "mean", "p95", "min", "max",
                 "late", "gaps", "skips", "trims", "pads", "silentms");

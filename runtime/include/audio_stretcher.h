@@ -14,17 +14,23 @@ public:
     void Reset(uint32_t sampleRate);
     // Full-speed trimming (on unless set off): a backlog that the last seconds never needed is spliced out
     // down to marginMs (plus half how unevenly it ran) above the lowest it ran, so the sound is not held a
-    // whole start cushion behind.
-    void SetTrim(bool enabled, float marginMs);
+    // whole start cushion behind. startMs more margin at the start wears off as play stays clean;
+    // quickRestart lets a trimmed backlog that ran dry restart at its margin instead of a whole cushion.
+    // Takes effect at the next Reset.
+    void SetTrim(bool enabled, float marginMs, float startMs = 12.0f, bool quickRestart = true);
     void Push(const int16_t* frames, size_t frameCount);
     // Writes exactly frameCount stereo frames (silence while there is too little input).
     void Pull(int16_t* out, size_t frameCount);
+    // The output was stopped and is starting again (the app back on screen, a reopened device): the game may
+    // follow a little later, and a gap meanwhile says nothing about the margin.
+    void Interrupted();
 
     struct Stats {
         uint32_t gaps = 0;   // segments played as silence because input ran out
         uint32_t skips = 0;  // jumps forward over a backlog too long to catch up on
         uint32_t trims = 0;  // splices over a full-speed backlog the last seconds never needed
         uint32_t pads = 0;   // splices repeating a few ms to keep a trimmed backlog's margin
+        uint32_t quickRestarts = 0;  // restarts after a trimmed backlog ran dry, at its margin, not a full cushion
         float minBacklogMs = -1.0f;
         float minTempo = 0.0f;
         float maxTempo = 0.0f;
@@ -39,6 +45,7 @@ public:
     // Gaps and trims since Reset (TakeStats leaves these alone: the latency line reads them).
     uint32_t GapsTotal() const { return m_gapsTotal; }
     uint32_t TrimsTotal() const { return m_trimsTotal; }
+    uint32_t QuickRestartsTotal() const { return m_quickRestartsTotal; }
 
 private:
     bool MakeSegment();
@@ -85,6 +92,8 @@ private:
     // the last few seconds, and a lowest above the margin is input never needed.
     bool m_trimEnabled = true;
     float m_trimMarginMs = 8.0f;       // before half the spread of the seconds judged is added
+    float m_trimStartMs = 12.0f;       // more margin at the start (as learned, worn off the same way)
+    bool m_quickRestartEnabled = true;
     int64_t m_trimBase = 0;            // margin kept, frames
     int64_t m_trimMin = 0;             // smallest splice worth making, frames
     int64_t m_bucketSegments = 1;      // segments a second
@@ -97,6 +106,16 @@ private:
     int64_t m_slackSegments = 0;       // segments in the second in progress
     int64_t m_sinceTrim = 0;           // segments since the last trim or pad
     int64_t m_cleanSegments = 0;       // trimmed segments since the last gap (wears m_trimLearned off)
+    int64_t m_trimSpread = 0;          // the half spread the last trim kept on top of the margin, frames
+    // What trimming (and a quick restart) took off the backlog the untrimmed rules would hold, frames. A gap
+    // teaches the margin only when the input came back within it: a drought longer than that (a load, the
+    // game stopped) would have run the whole cushion dry as well.
+    int64_t m_trimDebt = 0;
+    bool m_lessonPending = false;      // a trimmed backlog ran dry, judged when input comes back
+    int64_t m_lessonDebt = 0;          // m_trimDebt when it ran dry
+    int64_t m_lessonDry = 0;           // output frames pulled since
+    int64_t m_noLessons = 0;           // output frames left during which a gap teaches nothing (Interrupted)
+    bool m_quickRestart = false;       // the last gap ran a trimmed backlog dry: restart at its margin
 
     std::vector<int16_t> m_out;
     size_t m_outPos = 0;
@@ -105,6 +124,7 @@ private:
     bool m_statsFresh = true;
     uint32_t m_gapsTotal = 0;
     uint32_t m_trimsTotal = 0;
+    uint32_t m_quickRestartsTotal = 0;
 };
 
 // Sample rate conversion for the host output (stereo int16, windowed sinc, 32 taps): the game mixes at

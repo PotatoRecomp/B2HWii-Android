@@ -35,6 +35,21 @@ float TrimMarginWantedMs() {
     return std::clamp(ms, 0.0f, 100.0f);
 }
 
+// BASARA_AUDIO_TRIM_START_MS=n: margin added at the start of a session and worn off at 1 ms a minute of
+// clean play (12 ms; 0-64; 0 = trim to the base margin from the first trim on, as before).
+float TrimStartWantedMs() {
+    const char* value = std::getenv("BASARA_AUDIO_TRIM_START_MS");
+    const float ms = value != nullptr ? static_cast<float>(std::atof(value)) : 12.0f;
+    return std::clamp(ms, 0.0f, 64.0f);
+}
+
+// BASARA_AUDIO_QUICK_RESTART=0: a trimmed backlog that ran dry waits for a whole start cushion again
+// (74 ms or more) instead of restarting at the level it was trimmed to.
+bool QuickRestartWanted() {
+    const char* value = std::getenv("BASARA_AUDIO_QUICK_RESTART");
+    return value == nullptr || std::strcmp(value, "0") != 0;
+}
+
 // No pull from the device for this long while the game is pushing audio: the output was lost (on
 // Android AAudio reports AAUDIO_ERROR_DISCONNECTED on a route change and may stay silent).
 constexpr uint64_t kStalledPullMs = 1500;
@@ -345,22 +360,28 @@ void AudioBackend::LogLatencyLocked() {
     float marginMs = 0.0f;
     uint32_t gaps = 0;
     uint32_t trims = 0;
+    uint32_t quick = 0;
     {
         std::lock_guard<std::mutex> lock(m_stretchMutex);
         stretchMs = m_stretcher.BufferedMs();
         marginMs = m_stretcher.TrimMarginMs();
         gaps = m_stretcher.GapsTotal();
         trims = m_stretcher.TrimsTotal();
+        quick = m_stretcher.QuickRestartsTotal();
     }
-    // Gaps and trims since the last line: a trimmed backlog that still runs dry shows as gaps here, and
-    // its margin grows (BASARA_AUDIO_TRIM=0 / BASARA_AUDIO_TRIM_MS=n to compare).
+    // Gaps and trims since the last line: a trimmed backlog that still runs dry shows as gaps here (the
+    // quick ones restarted at its margin), and its margin grows when an untrimmed one would have lasted
+    // (BASARA_AUDIO_TRIM=0, BASARA_AUDIO_TRIM_MS=n, BASARA_AUDIO_TRIM_START_MS=n and
+    // BASARA_AUDIO_QUICK_RESTART=0 to compare).
     RT_LOGF(RT_TAG_AUDIO, "latency: sound about %.0f ms behind the game (device %.0f ms, stretcher %.0f ms), %s at %d Hz, "
-            "buffer %d frames; stretcher %u gaps, %u trims, margin %.0f ms\n", deviceMs + stretchMs, deviceMs,
-            stretchMs, PerfModeName(AAudioStream_getPerformanceMode(m_aaudio)), rate,
+            "buffer %d frames; stretcher %u gaps (%u quick), %u trims, margin %.0f ms\n", deviceMs + stretchMs,
+            deviceMs, stretchMs, PerfModeName(AAudioStream_getPerformanceMode(m_aaudio)), rate,
             AAudioStream_getBufferSizeInFrames(m_aaudio), gaps >= m_latencyGaps ? gaps - m_latencyGaps : gaps,
+            quick >= m_latencyQuick ? quick - m_latencyQuick : quick,
             trims >= m_latencyTrims ? trims - m_latencyTrims : trims, marginMs);
     m_latencyGaps = gaps;
     m_latencyTrims = trims;
+    m_latencyQuick = quick;
 }
 
 // Device underruns since the last look, each growing the device buffer a burst (it starts at two). Run
@@ -443,7 +464,17 @@ void AudioBackend::SetBackgroundLocked(bool background) {
         CloseAAudioLocked();
         OpenAAudioLocked();
     }
+    OutputRestartedLocked();
 #endif
+}
+
+// The output starts pulling again before the game pushes (the game resumes at its next retrace): a gap
+// then is no sign of a thin trim margin.
+void AudioBackend::OutputRestartedLocked() {
+    if (m_stretch) {
+        std::lock_guard<std::mutex> lock(m_stretchMutex);
+        m_stretcher.Interrupted();
+    }
 }
 
 bool SDLCALL AudioBackend::LifecycleWatch(void* userdata, SDL_Event* event) {
@@ -500,7 +531,7 @@ bool AudioBackend::EnsureInitializedLocked(uint32_t sampleRate, uint32_t channel
     m_stretch = channels == 2 && StretchWanted();
     if (m_stretch) {
         std::lock_guard<std::mutex> lock(m_stretchMutex);
-        m_stretcher.SetTrim(TrimWanted(), TrimMarginWantedMs());
+        m_stretcher.SetTrim(TrimWanted(), TrimMarginWantedMs(), TrimStartWantedMs(), QuickRestartWanted());
         m_stretcher.Reset(sampleRate);
     }
 #if defined(__ANDROID__)
@@ -602,6 +633,7 @@ void AudioBackend::ReopenIfStalledLocked() {
         RT_LOG(RT_TAG_AUDIO) << "AAudio output disconnected: reopening" << std::endl;
         CloseAAudioLocked();
         OpenAAudioLocked();
+        OutputRestartedLocked();
         return;
     }
 #endif
@@ -616,6 +648,7 @@ void AudioBackend::ReopenIfStalledLocked() {
             static_cast<unsigned long long>(now - lastPull));
     CloseOutputLocked();
     OpenOutputLocked();
+    OutputRestartedLocked();
 }
 
 bool AudioBackend::PushFramesLocked(const int16_t* frames, size_t frameCount) {

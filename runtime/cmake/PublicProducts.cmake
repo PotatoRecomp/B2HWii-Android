@@ -433,6 +433,13 @@ option(MKW_THINLTO "ThinLTO across the translated code and the runtime" OFF)
 # hot/unlikely/split prefixes as their own groups, so a battle's code sits in a few MB of the
 # ~100 MB library instead of spread over all of it (fewer i-cache and iTLB misses).
 option(MKW_SPLIT_CODE "Hot/cold code layout from the PGO profile (MKW_PGO=use)" ON)
+# Splitting single functions into a hot part and a .cold part (-fsplit-machine-functions) as well. Off: NDK
+# r28c's clang 19 gives each .cold part an FDE with no rules (CFA=SP, no saved registers), so a C++
+# exception or a backtrace through one goes wrong: the PGO build aborted at boot in a toml lookup's .cold
+# part (FindConfigValue throws at every boot, 2026-12-05); SB3Utage 1.0.8's library had 5,231 such
+# parts. Whole functions still go to .text.hot / .text.unlikely. Turn it back on only with a toolchain
+# that writes CFI for every section.
+option(MKW_SPLIT_FUNCTIONS "Also split functions into hot and cold parts (needs per-section CFI)" OFF)
 # aurora's GX command processor, Vulkan backend, frame worker and matrix code too: the GX HLE runs on
 # the game thread (GX Thread is off by default) and the render worker is all aurora, and both were
 # left out of PGO and ThinLTO. OFF for an A/B build pair.
@@ -460,7 +467,7 @@ foreach(target IN LISTS MKW_OPT_TARGETS)
         endif()
         if(MKW_THINLTO)
             target_compile_options(${target} PRIVATE -flto=thin)
-        elseif(MKW_SPLIT_CODE AND MKW_PGO STREQUAL "use")
+        elseif(MKW_SPLIT_CODE AND MKW_SPLIT_FUNCTIONS AND MKW_PGO STREQUAL "use")
             target_compile_options(${target} PRIVATE -fsplit-machine-functions)
         endif()
     endif()
@@ -477,7 +484,7 @@ if(TARGET WiiCompiled)
         # or two weeks unused.
         target_link_options(WiiCompiled PRIVATE "-Wl,--thinlto-cache-dir=${CMAKE_BINARY_DIR}/thinlto-cache"
                             "-Wl,--thinlto-cache-policy=cache_size_bytes=40g:prune_after=1209600s")
-        if(MKW_SPLIT_CODE AND MKW_PGO STREQUAL "use")
+        if(MKW_SPLIT_CODE AND MKW_SPLIT_FUNCTIONS AND MKW_PGO STREQUAL "use")
             # ThinLTO generates code at link time, so the splitter is set on the linker's codegen.
             target_link_options(WiiCompiled PRIVATE "-Wl,-mllvm,-enable-split-machine-functions")
         endif()

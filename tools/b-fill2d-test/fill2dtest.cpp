@@ -109,6 +109,17 @@ int main() {
           "a half band meets its other half in the middle and reaches the edge");
   }
 
+  // The character select's board, two screen-high halves meeting in the middle: kept squeezed with the portraits
+  // drawn into its lattice, and not cut either (the log reads the middle end as -0.000).
+  {
+    const LayerMap right = layer_map(-0.0f, 1.0f, -1.0f, 1.0f, s, false, false, kInner, kEdge, kClip);
+    const LayerMap left = layer_map(-1.0f, 0.0f, -1.0f, 1.0f, s, false, false, kInner, kEdge, kClip);
+    check(!right.on && !right.clip && !left.on && !left.clip, "a screen-high half from the middle keeps the squeeze");
+    // A wipe's panel reaching past the middle is still a wipe.
+    const LayerMap wipe = layer_map(-1.0f, 0.1f, -1.0f, 1.0f, s, false, false, kInner, kEdge, kClip);
+    check(wipe.on, "a screen-high panel past the middle is still mapped");
+  }
+
   // A movie, full frame: never mapped, never cut, so it keeps the 4:3 shape between black sides.
   {
     const LayerMap movie = layer_map(-1.0f, 1.0f, -1.0f, 1.0f, s, true, false, kInner, kEdge, kClip);

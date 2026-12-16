@@ -57,11 +57,18 @@ inline LayerMap layer_map(float minX, float maxX, float minY, float maxY, float 
     // thin rules stay squeezed). A screen-high draw is wide whatever its width (a wipe's panel sliding in from
     // the side, a brush strip). A half band is too: a piece from the game's side (|x| 0.97 to 1.05) to its very
     // middle (within 0.002), as some screens draw a band in two halves; its middle end stays put.
+    // B2H: but a screen-high half, from the game's very middle to its side, is a page the screen draws on rather
+    // than a wipe, and keeps the squeeze. The character select's board is two (x -1..0 and 0..1, y -1..1):
+    // mapped, it stretched 1.8x while the portraits drawn into its lattice kept the squeeze, two to a cell and
+    // the last two columns empty (a Redmi's pgo8 and a Poco's pgo9d shots, 2026-12-16).
     const float outer = std::max(-minX, maxX);
     const float near = -minX > maxX ? std::fabs(maxX) : std::fabs(minX);
-    const float side = ramp(outer, 0.97f, 0.99f) * (1.0f - ramp(outer, 1.05f, 1.1f)) *
-                       (1.0f - ramp(near, 0.002f, 0.004f)) * ramp(height, 0.04f, 0.08f);
-    const float wide = std::max({ramp(width, 1.0f, 1.7f) * ramp(height, 0.04f, 0.08f), ramp(height, 1.5f, 1.9f), side});
+    const bool halfPage = height >= 1.9f && near < 0.004f && outer >= 0.97f && outer <= 1.05f;
+    const float side = halfPage ? 0.0f
+                                : ramp(outer, 0.97f, 0.99f) * (1.0f - ramp(outer, 1.05f, 1.1f)) *
+                                      (1.0f - ramp(near, 0.002f, 0.004f)) * ramp(height, 0.04f, 0.08f);
+    const float tall = halfPage ? 0.0f : ramp(height, 1.5f, 1.9f);
+    const float wide = std::max({ramp(width, 1.0f, 1.7f) * ramp(height, 0.04f, 0.08f), tall, side});
     if (wide > 0.0f) {
       // An end past the game's side is taken at the side: the game's x = +-1 lands on the screen's edge, so what
       // the game keeps past its side stays out of view. A draw wholly past one side keeps its own ends.

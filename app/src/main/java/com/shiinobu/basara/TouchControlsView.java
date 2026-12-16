@@ -62,6 +62,11 @@ final class TouchControlsView extends View {
     private static final float STICK_FULL_TILT = 0.7f;
     /** A control's size, as a multiple of its default: the player picks anything in between. */
     static final float MIN_SCALE = 0.5f, MAX_SCALE = 2f;
+    /**
+     * The layout editor draws the controls no fainter than this: at 0% (invisible in play, for a
+     * memorised layout) and the lowest steps the player still sees what they drag.
+     */
+    private static final float EDIT_MIN_OPACITY = 0.25f;
 
     interface Listener {
         void onTouchInput(int buttons);
@@ -1027,13 +1032,16 @@ final class TouchControlsView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         if (!showsControls()) {
-            // Only the gear, kept readable: the way back to the menu.
+            // Only the gear, kept readable (at 0% too): the way back to the menu.
             icons.setOpacity(Math.max(opacity, 0.47f));
             drawButton(canvas, button(MENU));
             return;
         }
+        // 0%: nothing to draw, not even a held control, yet every control still answers: the touch
+        // handling and the gesture exclusion never look at the opacity.
+        if (!editing && opacity <= 0f) return;
         if (editing) drawEditBackdrop(canvas);
-        icons.setOpacity(opacity);
+        icons.setOpacity(editing ? Math.max(opacity, EDIT_MIN_OPACITY) : opacity);
         icons.stick(canvas, leftStick.x, leftStick.y, leftStick.r, leftStick.valueX, leftStick.valueY,
                 leftStick.finger >= 0);
         if (rightStickShown()) {

@@ -16,7 +16,8 @@ import android.widget.TextView;
  * The touch layout editor's panel, over the paused game: what is selected, its size (or every
  * control's), the controls' opacity, the left stick's mode, Reset, Cancel and Save. The controls
  * themselves are dragged and pinched on TouchControlsView. The panel sits at the top and moves to the
- * bottom when the selected control is under it, and fades while a control is being dragged.
+ * bottom when the selected control is under it, and fades while a control is being dragged. Opacity goes
+ * down to 0%: invisible in play, every control still working, for a player who knows the layout by heart.
  */
 final class LayoutEditor implements TouchControlsView.EditListener {
     interface Host {
@@ -27,14 +28,14 @@ final class LayoutEditor implements TouchControlsView.EditListener {
 
     private static final int SIZE_MIN = Math.round(TouchControlsView.MIN_SCALE * 100);
     private static final int SIZE_MAX = Math.round(TouchControlsView.MAX_SCALE * 100);
-    private static final int OPACITY_MIN = 10, OPACITY_MAX = 100, STEP = 5;
+    private static final int OPACITY_MIN = 0, OPACITY_MAX = 100, STEP = 5;
 
     private final Activity activity;
     private final TouchControlsView touch;
     private final Host host;
     private final FrameLayout root;
     private final LinearLayout panel;
-    private final TextView selection, sizeValue, opacityValue, stickChip, resetChip;
+    private final TextView selection, sizeValue, opacityValue, invisibleNote, stickChip, resetChip;
     private final SeekBar size, opacity;
     private boolean open, atBottom, quiet;
     private String savedLayout = "";
@@ -93,6 +94,11 @@ final class LayoutEditor implements TouchControlsView.EditListener {
         second.leftMargin = dp(16);
         sliders.addView(sliderGroup(Tr.t("Opacity"), opacity, opacityValue), second);
         panel.addView(sliders, Ui.matchWidth(dp(8)));
+        // Only at 0%: the controls vanish in play, so say they still work and why they still show here.
+        invisibleNote = Ui.text(activity, Tr.t("0%: invisible while playing, but every control still works. "
+                + "Shown faintly here so you can arrange them."), 11, Ui.MUTED);
+        invisibleNote.setVisibility(View.GONE);
+        panel.addView(invisibleNote, Ui.matchWidth(dp(4)));
         size.setOnSeekBarChangeListener(new Listener() {
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
                 final int percent = SIZE_MIN + progress * STEP;
@@ -104,7 +110,7 @@ final class LayoutEditor implements TouchControlsView.EditListener {
         opacity.setOnSeekBarChangeListener(new Listener() {
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
                 final int percent = OPACITY_MIN + progress * STEP;
-                opacityValue.setText(percent + "%");
+                showOpacity(percent);
                 if (fromUser) touch.setOpacity(percent / 100f);
             }
         });
@@ -217,11 +223,18 @@ final class LayoutEditor implements TouchControlsView.EditListener {
         selection.setText(key != null ? TouchControlsView.nameOf(key) : Tr.t("All Controls"));
         showSize(key != null ? Math.round(touch.scaleOf(key) * 100) : 100);
         quiet = true;
-        opacity.setProgress((Math.round(touch.opacity() * 100) - OPACITY_MIN) / STEP);
+        final int percent = Math.max(OPACITY_MIN, Math.min(OPACITY_MAX, Math.round(touch.opacity() * 100)));
+        opacity.setProgress((percent - OPACITY_MIN) / STEP);
         quiet = false;
+        showOpacity(percent);  // setProgress stays silent when the bar is already there (0% on a new bar)
         stickChip.setText(touch.fixedStick() ? Tr.t("Left Stick: Fixed") : Tr.t("Left Stick: Floating"));
         resetChip.setEnabled(key != null);
         resetChip.setAlpha(key != null ? 1f : 0.4f);
+    }
+
+    private void showOpacity(int percent) {
+        opacityValue.setText(percent + "%");
+        invisibleNote.setVisibility(percent == 0 ? View.VISIBLE : View.GONE);
     }
 
     private void showSize(int percent) {

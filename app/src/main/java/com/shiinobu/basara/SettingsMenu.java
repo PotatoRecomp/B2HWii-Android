@@ -1090,10 +1090,14 @@ final class SettingsMenu {
                 () -> new GamepadButtons(activity, settings, this::changed).show());
         toggleRow(Tr.t("Touch Controls"), Tr.t("The on-screen Classic Controller."), settings.touchControls(),
                 on -> settings.setTouchControls(on));
-        final String[] opacities = {"20%", "40%", "60%", "80%", "100%"};
-        final int opacity = Math.max(0, Math.min(4, Math.round(settings.touchOpacity() * 5f) - 1));
-        sliderRow(Tr.t("Touch Control Opacity"), null, opacities, opacity,
-                settings.touchControls(), which -> settings.setTouchOpacity((which + 1) / 5f));
+        // 0% is invisible controls that still work, for a memorised layout. The editor's 5% steps show as
+        // the nearest step here, never as 0% unless they are 0%.
+        final String[] opacities = {"0%", "20%", "40%", "60%", "80%", "100%"};
+        final float stored = settings.touchOpacity();
+        final int opacity = stored <= 0f ? 0 : Math.max(1, Math.min(5, Math.round(stored * 5f)));
+        sliderRow(Tr.t("Touch Control Opacity"), Tr.t("How solid the controls look over the game. At 0% they are "
+                        + "invisible but still work."), opacities, opacity,
+                settings.touchControls(), which -> settings.setTouchOpacity(which / 5f));
         actionRow(Tr.t("Touch Control Layout"), settings.touchLayout().isEmpty()
                         ? Tr.t("Move and resize the controls while playing: Back > Edit Controls Layout.")
                         : Tr.t("Arranged by you. Change it while playing: Back > Edit Controls Layout."),

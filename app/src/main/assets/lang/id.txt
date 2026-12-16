@@ -167,8 +167,9 @@ When the phone warms up, draws at 30 fps (the game itself keeps full speed) for 
 Not available: needs Android 12 or newer with a thermal sensor report.	Tidak tersedia: perlu Android 12 ke atas dengan laporan sensor termal.
 Touch Controls	Kontrol Sentuh
 The on-screen Classic Controller.	Classic Controller di layar.
-Touch Control Opacity	Transparansi Kontrol Sentuh
+Touch Control Opacity	Opasitas Kontrol Sentuh
 How solid the controls look over the game.	Seberapa pekat kontrol terlihat di atas game.
+How solid the controls look over the game. At 0% they are invisible but still work.	Seberapa pekat kontrol terlihat di atas game. Di 0% kontrol tidak terlihat tapi tetap berfungsi.
 Touch Control Layout	Tata Letak Kontrol Sentuh
 Move and resize the controls while playing: Back > Edit Controls Layout.	Pindah dan ubah ukuran kontrol saat main: Kembali > Edit Controls Layout.
 Arranged by you. Change it while playing: Back > Edit Controls Layout.	Diatur olehmu. Ubah saat main: Kembali > Edit Controls Layout.
@@ -667,7 +668,8 @@ Right Stick	Stik Kanan
 Edit Layout	Edit Tata Letak
 Drag to move · Pinch to resize	Seret untuk memindah · Cubit untuk ubah ukuran
 Size	Ukuran
-Opacity	Transparansi
+Opacity	Opasitas
+0%: invisible while playing, but every control still works. Shown faintly here so you can arrange them.	0%: tidak terlihat saat main, tapi semua kontrol tetap berfungsi. Ditampilkan samar di sini supaya bisa diatur.
 Reset Control	Reset Kontrol
 Reset All	Reset Semua
 All Controls	Semua Kontrol

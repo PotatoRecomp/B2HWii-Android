@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <optional>
 #include <stdexcept>
@@ -253,6 +254,22 @@ public:
             return;
         }
         epoch_ = g_saveStateLoadEpoch;
+        // The full f14..f31 mask, a compile-time-sized copy. It is what every native carries
+        // (PPC_NATIVE_OVERRIDE registers with kPpcAllNonvolatileFprMask), so each native call on
+        // the registry path (TryDispatchResolvedCpuTarget: GXCallDisplayList, the thread and DSP
+        // natives, anything outside the guard-free list) guards all 18. Through the run path below
+        // the length is a run-time value: the save became a libc memcpy call and the restore a
+        // copy loop (NDK clang -O2, 2026-12-16); 144 constant bytes are a few q-register pairs
+        // each way. The merged PGO profile of 2026-12-16 counts about 455 million guard
+        // constructions, 159 million of them copying a run (2.8e9 per-register trips, 18 a run),
+        // plus GXCallDisplayList's 192 million native calls: some 250 to 520 full-mask guards a
+        // game frame.
+        if (mask_ == kPpcAllNonvolatileFprMask) {
+            firstSlot_ = 0;
+            slotCount_ = kFullSlotCount;
+            std::memcpy(saved_.data(), &cpu_->fpr[14], sizeof(saved_));
+            return;
+        }
         // Real masks are a single contiguous register run - f14..f31 for the
         // conservative default and f23..f31 or similar for a measured writer -
         // so resolve the run once and copy it as one straight-line block instead
@@ -283,6 +300,11 @@ public:
         if (!cpu_ || mask_ == 0 || epoch_ != g_saveStateLoadEpoch) {
             return;
         }
+        if (slotCount_ == kFullSlotCount) {
+            // firstSlot_ is 0 exactly when the run is all 18 (f14 up), so this is the full mask.
+            std::memcpy(&cpu_->fpr[14], saved_.data(), sizeof(saved_));
+            return;
+        }
         if (slotCount_ != 0) {
             const unsigned first = 14u + firstSlot_;
             const size_t count = slotCount_;
@@ -303,6 +325,9 @@ public:
     PpcNonvolatileFprGuard& operator=(const PpcNonvolatileFprGuard&) = delete;
 
 private:
+    static constexpr uint8_t kFullSlotCount = 18;
+    static_assert(std::is_trivially_copyable_v<PPC_FPR>, "the full-mask guard copies FPRs bytewise");
+
     CpuContext* cpu_ = nullptr;
     uint32_t mask_ = 0;
     uint32_t epoch_ = 0;  // g_saveStateLoadEpoch when the registers were saved

@@ -26,4 +26,18 @@ final class DiscImport {
 
     /** The sizes of the game's files at `paths` ("files/linkData.afs"), -1 for one it lacks; thrown as readHeader. */
     static native long[] fileSizes(int fd, String[] paths) throws IOException;
+
+    /**
+     * The game in the image at `fd`, for gameFileSize and readGameFile until closeGame (the fd stays open
+     * meanwhile): the translation patch reads the original archives from it (GamePatch). Thrown as readHeader.
+     */
+    static native long openGame(int fd) throws IOException;
+
+    /** The size of the game's file at `path` ("files/linkData.afs"), or -1 when it has none. */
+    static native long gameFileSize(long game, String path);
+
+    /** `length` bytes at `offset` of the game's file at `path` into the start of `buffer`. Any thread. */
+    static native void readGameFile(long game, String path, long offset, byte[] buffer, int length) throws IOException;
+
+    static native void closeGame(long game);
 }

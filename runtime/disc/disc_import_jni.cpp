@@ -7,6 +7,7 @@
 #include <cerrno>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -24,6 +25,20 @@ disc::ReadAt FileReader(int fd) {
         }
         return true;
     };
+}
+
+// An open game for the patch installer (GamePatch.java): the disc and its files by path, read a piece at a
+// time, since the archives a translation rebuilds (linkDt01.afs, 1.4 GB) don't fit one Java array.
+struct OpenGame {
+    std::unique_ptr<disc::GameDisc> disc;
+    std::unordered_map<std::string, const disc::DiscFile*> files;
+};
+
+const disc::DiscFile* FindFile(JNIEnv* env, OpenGame* game, jstring path) {
+    const char* chars = env->GetStringUTFChars(path, nullptr);
+    const auto found = game->files.find(chars);
+    env->ReleaseStringUTFChars(path, chars);
+    return found != game->files.end() ? found->second : nullptr;
 }
 
 }  // namespace
@@ -83,6 +98,48 @@ JNIEXPORT jlongArray JNICALL Java_com_shiinobu_basara_DiscImport_fileSizes(JNIEn
     jlongArray result = env->NewLongArray(count);
     if (result != nullptr) env->SetLongArrayRegion(result, 0, count, sizes.data());
     return result;
+}
+
+JNIEXPORT jlong JNICALL Java_com_shiinobu_basara_DiscImport_openGame(JNIEnv* env, jclass, jint fd) {
+    std::string message;
+    auto game = std::make_unique<OpenGame>();
+    game->disc = disc::GameDisc::Open(FileReader(fd), message);
+    if (!game->disc) {
+        env->ThrowNew(env->FindClass("java/io/IOException"), message.c_str());
+        return 0;
+    }
+    for (const disc::DiscFile& file : game->disc->Files()) game->files.emplace(file.path, &file);
+    return reinterpret_cast<jlong>(game.release());
+}
+
+JNIEXPORT jlong JNICALL Java_com_shiinobu_basara_DiscImport_gameFileSize(JNIEnv* env, jclass, jlong handle,
+                                                                         jstring path) {
+    const disc::DiscFile* file = FindFile(env, reinterpret_cast<OpenGame*>(handle), path);
+    return file != nullptr ? static_cast<jlong>(file->size) : -1;
+}
+
+JNIEXPORT void JNICALL Java_com_shiinobu_basara_DiscImport_readGameFile(JNIEnv* env, jclass, jlong handle,
+                                                                        jstring path, jlong offset,
+                                                                        jbyteArray buffer, jint length) {
+    auto* game = reinterpret_cast<OpenGame*>(handle);
+    const disc::DiscFile* file = FindFile(env, game, path);
+    if (file == nullptr || offset < 0 || length < 0 || length > env->GetArrayLength(buffer)
+        || static_cast<uint64_t>(offset) + static_cast<uint64_t>(length) > file->size) {
+        env->ThrowNew(env->FindClass("java/io/IOException"), "read outside the game file");
+        return;
+    }
+    std::vector<uint8_t> bytes(static_cast<size_t>(length));
+    std::string error;
+    if (!bytes.empty() && !game->disc->Read(file->offset + static_cast<uint64_t>(offset), bytes.data(), bytes.size(),
+                                            &error)) {
+        env->ThrowNew(env->FindClass("java/io/IOException"), (file->path + ": " + error).c_str());
+        return;
+    }
+    env->SetByteArrayRegion(buffer, 0, length, reinterpret_cast<const jbyte*>(bytes.data()));
+}
+
+JNIEXPORT void JNICALL Java_com_shiinobu_basara_DiscImport_closeGame(JNIEnv*, jclass, jlong handle) {
+    delete reinterpret_cast<OpenGame*>(handle);
 }
 
 }  // extern "C"

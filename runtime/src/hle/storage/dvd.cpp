@@ -311,9 +311,18 @@ void StartReadCachePreload() {
 #endif
 #if defined(_WIN32) || defined(__ANDROID__)
     constexpr uint64_t kCacheLimitBytes = 1ull << 30;  // mods can be larger than the disc; stop at 1 GiB
+    // Only the file each disc path reads now: an overlay registers its files after the disc's, so the
+    // disc's linkData.afs (944 MB) that a translation patch replaces could fill the 1 GiB and leave the
+    // patch's own archive, the one the game reads, uncached.
+    std::map<std::string, size_t> current;
+    for (size_t i = 0; i < g_fileEntries.size(); ++i) {
+        current[DvdFstContract::NormalizeLookupPath(g_fileEntries[i].dvdPath)] = i;
+    }
     std::vector<fs::path> paths;
-    for (const DVDFileEntry& entry : g_fileEntries) {
-        if (!entry.isDirectory && entry.size > 0) {
+    for (size_t i = 0; i < g_fileEntries.size(); ++i) {
+        const DVDFileEntry& entry = g_fileEntries[i];
+        if (!entry.isDirectory && entry.size > 0 &&
+            current[DvdFstContract::NormalizeLookupPath(entry.dvdPath)] == i) {
             paths.push_back(entry.hostPath);
         }
     }
@@ -1032,7 +1041,19 @@ static void BuildAndPublishRuntimeFst() {
             mapped->second >= static_cast<int32_t>(g_fileEntries.size())) {
             continue;
         }
-        g_fileEntries[mapped->second].discOffsetWords = fstFile.start / 4u;
+        DVDFileEntry& entry = g_fileEntries[mapped->second];
+        // A replacement larger than the disc's file would run into the files after it, and reads find
+        // their file by disc offset (DVDReadPrio below, from a startAddr that may point inside the file):
+        // the translation patch's linkDt01.afs is 14 MB larger than the disc's, so reads in its last 14 MB
+        // would find linkDt01.alg and linkDt02.afs (the ID edition's in-place patch laid sys/fst.bin out
+        // again for the same reason). It gets a range of its own after every other file instead, as a
+        // created file does.
+        if (entry.size > fstFile.size) {
+            RT_LOG(RT_TAG_DVD) << entry.dvdPath << ": " << entry.size << " bytes, larger than the disc's "
+                               << fstFile.size << ", read from a new disc range" << std::endl;
+            continue;
+        }
+        entry.discOffsetWords = fstFile.start / 4u;
     }
 
     // Give runtime-added files unique synthetic disc ranges so reads can find them.

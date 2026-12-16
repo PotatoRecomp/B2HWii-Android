@@ -317,6 +317,82 @@ public final class GameActivity extends SDLActivity
         layoutEditor.open();
     }
 
+    // --- the in-app recorder ----------------------------------------------------------------------
+
+    private final android.os.Handler recTick = new android.os.Handler(android.os.Looper.getMainLooper());
+    /**
+     * "● REC 1:23" in the top corner while the in-app recorder runs (GameRecorder); a tap stops it. A view of
+     * its own over the touch controls rather than one of their buttons as in Utage: B2H's TouchControlsView
+     * went its own way (Look styles, motion), and the badge needs no layout slot.
+     */
+    private android.widget.TextView recBadge;
+
+    /** Record in the pause menu: starts a recording, or ends the one running. */
+    void toggleRecording() {
+        if (GameRecorder.recording()) {
+            stopRecording();
+            return;
+        }
+        final String problem = GameRecorder.start(this, settings.recordQuality());
+        if (problem != null) {
+            Toast.makeText(this, problem, Toast.LENGTH_LONG).show();
+            return;
+        }
+        recTick.removeCallbacks(tickRecording);
+        recTick.post(tickRecording);
+    }
+
+    private final Runnable tickRecording = new Runnable() {
+        @Override
+        public void run() {
+            final long ms = GameRecorder.elapsedMs();
+            showRecordTime(ms);
+            if (ms >= 0) recTick.postDelayed(this, 500);
+        }
+    };
+
+    /** The REC badge with the time, or gone at -1. */
+    private void showRecordTime(long ms) {
+        if (ms < 0) {
+            if (recBadge != null) recBadge.setVisibility(android.view.View.GONE);
+            return;
+        }
+        if (recBadge == null) {
+            recBadge = Look.badge(this, "", Look.WASHI, 0xB3420F12, Look.ERROR);
+            recBadge.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12);
+            recBadge.setContentDescription(Tr.t("Stop Recording"));
+            recBadge.setOnClickListener(v -> stopRecording());
+            final android.widget.FrameLayout.LayoutParams params = new android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                    android.view.Gravity.TOP | android.view.Gravity.END);
+            params.topMargin = Ui.dp(this, 8);
+            params.rightMargin = Ui.dp(this, 12);
+            addContentView(recBadge, params);
+        }
+        final long s = ms / 1000;
+        recBadge.setText(String.format(java.util.Locale.ROOT, "● REC %d:%02d", s / 60, s % 60));
+        recBadge.setVisibility(android.view.View.VISIBLE);
+        recBadge.bringToFront();
+    }
+
+    /** Ends the recording; the file is finished off the UI thread, then named in a toast. */
+    private void stopRecording() {
+        if (!GameRecorder.recording()) return;
+        recTick.removeCallbacks(tickRecording);
+        showRecordTime(-1);
+        final Context app = getApplicationContext();
+        new Thread(() -> {
+            final java.io.File saved = GameRecorder.stop(app);
+            runOnUiThread(() -> showSaved(app, saved));
+        }, "Game recorder stop").start();
+    }
+
+    private static void showSaved(Context context, java.io.File saved) {
+        Toast.makeText(context, saved != null
+                ? Tr.t("Recording saved: ") + saved.getAbsolutePath().replace("/storage/emulated/0/", "")
+                : Tr.t("The recording was empty."), Toast.LENGTH_LONG).show();
+    }
+
     /**
      * SDL is linked into libmain.so, so that one library is all there is to load. Renderer WebGPU 1.0
      * loads libmain10.so instead: the same runtime built with the 1.0 renderer (aurora10/).
@@ -430,6 +506,13 @@ public final class GameActivity extends SDLActivity
 
     @Override
     protected void onPause() {
+        // Leaving the app ends a recording, with its file finished before the game pauses (or the
+        // process ends, on Quit).
+        if (GameRecorder.recording()) {
+            recTick.removeCallbacks(tickRecording);
+            showRecordTime(-1);
+            showSaved(getApplicationContext(), GameRecorder.stop(this));
+        }
         if (nativeReady) {
             // Before SDL's pause stops the game thread: let the game write its backup Quick Save (in
             // case Android ends the app while it is away) and pause itself. Bounded: a save that takes

@@ -1221,3 +1221,13 @@ Custom Textures was off when the game started: Restart to use the mods.	Tekstur 
 Textures reloaded: %d replacements from the ticked mods.	Tekstur dimuat ulang: %d pengganti dari mod yang dicentang.
 For the textures of mods: smaller ones take less GPU memory (RAM on a phone) and upload faster; reading the files takes as long. 2x stays sharp, 1x is the game's own size.	Untuk tekstur mod: yang lebih kecil memakai lebih sedikit memori GPU (RAM di HP) dan lebih cepat diunggah; membaca filenya tetap sama lamanya. 2x tetap tajam, 1x ukuran asli game.
 /Dump/Session_<date>: it holds only what that session showed (one battle, for example).	/Dump/Session_<tanggal>: isinya hanya yang tampil di sesi itu (satu pertempuran, misalnya).
+Stop Recording	Stop Rekam
+Recording saved: 	Rekaman disimpan: 
+The recording was empty.	Rekaman kosong.
+This phone has no video encoder for 	HP ini tidak punya encoder video untuk 
+The game is not ready to record yet.	Game belum siap direkam.
+The recording could not start: 	Rekaman tidak bisa dimulai: 
+Record	Rekam
+Recording Quality	Kualitas Rekaman
+Record (on the pause screen) saves the game's own picture and sound to Movies/	Rekam (di layar jeda) menyimpan gambar dan suara game itu sendiri ke Movies/
+, without the touch buttons. 60 FPS and 1080p make bigger files.	, tanpa tombol sentuh. 60 FPS dan 1080p membuat file lebih besar.

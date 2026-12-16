@@ -176,6 +176,13 @@ final class PauseMenu {
             addAction(actions, action(Look.Glyph.SAVE, Look.GOLD, false, Tr.t("Save State"), null,
                     v -> openSettings(SettingsMenu.STATES, false)));
         }
+        // The in-app recorder (GameRecorder): the menu closes and the recording starts, or the one running ends.
+        final boolean recording = GameRecorder.recording();
+        addAction(actions, action(recording ? Look.Glyph.STOP : Look.Glyph.RECORD, recording ? Look.ERROR : Look.GOLD,
+                false, recording ? Tr.t("Stop Recording") : Tr.t("Record"), null, v -> {
+                    close();
+                    game.toggleRecording();
+                }));
         addAction(actions, action(Look.Glyph.MOVE, Look.GOLD, false, Tr.t("Edit Controls Layout"), null, v -> {
             dialog.dismiss();
             game.startLayoutEdit();  // the editor keeps the game paused, and resumes it when it closes

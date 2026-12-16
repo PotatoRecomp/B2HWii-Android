@@ -935,6 +935,7 @@ public final class LauncherActivity extends Activity {
                 settings.autoUpdate(), BuildConfig.ONLINE_UPDATES, on -> settings.setAutoUpdate(on));
         rows.actionRow(Tr.t("What's New"), Tr.t("What each version brought."), Tr.t("Open"),
                 () -> ReleaseNotes.showAll(this));
+        rows.recordQualityRow();
         rows.recordingAudioRow();
         rows.actionRow(Tr.t("Help and Log"), Tr.t("Share a log, device info, testing options, reset and clear."),
                 Tr.t("Open"), this::openHelp);

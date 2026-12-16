@@ -483,6 +483,9 @@ final class Look {
         static final String RESTART = "A12 11 8 0 -315 M20 4v7h-7";
         static final String POWER = "M12 3v9 A12 12 8 225 -270";
         static final String EXIT = "M14 4h5v16h-5M10 8l-4 4 4 4M6 12h11";
+        /** The in-app recorder (GameRecorder): a ring round a dot to Record, a square to stop. */
+        static final String RECORD = "O12 12 9 O12 12 3.5";
+        static final String STOP = "O12 12 9 R9 9 6 6 1";
 
         private final Path path = new Path();
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);

@@ -388,11 +388,24 @@ final class SettingsMenu {
         showGpuDrivers();
     }
 
-    /** System's report tools: recording audio, share a run's log, the device info, reset and clear. */
+    /** System's report tools: recording, share a run's log, the device info, reset and clear. */
     void reportRows(boolean gameRunning) {
+        recordQualityRow();
         recordingAudioRow();
         logRows();
         resetRow(gameRunning);
+    }
+
+    /** The in-app recorder's size and frame rate (GameRecorder; Record is on the pause screen). */
+    void recordQualityRow() {
+        final String[] qualities = new String[GameRecorder.QUALITIES.length];
+        for (int i = 0; i < qualities.length; ++i) {
+            qualities[i] = GameRecorder.QUALITIES[i][0] + "p · " + GameRecorder.QUALITIES[i][1] + " FPS";
+        }
+        choiceRow(Tr.t("Recording Quality"), Tr.t("Record (on the pause screen) saves the game's own picture and "
+                        + "sound to Movies/") + GameInfo.HOME + Tr.t(", without the touch buttons. 60 FPS and 1080p "
+                        + "make bigger files."),
+                qualities, settings.recordQuality(), true, which -> settings.setRecordQuality(which));
     }
 
     void recordingAudioRow() {

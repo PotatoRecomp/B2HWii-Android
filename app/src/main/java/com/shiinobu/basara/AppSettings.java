@@ -526,6 +526,10 @@ final class AppSettings {
     int textureScale() { return prefs.getInt("texture_scale", 0); }
     void setTextureScale(int scale) { prefs.edit().putInt("texture_scale", scale).commit(); }
 
+    /** Recording Quality of the in-app recorder: an index into GameRecorder.QUALITIES (720p 30 FPS first). */
+    int recordQuality() { return prefs.getInt("record_quality", 0); }
+    void setRecordQuality(int quality) { prefs.edit().putInt("record_quality", quality).commit(); }
+
     /** HD Textures: 0 off, 1 live (upscaled 2x while playing, kept in HD-Cache). */
     int hdTextures() { return Math.max(0, Math.min(1, prefs.getInt("hd_textures", 0))); }
     void setHdTextures(int mode) { prefs.edit().putInt("hd_textures", mode).commit(); }

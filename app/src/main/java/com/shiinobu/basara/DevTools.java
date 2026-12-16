@@ -188,6 +188,8 @@ final class DevTools {
         {"BASARA_LOG_FPS", null, "Frame timing log", "Writes the frame times to the log."},
         {"BASARA_LOG_TEXSTAT", null, "Texture statistics", "Writes how many textures load and how long it takes to the log."},
         {"BASARA_LOG_VOICES", null, "Sound log", "Writes the voices and sounds that play to the log."},
+        {"BASARA_LOG_ORTHO", null, "2D and camera log", "Writes the game's 2D views, camera shapes and small 2D "
+                + "draws to the log, for widescreen fixes."},
         {"BASARA_GX_THREAD", null, "GX Thread forced", "Turns GX Thread on (1) or off (0), whatever Performance says."},
         {"BASARA_RENDERER", null, "Renderer forced", "Uses the named renderer, whatever Graphics says."},
         {"BASARA_PROFILE", null, "CPU profile", "Records where the game spends its time, into the log folder."},

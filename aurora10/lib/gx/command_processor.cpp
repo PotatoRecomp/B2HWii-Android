@@ -2653,6 +2653,27 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
                static_cast<u32>(g_gxState.numTevStages), static_cast<u32>(g_gxState.blendMode));
     }
   }
+  // BASARA_LOG_ORTHO: small draws too, once per kind with the view they use, 192 kinds at most. Under Fill 2D an
+  // enemy's gauge over its head kept the squeeze and sat toward the middle, off the enemy (a vivo's pgo8 video,
+  // 2026-12-16): which draws follow the 3D and which are the HUD, and what tells them apart.
+  if (g_logOrtho && width < 0.4f && height < 0.25f) UNLIKELY {
+    static absl::flat_hash_set<u64> s_small;
+    const auto& raw = g_gxState.xfProjection;
+    const u32 orthoW = std::min(static_cast<u32>(std::lround(2.0f / std::fabs(raw[0]))), 1023u);
+    const u32 orthoH = std::min(static_cast<u32>(std::lround(2.0f / std::fabs(raw[2]))), 1023u);
+    const bool colors = g_gxState.vtxDesc[GX_VA_CLR0] != GX_NONE;
+    const u64 key = u64{std::min<u32>(vtxCount, 2047u)} | u64{std::min(texW, 1023u)} << 11 |
+                    u64{std::min(texH, 1023u)} << 21 | u64{static_cast<u32>(g_gxState.numTevStages) & 15u} << 31 |
+                    u64{static_cast<u32>(g_gxState.blendMode) & 3u} << 35 | u64{orthoW} << 37 | u64{orthoH} << 47 |
+                    u64{raw[1] < -0.5f} << 57 | u64{colors} << 58;
+    if (s_small.size() < 192 && s_small.insert(key).second) {
+      Log.info("Fill 2D small: {} vertices, texture {}x{}, x {:.3f}..{:.3f}, y {:.3f}..{:.3f}, ortho {:.0f}x{:.0f} "
+               "offset {:.2f},{:.2f}, vertex colors {}, {} TEV stage(s), blend {}",
+               vtxCount, texW, texH, minX, maxX, minY, maxY, 2.0f / std::fabs(raw[0]), 2.0f / std::fabs(raw[2]), raw[1],
+               raw[3], colors ? "yes" : "no", static_cast<u32>(g_gxState.numTevStages),
+               static_cast<u32>(g_gxState.blendMode));
+    }
+  }
   return map;
 }
 

@@ -583,6 +583,8 @@ Texture statistics	Statistik tekstur
 Writes how many textures load and how long it takes to the log.	Mencatat jumlah tekstur yang dimuat dan lamanya ke log.
 Sound log	Log suara
 Writes the voices and sounds that play to the log.	Mencatat suara dan efek suara yang diputar ke log.
+2D and camera log	Log 2D dan kamera
+Writes the game's 2D views, camera shapes and small 2D draws to the log, for widescreen fixes.	Mencatat view 2D, bentuk kamera, dan gambar 2D kecil dari game ke log, untuk perbaikan layar lebar.
 GX Thread forced	GX Thread dipaksa
 Turns GX Thread on (1) or off (0), whatever Performance says.	GX Thread nyala (1) atau mati (0), apa pun isi tab Performa.
 Renderer forced	Renderer dipaksa

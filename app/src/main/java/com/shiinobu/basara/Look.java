@@ -30,11 +30,11 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * The launcher's look (the portrait screens only; the in-game menu keeps Ui's ImGui look): ink, crimson
- * and gold with washi-coloured text, after the mockups the owner approved on 2026-12-15. Headings are set
- * in Shippori Mincho B1, text in Zen Kaku Gothic New and the brush kanji in Yuji Syuku (SIL OFL 1.1),
- * bundled in assets/fonts as subsets of the Latin text and the few kanji the launcher draws; a font that
- * fails to load falls back to the system serif or sans at the same sizes.
+ * The launcher's look, which the in-game menu (PauseMenu) shares; the game's other dialogs keep Ui's ImGui
+ * look: ink, crimson and gold with washi-coloured text, after the mockups the owner approved on 2026-12-15.
+ * Headings are set in Shippori Mincho B1, text in Zen Kaku Gothic New and the brush kanji in Yuji Syuku
+ * (SIL OFL 1.1), bundled in assets/fonts as subsets of the Latin text and the few kanji the launcher and
+ * the in-game menu draw; a font that fails to load falls back to the system serif or sans at the same sizes.
  *
  * Every control here is at least 48 dp tall to touch, and takes a gold focus ring for a gamepad or D-pad
  * (the ring only shows outside touch mode, as Android's own focus does).
@@ -451,8 +451,10 @@ final class Look {
 
     /**
      * A line icon from the mockups' 24 x 24 outline set, drawn from a tiny subset of SVG path data
-     * (M L H V Z, upper case absolute, lower case relative) plus "O cx cy r" for a circle and
-     * "R x y w h r" for a rounded box, so the launcher needs no drawable resources.
+     * (M L H V Z, upper case absolute, lower case relative) plus "O cx cy r" for a circle, "R x y w h r"
+     * for a rounded box and "A cx cy r start sweep" for an arc (degrees, clockwise from three o'clock as
+     * Android's Path counts them; SVG's own arc needs its endpoints solved), so the launcher needs no
+     * drawable resources.
      */
     static final class Glyph extends View {
         static final String CHECK = "M5 12l5 5 9-10";
@@ -472,6 +474,15 @@ final class Look {
         static final String DOTS = "O6 12 .6 O12 12 .6 O18 12 .6";
         /** 文 and A: the translation patch. */
         static final String LANGUAGE = "M3 6h10M8 3.5v2.5M5 6l7 9M11 6l-7 9M13 21l4-9 4 9M14.5 17.5h5";
+        static final String FORWARD = "M9 6l6 6-6 6";
+        // The in-game menu's actions (Pause.dc.html): Resume (drawn filled), the touch layout, Restart,
+        // Quit, and leaving a LAN game.
+        static final String PLAY = "M7 4l13 8-13 8z";
+        static final String MOVE = "M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3"
+                + "M21 12l-3-3M21 12l-3 3";
+        static final String RESTART = "A12 11 8 0 -315 M20 4v7h-7";
+        static final String POWER = "M12 3v9 A12 12 8 225 -270";
+        static final String EXIT = "M14 4h5v16h-5M10 8l-4 4 4 4M6 12h11";
 
         private final Path path = new Path();
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -495,6 +506,13 @@ final class Look {
             invalidate();
         }
 
+        /** Filled as well as outlined: the mockups' solid shapes (Resume's triangle). */
+        Glyph filled() {
+            paint.setStyle(Paint.Style.FILL_AND_STROKE);
+            invalidate();
+            return this;
+        }
+
         void setSpec(String spec) {
             path.reset();
             parse(spec, path);
@@ -510,7 +528,7 @@ final class Look {
             canvas.drawPath(drawn, paint);
         }
 
-        private static final Pattern TOKEN = Pattern.compile("[MmLlHhVvZzOR]|-?(?:\\d+\\.?\\d*|\\.\\d+)");
+        private static final Pattern TOKEN = Pattern.compile("[MmLlHhVvZzORA]|-?(?:\\d+\\.?\\d*|\\.\\d+)");
 
         private static void parse(String spec, Path out) {
             final List<String> tokens = new ArrayList<>();
@@ -566,6 +584,17 @@ final class Look {
                         final float r = num(tokens, i + 4);
                         out.addRoundRect(new RectF(bx, by, bx + num(tokens, i + 2), by + num(tokens, i + 3)), r, r,
                                 Path.Direction.CW);
+                        i += 5;
+                        break;
+                    }
+                    case 'A': {
+                        final float cx = num(tokens, i), cy = num(tokens, i + 1), r = num(tokens, i + 2);
+                        final float start = num(tokens, i + 3), sweep = num(tokens, i + 4);
+                        // A contour of its own: no line joins it to the point before.
+                        out.arcTo(new RectF(cx - r, cy - r, cx + r, cy + r), start, sweep, true);
+                        final double end = Math.toRadians(start + sweep);
+                        x = cx + r * (float) Math.cos(end);
+                        y = cy + r * (float) Math.sin(end);
                         i += 5;
                         break;
                     }
@@ -750,7 +779,9 @@ final class Look {
                 }
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
-                    // Posted like a click: the listener may rebuild the rows (see Ui.Slider).
+                    // Posted like a click: the listener may rebuild the rows (removeAllViews), and doing
+                    // that inside this touch dispatch crashed the next draw (NullPointerException in
+                    // ViewGroup.dispatchDraw, tester video 2026-11-07, reproduced on a Redmi).
                     if (listener != null) {
                         final Listener l = listener;
                         final int picked = step;

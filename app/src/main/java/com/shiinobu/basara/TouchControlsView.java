@@ -376,6 +376,16 @@ final class TouchControlsView extends View {
         rightStick.r = 0.115f * u;
         rightStick.x = fx - 0.34f * u;
         rightStick.y = 0.80f * u;
+        // A screen 2:1 or wider: Proportional HUD keeps the game's 2D within 1.244 heights in the middle, which
+        // leaves a band of 0.38 heights or more on each side. The d-pad goes under the left stick and the right
+        // stick under the face buttons, in those bands: 0.34 heights inward they sat on the battle gauge and the
+        // score at the bottom of a 1600x720 PowerVR phone (pgogen6 screenshots, 2026-12-16).
+        if ((w - left - right) / u >= 2.0f) {
+            padX = leftStick.x;
+            padY = 0.83f * u;
+            rightStick.x = fx;
+            rightStick.y = 0.83f * u;
+        }
 
         if (style == STYLE_CLASSIC) {
             // Pills along the top corners.

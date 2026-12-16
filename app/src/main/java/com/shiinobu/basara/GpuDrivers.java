@@ -200,23 +200,53 @@ final class GpuDrivers {
      * back to the system driver. Returns why, for a message, or null.
      */
     static String checkLastStart(Context context, AppSettings settings) {
-        // A Renderer choice that closed the game while it started goes back to Auto, so a renderer that
-        // cannot run on this phone never locks the player out of the menu that changes it.
-        String rendererOff = null;
-        if (rendererMarker(context).isFile()) {
-            rendererMarker(context).delete();
-            if (settings.renderer() != 0) {
-                rendererOff = Tr.t("Renderer ") + AppSettings.rendererName(settings.renderer())
-                        + Tr.t(" closed the game while it was starting, so it is back to Auto.");
-                settings.setRenderer(0);
-            }
-        }
-        final String driverOff = checkDriverLastStart(context, settings);
+        final String rendererOff = checkRendererLastStart(settings, context);
+        final Failure failure = checkDriverLastStart(context, settings);
+        final String driverOff = failure == null ? null : failure.message();
         if (rendererOff == null) return driverOff;
         return driverOff == null ? rendererOff : rendererOff + '\n' + driverOff;
     }
 
-    private static String checkDriverLastStart(Context context, AppSettings settings) {
+    /**
+     * A Renderer choice that closed the game while it started goes back to Auto, so a renderer that
+     * cannot run on this phone never locks the player out of the menu that changes it. Why, or null.
+     */
+    static String checkRendererLastStart(AppSettings settings, Context context) {
+        if (!rendererMarker(context).isFile()) return null;
+        rendererMarker(context).delete();
+        if (settings.renderer() == 0) return null;
+        final String off = Tr.t("Renderer ") + AppSettings.rendererName(settings.renderer())
+                + Tr.t(" closed the game while it was starting, so it is back to Auto.");
+        settings.setRenderer(0);
+        return off;
+    }
+
+    /** A driver the last start failed with, now turned off: the launcher's sheet says which and why. */
+    static final class Failure {
+        final String id;
+        final String label;
+        /** What the game wrote (marker.failed), or that it closed while starting with the driver. */
+        final String reason;
+        final Driver driver;
+
+        Failure(String id, String label, String reason, Driver driver) {
+            this.id = id;
+            this.label = label;
+            this.reason = reason;
+            this.driver = driver;
+        }
+
+        String message() {
+            return label + Tr.t(" was turned off, back to the system driver: ") + reason;
+        }
+    }
+
+    /**
+     * The driver half of checkLastStart: turns a driver that failed back to the system driver and keeps
+     * why in failed.txt beside it (the GPU Driver screen shows it as not supported until a start with it
+     * works again). Null when the last start was fine.
+     */
+    static Failure checkDriverLastStart(Context context, AppSettings settings) {
         String reason = null;
         final File failed = failedFile(context);
         if (failed.isFile()) {
@@ -231,10 +261,120 @@ final class GpuDrivers {
         }
         marker(context).delete();
         if (reason == null || settings.gpuDriver().isEmpty()) return null;
-        final Driver driver = find(context, settings.gpuDriver());
+        final String id = settings.gpuDriver();
+        final Driver driver = find(context, id);
         settings.setGpuDriver("");
-        return (driver != null ? driver.label() : Tr.t("The GPU driver")) + Tr.t(" was turned off, back to the "
-                + "system driver: ") + reason;
+        if (driver != null) {
+            try {
+                AppFiles.writeText(new File(driver.dir, FAILED_NOTE), reason);
+            } catch (Exception e) {
+                Log.w(TAG, "could not keep why the driver failed", e);
+            }
+        }
+        return new Failure(id, driver != null ? driver.label() : Tr.t("The GPU driver"), reason, driver);
+    }
+
+    // --- what is known about each driver (the launcher's GPU Driver screen) -----------------------
+
+    /** Beside a driver: why the last start with it failed (checkDriverLastStart). */
+    private static final String FAILED_NOTE = "failed.txt";
+    /** Written by a game that ran 20 s on the phone's own driver (applyToGame). */
+    private static File systemOk(Context context) { return new File(root(context), "system_ok"); }
+
+    static final int UNTESTED = 0, WORKS = 1, FAILED = 2;
+
+    /** A driver's state as the GPU Driver screen shows it. */
+    static final class Check {
+        /** UNTESTED, WORKS or FAILED. */
+        int state = UNTESTED;
+        /** "1.3" from the probe, or null before a start with it. */
+        String vulkan;
+        /** The driver's own name and version from the probe ("turnip Mesa 25.1.0"), or null. */
+        String driverText;
+        /** Why it failed or cannot run, or null. */
+        String reason;
+        /** The probe's list of what Dawn misses on it ("4x MSAA, ..."), or null. */
+        String missing;
+        /** When it last ran fine (ms), or 0. */
+        long ranAt;
+    }
+
+    /** "1.3" from caps' "1.3.283". */
+    private static String majorMinor(String version) {
+        if (version == null || version.isEmpty()) return null;
+        final String[] parts = version.split("\\.");
+        return parts.length >= 2 ? parts[0] + "." + parts[1] : version;
+    }
+
+    /**
+     * What the game found out about `driver` on its starts (caps.txt) and the last failure (failed.txt):
+     * WORKS once a renderer ran on it (and no failure came after), FAILED when a start with it failed or
+     * the probe says it has neither Vulkan 1.1 nor what Dawn needs, UNTESTED before the first start.
+     */
+    static Check check(Driver driver) {
+        final Check check = new Check();
+        final Map<String, String> caps = caps(driver);
+        final File capsFile = new File(driver.dir, "caps.txt");
+        final File failed = new File(driver.dir, FAILED_NOTE);
+        check.vulkan = majorMinor(caps.get("api"));
+        check.driverText = caps.get("driver");
+        final String missing = caps.get("dawn_missing");
+        check.missing = missing == null || missing.isEmpty() ? null : missing;
+        if (failed.isFile() && failed.lastModified() >= capsFile.lastModified()) {
+            check.state = FAILED;
+            check.reason = AppFiles.readText(failed);
+            if (check.reason != null) check.reason = check.reason.trim();
+            return check;
+        }
+        boolean anyRun = false, anyOk = false;
+        for (String run : new String[] {"vulkan_run", "dawn_run", "dawn10_run"}) {
+            final String outcome = caps.get(run);
+            if (outcome == null) continue;
+            anyRun = true;
+            anyOk |= outcome.equals("ok");
+        }
+        if (anyOk) {
+            check.state = WORKS;
+            check.ranAt = capsFile.lastModified();
+        } else if (anyRun || ("0".equals(caps.get("vulkan")) && "0".equals(caps.get("dawn")))
+                || (caps.containsKey("probe") && !"ok".equals(caps.get("probe")))) {
+            check.state = FAILED;
+            check.reason = caps.containsKey("probe") && !"ok".equals(caps.get("probe"))
+                    ? Tr.t("The driver gave no Vulkan device to the game.") : null;
+        }
+        return check;
+    }
+
+    /** The phone's own driver: its Vulkan version (Android's feature list) and whether the game ran on it. */
+    static Check checkSystem(Context context) {
+        final Check check = new Check();
+        final int version = systemVulkanVersion(context);
+        if (version > 0) check.vulkan = (version >> 22) + "." + ((version >> 12) & 0x3ff);
+        final File ok = systemOk(context);
+        if (ok.isFile()) {
+            check.state = WORKS;
+            check.ranAt = ok.lastModified();
+        } else if (version > 0 && version < (1 << 22 | 1 << 12)) {
+            check.state = FAILED;  // below Vulkan 1.1: neither Dawn nor aurora's Vulkan backend start on it
+        }
+        return check;
+    }
+
+    /** android.hardware.vulkan.version as (major << 22 | minor << 12), 0 when the phone lists none. */
+    static int systemVulkanVersion(Context context) {
+        int best = 0;
+        for (android.content.pm.FeatureInfo f : context.getPackageManager().getSystemAvailableFeatures()) {
+            if (android.content.pm.PackageManager.FEATURE_VULKAN_HARDWARE_VERSION.equals(f.name)) {
+                best = Math.max(best, f.version);
+            }
+        }
+        return best;
+    }
+
+    /** The player picks a driver that failed before: it gets another chance, its old failure forgotten. */
+    static void forgetFailure(Driver driver) {
+        //noinspection ResultOfMethodCallIgnored
+        new File(driver.dir, FAILED_NOTE).delete();
     }
 
     /** The game was ended on purpose (Quit, Restart, a new game file): not the driver's fault. */
@@ -364,6 +504,16 @@ final class GpuDrivers {
         final Driver driver = find(context, settings.gpuDriver());
         if (driver == null) {
             if (!settings.gpuDriver().isEmpty()) settings.setGpuDriver("");
+            // 20 s on the phone's own driver: the launcher's GPU Driver screen can call it working.
+            final File ok = systemOk(context);
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                try {
+                    if (ok.getParentFile() != null) ok.getParentFile().mkdirs();
+                    AppFiles.writeText(ok, Long.toString(System.currentTimeMillis()));
+                } catch (Exception e) {
+                    Log.w(TAG, "could not note the system driver's start", e);
+                }
+            }, 20_000);
             return;
         }
         final File hooks = new File(AppFiles.runtimeDir(context), "gpu_hooks");

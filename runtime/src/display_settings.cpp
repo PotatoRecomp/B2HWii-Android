@@ -1,3 +1,4 @@
+#include "cockpit.h"
 #include "det_clock.h"
 #include "display_settings.h"
 #include "hle_stubs.h"
@@ -474,6 +475,7 @@ void ApplyGameCanvas(int32_t aspect) {
     const float picture = fitted ? static_cast<float>(g_surfaceWidth) / static_cast<float>(g_surfaceHeight)
                           : aspect == kAspect16x9 ? kRatio16x9 : 0.0f;
     AuroraSetFill2DAspect(s_fill2D ? picture : 0.0f, s_fill2DShape);
+    BasaraCockpit_SetFill2D(s_fill2D ? picture : 0.0f, s_fill2DShape);
     ApplyGuestCameraAspect(fitted ? static_cast<float>(g_surfaceWidth) / static_cast<float>(g_surfaceHeight)
                                   : aspect == kAspect16x9 ? kRatio16x9 : 4.0f / 3.0f);
 }

@@ -63,6 +63,13 @@ extern "C" {
 
 #define GX_LOAD_AURORA_INVALIDATE_TEX_ALL 0x0035
 
+/**
+ * Basara, Proportional HUD (Fill 2D): whether the 2D drawn from here on is anchored to the 3D world (enemies' gauges
+ * over their heads, generals' name plates), which Fill 2D keeps squeezed but never cuts at the 4:3 band.
+ * Must be followed by one u8, 1 or 0.
+ */
+#define GX_LOAD_AURORA_FILL2D_WORLD 0x0040
+
 
 /*
  * Debug marker stuff
@@ -140,6 +147,7 @@ void GXSetViewportRender(f32 left, f32 top, f32 wd, f32 ht, f32 nearz, f32 farz)
  * Overrides the automatically scaled values set by the logical GXSetScissor.
  */
 void GXSetScissorRender(u32 left, u32 top, u32 wd, u32 ht);
+void GXSetFill2DWorld(bool on);
 
 /** Maps the logical GX viewport and scissor into a centered safe area, for fixed-aspect UI bridges. */
 void GXSetViewportScissorRenderSafeArea(f32 aspect);

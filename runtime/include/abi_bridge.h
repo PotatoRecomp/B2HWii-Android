@@ -6,6 +6,7 @@
 #include "runtime_log.h"
 #include "cheats.h"
 #include "topcam.h"
+#include "cockpit.h"
 
 #include <array>
 #include <atomic>
@@ -85,6 +86,17 @@ inline void ApplyRuntimeCallOptions(uint32_t target, CpuContext* ctx) {
     if (target == 0x802BF3F4u) {
         BasaraCheats_BeforePerspective(ctx);
         BasaraTopCam_BeforePerspective(ctx);
+    }
+    // Proportional HUD: the calls right after the cockpit stores a world-anchored gauge's, plate's or score popup's
+    // projected x (hle/basara_cockpit.cpp moves it out of the squeeze); the parts' "show" is reached by bctrl.
+    if (target == 0x80130798u) {
+        BasaraCockpit_BeforeEnemyAnchorUse(ctx);
+    }
+    if (target == 0x8015D7B4u || target == 0x80161280u) {
+        BasaraCockpit_BeforePartShow(ctx);
+    }
+    if (target == 0x80057150u) {
+        BasaraCockpit_BeforeScorePopupPart(ctx);
     }
 #endif
 }

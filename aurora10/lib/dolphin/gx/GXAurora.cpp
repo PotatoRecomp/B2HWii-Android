@@ -114,6 +114,11 @@ void GXSetScissorRender(u32 left, u32 top, u32 wd, u32 ht) {
   GX_WRITE_U32(ht);
 }
 
+void GXSetFill2DWorld(bool on) {
+  GX_WRITE_AURORA(GX_LOAD_AURORA_FILL2D_WORLD);
+  GX_WRITE_U8(on ? 1 : 0);
+}
+
 namespace {
 void WriteMappedRenderState(const aurora::gx::MappedRenderState& mapped) {
   GXSetViewportRender(mapped.viewport.left, mapped.viewport.top, mapped.viewport.width, mapped.viewport.height,

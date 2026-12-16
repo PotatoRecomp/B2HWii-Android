@@ -466,6 +466,8 @@ std::atomic<float> g_fill2DScreen{0.0f};
 std::atomic<float> g_fill2DShape{4.0f / 3.0f};
 // The current projection is squeezed by Fill 2D (see fill2d_screen_layer), by this factor.
 static bool g_fill2DSqueezed = false;
+// The 2D drawn now is anchored to the 3D world (GX_LOAD_AURORA_FILL2D_WORLD): squeezed, never mapped nor cut.
+static bool g_fill2DWorld = false;
 static float g_fill2DSqueeze = 1.0f;
 // BASARA_LOG_ORTHO, read at the first projection rather than when the library loads: the runtime applies env.txt
 // after that (main.cpp), and set there it was never seen (a Poco's pgo9b log, 2026-12-16).
@@ -2641,6 +2643,15 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
   map.offset = lm.offset;
   map.clip = lm.clip;
   map.layer = true;
+  // B2H: a draw anchored to the 3D world (an enemy's gauge over its head, a general's plate) keeps its size squeezed
+  // and is never mapped nor cut: the runtime moves its anchor out of the squeeze (hle/basara_cockpit.cpp), so for an
+  // enemy in the wide picture's side it lies past the game's side, where the cut would hide it.
+  if (g_fill2DWorld) {
+    map.on = false;
+    map.clip = false;
+    map.scale = 1.0f;
+    map.offset = 0.0f;
+  }
   // Each new kind of draw across most of the width, or near the game's side (the pieces of a band), is logged
   // once, 512 kinds at most: what a phone's screens draw, for the next tuning. 256 were all taken within six
   // minutes of a pgo8 session (2026-12-16), a growing banner alone some 25.
@@ -3308,6 +3319,10 @@ bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
     pos += 8;
   } else if (subCmd == GX_LOAD_AURORA_INVALIDATE_TEX_ALL) {
     invalidate_static_texture_cache();
+  } else if (subCmd == GX_LOAD_AURORA_FILL2D_WORLD) {
+    CHECK(pos + 1 <= size, "GX_LOAD_AURORA_FILL2D_WORLD read overrun");
+    g_fill2DWorld = data[pos] != 0;
+    pos += 1;
   } else if (subCmd == GX_LOAD_AURORA_DEBUG_GROUP_PUSH) {
     auto label = read_string(data, pos, size, bigEndian);
     gfx::push_debug_group(std::move(label));

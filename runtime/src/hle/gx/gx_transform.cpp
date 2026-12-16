@@ -166,6 +166,19 @@ extern "C" void GX__SetProjection_8017301c(uint32_t ma, uint32_t pt) {
         }
     }
     BasaraHud_SetProjection(pt == GX_ORTHOGRAPHIC, m[0]);
+    // Proportional HUD: 80053DC4's mode 1, the camera's own rect (its call at 80053EF8 returns to 80053EFC), is the
+    // view the cockpit draws world-anchored 2D in (part +0x1FA 1 or 2: enemies' gauges, generals' plates), the HUD
+    // proper mode 2 (80053F88). Aurora hears it in the FIFO's order and leaves those draws uncut at the 4:3 band:
+    // their anchors are moved out of the squeeze (hle/basara_cockpit.cpp), past the band for an enemy at the side.
+    {
+        static bool s_world = false;
+        const CpuContext* cpu = TryGetCpuContext();
+        const bool world = pt == GX_ORTHOGRAPHIC && cpu != nullptr && cpu->lr == 0x80053EFCu;
+        if (world != s_world) {
+            s_world = world;
+            GXSetFill2DWorld(world);
+        }
+    }
     GXSetProjection(m, (GXProjectionType)pt);
     UpdateProjectionVectorFromMatrix(m, (GXProjectionType)pt);
 }

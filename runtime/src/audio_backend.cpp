@@ -12,6 +12,10 @@
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_timer.h>
 
+// The in-app recorder (aurora/lib/recorder.cpp): hears every block the output plays, at the game's rate.
+// A relaxed load and a return while nothing records.
+extern "C" void aurora_recorder_audio(const int16_t* frames, uint32_t count, uint32_t sampleRate);
+
 namespace {
 
 // BASARA_AUDIO_STRETCH=0: push straight into SDL's queue (the old path, no time stretching).
@@ -153,6 +157,7 @@ void SDLCALL AudioBackend::PullCallback(void* userdata, SDL_AudioStream* stream,
     const size_t frames = (static_cast<size_t>(additionalAmount) + 3) / 4;
     self->m_pullBuffer.resize(frames * 2);
     self->PullStretched(self->m_pullBuffer.data(), frames);
+    aurora_recorder_audio(self->m_pullBuffer.data(), static_cast<uint32_t>(frames), self->m_sampleRate);
     SDL_PutAudioStreamData(stream, self->m_pullBuffer.data(), static_cast<int>(frames * 4));
 }
 
@@ -165,11 +170,13 @@ void AudioBackend::PullStretched(int16_t* out, size_t frames) {
 }
 
 #if defined(__ANDROID__)
-// The low-latency path at the device's rate: the stretcher's output, converted. Only the data callback calls this.
+// The low-latency path at the device's rate: the stretcher's output, converted. The recorder hears it
+// before the conversion, at the game's rate like every other path. Only the data callback calls this.
 void AudioBackend::PullConverted(int16_t* out, size_t frames) {
+    size_t pulled = 0;
     {
         std::lock_guard<std::mutex> lock(m_stretchMutex);
-        const size_t pulled = m_converter.InputNeeded(frames);
+        pulled = m_converter.InputNeeded(frames);
         if (pulled > 0) {
             m_convertIn.resize(pulled * 2);
             m_stretcher.Pull(m_convertIn.data(), pulled);
@@ -178,6 +185,9 @@ void AudioBackend::PullConverted(int16_t* out, size_t frames) {
         m_converter.Convert(out, frames);
     }
     m_lastPullMs.store(SDL_GetTicks(), std::memory_order_relaxed);
+    if (pulled > 0) {
+        aurora_recorder_audio(m_convertIn.data(), static_cast<uint32_t>(pulled), m_sampleRate);
+    }
 }
 
 aaudio_data_callback_result_t AudioBackend::AAudioData(AAudioStream*, void* userdata, void* audioData,
@@ -191,6 +201,7 @@ aaudio_data_callback_result_t AudioBackend::AAudioData(AAudioStream*, void* user
         self->PullConverted(out, static_cast<size_t>(numFrames));
     } else {
         self->PullStretched(out, static_cast<size_t>(numFrames));
+        aurora_recorder_audio(out, static_cast<uint32_t>(numFrames), self->m_sampleRate);
     }
     const float gain = self->m_gain.load(std::memory_order_relaxed);
     if (gain < 0.999f) {

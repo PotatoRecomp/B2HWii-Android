@@ -36,6 +36,54 @@ inline uint32_t PpcStorePsqFloatBitsInline(uint32_t value)
     return value;
 }
 
+// PpcLoadPsqFloatBitsInline / PpcStorePsqFloatBitsInline on every 32-bit lane of a 32- or 64-bit
+// word at once, with adds and masks instead of a compare and select per lane (SWAR). The AArch64
+// packed store form below uses the store rule; per lane, with m = lane & 0x7FFFFFFF:
+//   NaN   (m >  0x7F800000) <=> bit 31 of m + 0x007FFFFF is set
+//   tiny  (m <  0x00800000) <=> bit 31 of m + 0x7F800000 is clear   (zero or subnormal)
+// Neither sum carries out of its lane (at most 0x807FFFFE and 0xFF7FFFFF). A NaN lane's bit 31
+// shifted right by 9 is the quiet bit (fraction bit 22). For a tiny lane, bit 31 minus itself shifted
+// down to bit 0 is 0x7FFFFFFF, whose complement keeps just the sign; a tiny lane is never a NaN, so it
+// may be quieted first. The per-lane compare/select form compiled to about 20 general-register
+// instructions for the two lanes of a paired store on AArch64; this is 11, two of whose constants are
+// single-instruction bitmask immediates. llvm-mca, one paired float store with its GQR and address
+// checks: Cortex-A53 37 -> 23 cycles, A55 31 -> 17, A75 13.6 -> 8.6. (Doing the same in NEON registers
+// was faster on A75 but slower on the in-order A53, whose 3- to 5-cycle ASIMD latencies sit on the
+// dependency chain.) The merged PGO profile of 2026-12-16 counts 21.5e9 + 12.6e9 paired float stores
+// (PpcStorePairPsqFloatFastInline / ...StackInline), about 51,000 a game frame.
+//
+// Only the store form changes here: both store helpers are still separate functions where PGO
+// instruments and matches translated code, so their bodies may change without touching the CFG
+// (and so the profile hash) of the translated functions that call them. The load form is inlined
+// into those functions by then; making it branch-free too drops the 2026-12-16 profile of every
+// translated function with a float psq_l, so it waits for the next profile.
+template <typename Word>
+MKW_PPC_FORCE_INLINE Word PpcPsqFloatLaneConstant(uint32_t lane)
+{
+    if constexpr (sizeof(Word) == 8) return (static_cast<uint64_t>(lane) << 32) | lane;
+    else return lane;
+}
+
+template <typename Word>
+MKW_PPC_FORCE_INLINE Word PpcLoadPsqFloatLanesSwarInline(Word lanes)
+{
+    const Word magnitude = lanes & PpcPsqFloatLaneConstant<Word>(0x7FFFFFFFu);
+    const Word nanBits = (magnitude + PpcPsqFloatLaneConstant<Word>(0x007FFFFFu)) &
+                         PpcPsqFloatLaneConstant<Word>(0x80000000u);
+    return lanes | (nanBits >> 9);
+}
+
+template <typename Word>
+MKW_PPC_FORCE_INLINE Word PpcStorePsqFloatLanesSwarInline(Word lanes)
+{
+    const Word high = PpcPsqFloatLaneConstant<Word>(0x80000000u);
+    const Word magnitude = lanes & PpcPsqFloatLaneConstant<Word>(0x7FFFFFFFu);
+    const Word nanBits = (magnitude + PpcPsqFloatLaneConstant<Word>(0x007FFFFFu)) & high;
+    const Word quieted = lanes | (nanBits >> 9);
+    const Word tinyBits = ~(magnitude + PpcPsqFloatLaneConstant<Word>(0x7F800000u)) & high;
+    const Word clear = tinyBits - (tinyBits >> 31);
+    return quieted & ~clear;
+}
 
 inline uint64_t PpcLoadPairPsqFloatBitsPackedInline(uint64_t value)
 {
@@ -74,9 +122,7 @@ inline uint64_t PpcStorePairPsqFloatBitsPackedInline(uint64_t value)
 #elif defined(__aarch64__)
     // Equivalent to applying PpcStorePsqFloatBitsInline to each 32-bit lane;
     // same reasoning as the load-side port above.
-    const uint32_t lo = PpcStorePsqFloatBitsInline(static_cast<uint32_t>(value));
-    const uint32_t hi = PpcStorePsqFloatBitsInline(static_cast<uint32_t>(value >> 32));
-    return (static_cast<uint64_t>(hi) << 32) | lo;
+    return PpcStorePsqFloatLanesSwarInline<uint64_t>(value);
 #endif
 }
 
@@ -740,6 +786,19 @@ inline double PpcLoadSinglePsqQuantizedStackInline(uint32_t addr, uint32_t scale
 
 inline void PpcStorePairPsqFloatStackInline(uint32_t addr, double value)
 {
+    // A stack-form psq site is one the translator proved to be r1 plus a constant
+    // (StackAddressFacts), the proof that already sends every ordinary stack store to
+    // MemoryInline::FlatWriteRam*: a guest stack slot is MEM1/MEM2 RAM, which the flat
+    // reservation maps at MKW_FLAT_GUEST_BASE + address over the same backing as the page
+    // table's host view. Where the flat window is in use that replaces the page-bias lookup
+    // (a GOT load, the table entry, a test and an add); checked-access hosts keep it. The
+    // checked path stays inline after it, so this helper only grows and the PGO pre-inliner
+    // keeps it a separate function, as the profile of 2026-12-16 has it.
+    if (!GuestFlat::RequiresCheckedAccess()) [[likely]]
+    {
+        PpcStorePairPsqFloatToHostInline(MKW_FLAT_GUEST_BASE + addr, value);
+        return;
+    }
     // MemoryInline::WriteStack64's exact proof (WriteStackScalarFast ->
     // TryGetPointerFast), then the same Memory::Write64 fallback on a miss.
     uint8_t* host = nullptr;

@@ -1,6 +1,7 @@
 #include "isa/ppc_isa_quantized.h"
 
 #include <csignal>
+#include <cstdlib>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -174,6 +175,107 @@ template <uint32_t W, uint32_t I> static void Check() {
     }
 }
 
+// The lane rules the float psq paths apply, against the per-lane forms they replace on AArch64:
+// the SWAR word forms against PpcLoadPsqFloatBitsInline / PpcStorePsqFloatBitsInline (both lanes,
+// with differing partners so a carry between lanes would show), under the host's flush-to-zero mode
+// both off and on (FPCR.FZ / MXCSR FTZ+DAZ). PSQ_TEST_EXHAUSTIVE=1 walks all 2^32 lane values; the
+// default walks every exponent and sign with the low and high 4096 fractions of each, plus a stride
+// of the rest.
+static uint32_t Partner(uint32_t v) { return (v * 0x9E3779B1u) ^ (v >> 7); }
+static void CheckLaneValue(uint32_t v) {
+    const uint32_t w = Partner(v);
+    Require(PpcLoadPsqFloatLanesSwarInline<uint32_t>(v) == PpcLoadPsqFloatBitsInline(v), "swar load lane");
+    Require(PpcStorePsqFloatLanesSwarInline<uint32_t>(v) == PpcStorePsqFloatBitsInline(v), "swar store lane");
+    const uint64_t pair = (uint64_t(v) << 32) | w;
+    Require(PpcLoadPsqFloatLanesSwarInline<uint64_t>(pair) ==
+                ((uint64_t(PpcLoadPsqFloatBitsInline(v)) << 32) | PpcLoadPsqFloatBitsInline(w)), "swar load pair");
+    Require(PpcStorePsqFloatLanesSwarInline<uint64_t>(pair) ==
+                ((uint64_t(PpcStorePsqFloatBitsInline(v)) << 32) | PpcStorePsqFloatBitsInline(w)), "swar store pair");
+    Require(PpcLoadPairPsqFloatBitsPackedInline(pair) ==
+                ((uint64_t(PpcLoadPsqFloatBitsInline(v)) << 32) | PpcLoadPsqFloatBitsInline(w)), "packed load pair");
+    Require(PpcStorePairPsqFloatBitsPackedInline(pair) ==
+                ((uint64_t(PpcStorePsqFloatBitsInline(v)) << 32) | PpcStorePsqFloatBitsInline(w)), "packed store pair");
+}
+
+static void CheckLaneRules() {
+    const char* env = std::getenv("PSQ_TEST_EXHAUSTIVE");
+    const bool exhaustive = env != nullptr && *env == '1';
+    const auto saved = MkwGetHostFpControl();
+    for (const bool flush : {false, true}) {
+        MkwSetHostFpControl(flush ? (saved | kMkwFpControlFlushToZeroBits) : (saved & ~kMkwFpControlFlushToZeroBits));
+        if (exhaustive) {
+            uint32_t v = 0;
+            do { CheckLaneValue(v); } while (++v != 0);
+        } else {
+            for (uint32_t signExp = 0; signExp < 512; ++signExp)
+                for (uint32_t f = 0; f < 4096; ++f) {
+                    CheckLaneValue((signExp << 23) | f);
+                    CheckLaneValue((signExp << 23) | (0x7FFFFFu - f));
+                }
+            for (uint64_t v = 0; v <= 0xFFFFFFFFull; v += 65521u) CheckLaneValue(static_cast<uint32_t>(v));
+        }
+    }
+    MkwRestoreHostMxcsr(saved);
+}
+
+// The merged MMIO-window test in PpcTryGetPsqWritableHostInline against the two
+// FlatWriteNeedsPolicy endpoint tests it replaces, around both window edges and the wrap.
+static void CheckWritableWindow() {
+    PsqTestMemory::checkedAccess = false;
+    const auto policy = [](uint32_t a) { return (a & 0xFE000000u) == 0xCC000000u; };
+    for (const uint32_t center : {0xCC000000u, 0xCE000000u, 0x00000000u, 0xFFFFFFF8u}) {
+        for (uint32_t d = 0; d < 64; ++d) {
+            const uint32_t addr = center - 32u + d;
+            const bool refused = addr > UINT32_MAX - 7u || policy(addr) || policy(addr + 7u);
+            Require((PpcTryGetPsqWritableHostInline(addr) == nullptr) == refused, "write window");
+        }
+    }
+    PsqTestMemory::checkedAccess = true;
+}
+
+// The stack forms through the flat window (no checked access) against the same entry points on the
+// checked stack accessors: the same bits and bytes, and no Memory::* access, for every type, at a
+// low address the shim's flat base covers. The shim's stack accessors answer directly in both
+// passes, so the pass without checked access differs only where a stack form takes the flat window.
+template <uint32_t W, uint32_t I> static void CheckFlatStack() {
+    constexpr uint32_t edges[] = {0, 0x80000000u, 1, 0x807FFFFFu, 0x3F800000u, 0xBF000000u,
+                                  0x7F800000u, 0x7F800001u, 0xFFC01234u, 0x477FFF00u, 0xC7000000u};
+    constexpr uint32_t addr = 40;
+    for (uint32_t type : {0u, 4u, 5u, 6u, 7u}) for (uint32_t scale : {0u, 3u, 61u})
+    for (unsigned n = 0; n < std::size(edges); ++n) {
+        const uint64_t raw = (uint64_t(edges[n]) << 32) | edges[(n + 3) % std::size(edges)];
+        const double value = PpcBitCastToDoubleInline(raw);
+        const uint32_t gqr = (((scale << 8) | type) << 16) | (scale << 8) | type;
+        CpuContext stackCtx{};
+        stackCtx.gqr[I] = gqr;
+        uint64_t loads[2][2];
+        std::array<uint8_t, 512> stores[2][2];
+        unsigned routes[2];
+        for (int flat = 0; flat < 2; ++flat) {
+            PsqTestMemory::checkedAccess = flat == 0;
+            PsqTestMemory::directStack = true;
+            PsqTestMemory::accesses = 0;
+            reservedRoutes = 0;
+            PsqTestMemory::bytes.fill(0xCD);
+            BigEndian::Write64(PsqTestMemory::Pointer(addr), raw);
+            loads[flat][0] = PpcBitCastToU64Inline(PPC_PsqLStackInline<W, I>(&stackCtx, addr));
+            loads[flat][1] = PpcBitCastToU64Inline(PPC_PsqLStateInline<W, I, true>(gqr, addr));
+            PsqTestMemory::bytes.fill(0xCD);
+            PPC_PsqStStackInline<W, I>(&stackCtx, addr, value);
+            stores[flat][0] = PsqTestMemory::bytes;
+            PsqTestMemory::bytes.fill(0xCD);
+            PPC_PsqStStateInline<W, I, true>(gqr, addr, value);
+            stores[flat][1] = PsqTestMemory::bytes;
+            routes[flat] = PsqTestMemory::accesses + 16u * reservedRoutes;
+        }
+        Require(loads[1][0] == loads[0][0] && loads[1][1] == loads[0][1], "flat stack load bits");
+        Require(stores[1][0] == stores[0][0] && stores[1][1] == stores[0][1], "flat stack store bits");
+        Require(routes[1] == routes[0], "flat stack route");
+    }
+    PsqTestMemory::checkedAccess = true;
+    PsqTestMemory::directStack = false;
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc > 1) {
@@ -202,6 +304,11 @@ int main(int argc, char** argv) {
             Check<0, 2>(); Check<1, 2>(); Check<0, 3>(); Check<1, 3>();
         }
         MkwRestoreHostMxcsr(saved);
+        // Not hashed, so the checksum above stays comparable with builds that lack these checks.
+        CheckLaneRules();
+        CheckWritableWindow();
+        CheckFlatStack<0, 0>(); CheckFlatStack<1, 0>(); CheckFlatStack<0, 2>(); CheckFlatStack<1, 2>();
+        CheckFlatStack<0, 7>(); CheckFlatStack<1, 7>();
         std::cout << "passed " << checks << " checks, checksum " << std::hex << checksum << '\n';
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

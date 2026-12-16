@@ -397,8 +397,22 @@ MKW_MEMORY_FORCE_INLINE bool TryWriteGuestScalar(uint32_t address, T value) {
     return true;
 }
 
+// Only the psq stack forms (isa/ppc_isa_quantized.h) use the WriteStack* family; their address is
+// r1 plus a constant, proven by the translator (StackAddressFacts), the same proof behind
+// FlatWriteRam*. So where the flat window is in use the store goes straight to it instead of
+// through the page-bias lookup below; checked-access hosts keep that lookup. Growing these helpers
+// keeps them out of the PGO pre-inliner's reach, so translated callers keep their profile hash.
 template <typename T>
 inline bool WriteStackScalarFast(uint32_t address, T value) {
+    if (!GuestFlat::RequiresCheckedAccess()) [[likely]] {
+        if constexpr (sizeof(T) == 1) {
+            MKW_FLAT_GUEST_BASE[address] = static_cast<uint8_t>(value);
+        } else {
+            const T swapped = MaybeByteSwap(value);
+            std::memcpy(MKW_FLAT_GUEST_BASE + address, &swapped, sizeof(T));
+        }
+        return true;
+    }
     uint8_t* ptr = nullptr;
     if (TryGetPointerFast(address, sizeof(T), ptr)) {
         if constexpr (sizeof(T) == 1) {

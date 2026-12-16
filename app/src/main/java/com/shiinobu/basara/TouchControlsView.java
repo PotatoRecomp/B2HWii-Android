@@ -138,8 +138,9 @@ final class TouchControlsView extends View {
     private int dragId = -1;  // the finger the game's menus follow (onPointer), or -1
     private final android.util.SparseLongArray tapTimes = new android.util.SparseLongArray();
 
-    // The player's layout: element key -> {centre x / width, centre y / height, size multiplier}.
-    // "face" (all four face buttons together) is only read from older layouts.
+    // The player's layout: element key -> {centre x / width, centre y / height, size multiplier}. A NaN
+    // centre ("-" when saved) keeps the element in its default place, only resized, so it follows the
+    // default when that moves. "face" (all four face buttons together) is only read from older layouts.
     static final String[] ELEMENTS = {"lstick", "rstick", "pad", "A", "B", "X", "Y", "L", "ZL", "R", "ZR",
         "minus", "menu", "home", "plus", "zoom"};
     private final java.util.HashMap<String, float[]> custom = new java.util.HashMap<>();
@@ -264,7 +265,7 @@ final class TouchControlsView extends View {
                 final String[] v = kv[1].split(",");
                 if (v.length != 3) continue;
                 try {
-                    custom.put(kv[0], new float[] {Float.parseFloat(v[0]), Float.parseFloat(v[1]),
+                    custom.put(kv[0], new float[] {parsePlace(v[0]), parsePlace(v[1]),
                         clampScale(Float.parseFloat(v[2]))});
                 } catch (NumberFormatException ignored) {
                     // a damaged entry keeps its default place
@@ -280,11 +281,15 @@ final class TouchControlsView extends View {
         for (java.util.Map.Entry<String, float[]> e : custom.entrySet()) {
             final float[] v = e.getValue();
             if (out.length() > 0) out.append(';');
-            out.append(e.getKey()).append('=').append(String.format(java.util.Locale.ROOT, "%.4f,%.4f,%.3f",
-                v[0], v[1], v[2]));
+            final String place = Float.isNaN(v[0]) || Float.isNaN(v[1]) ? "-,-"
+                : String.format(java.util.Locale.ROOT, "%.4f,%.4f", v[0], v[1]);
+            out.append(e.getKey()).append('=').append(place)
+                .append(String.format(java.util.Locale.ROOT, ",%.3f", v[2]));
         }
         return out.toString();
     }
+
+    private static float parsePlace(String s) { return s.equals("-") ? Float.NaN : Float.parseFloat(s); }
 
     private static float clampScale(float s) { return Math.max(MIN_SCALE, Math.min(MAX_SCALE, s)); }
 
@@ -415,6 +420,7 @@ final class TouchControlsView extends View {
         place(PLUS, w / 2f + 1.5f * centreGap, centreY, centreR);
         place(ZOOM, w / 2f + 2.5f * centreGap, centreY, centreR);
 
+        forgetOldDefaults(w, h, u, fx);
         final float[] group = custom.get("face");
         if (group != null) transformFace(group[0] * w, group[1] * h, group[2], fx, fy);
         for (java.util.Map.Entry<String, float[]> e : custom.entrySet()) {
@@ -488,6 +494,25 @@ final class TouchControlsView extends View {
         }
     }
 
+    /**
+     * Through pgo8 a size change wrote the element's place too, and "all sizes" every element's, so a
+     * layout saved after one kept the old defaults: the row at the bottom centre on the battle gauge,
+     * the d-pad and right stick 0.34 heights inward (pgo8 screenshots, 2026-12-16). An element still
+     * within 0.02 heights of its old default keeps its size and follows the default place again.
+     */
+    private void forgetOldDefaults(int w, int h, float u, float fx) {
+        final String[] row = {"minus", "menu", "home", "plus", "zoom"};
+        for (int i = 0; i < row.length; i++) forgetIfAt(row[i], w / 2f + (i - 1.5f) * 0.125f * u, 0.925f * u, w, h, u);
+        forgetIfAt("pad", leftStick.x + 0.34f * u, 0.80f * u, w, h, u);
+        forgetIfAt("rstick", fx - 0.34f * u, 0.80f * u, w, h, u);
+    }
+
+    private void forgetIfAt(String key, float x, float y, int w, int h, float u) {
+        final float[] v = custom.get(key);
+        if (v == null || Float.isNaN(v[0])) return;
+        if (Math.abs(v[0] * w - x) < 0.02f * u && Math.abs(v[1] * h - y) < 0.02f * u) v[0] = v[1] = Float.NaN;
+    }
+
     /** {centre x, centre y, radius} of an element as laid out now. */
     float[] bounds(String key) {
         switch (key) {
@@ -523,18 +548,21 @@ final class TouchControlsView extends View {
         }
     }
 
-    /** Moves an element's centre to (x, y) and multiplies its size by scale (from the default). */
+    /** Moves an element's centre to (x, y) (NaN: its default place) and multiplies its size by scale. */
     private void transform(String key, float x, float y, float scale) {
+        final boolean move = !Float.isNaN(x) && !Float.isNaN(y);
         switch (key) {
-            case "lstick": leftStick.x = x; leftStick.y = y; leftStick.r *= scale; break;
-            case "rstick": rightStick.x = x; rightStick.y = y; rightStick.r *= scale; break;
-            case "pad": padX = x; padY = y; padR *= scale; break;
+            case "lstick": if (move) { leftStick.x = x; leftStick.y = y; } leftStick.r *= scale; break;
+            case "rstick": if (move) { rightStick.x = x; rightStick.y = y; } rightStick.r *= scale; break;
+            case "pad": if (move) { padX = x; padY = y; } padR *= scale; break;
             default: {
                 final int bit = bitOf(key);
                 if (bit == 0) return;
                 final Button b = button(bit);
-                b.x = x;
-                b.y = y;
+                if (move) {
+                    b.x = x;
+                    b.y = y;
+                }
                 b.r *= scale;
                 b.halfWidth *= scale;
             }
@@ -577,9 +605,14 @@ final class TouchControlsView extends View {
 
     /** Sets one element's size (a multiple of its default), keeping its centre. */
     void setScale(String key, float scale) {
-        final float[] b = bounds(key);
-        custom.put(key, new float[] {b[0] / getWidth(), b[1] / getHeight(), clampScale(scale)});
+        custom.put(key, resized(key, clampScale(scale)));
         layoutControls(getWidth(), getHeight());
+    }
+
+    /** key's entry with the size `scale`: its saved place, or none (NaN) when it has the default one. */
+    private float[] resized(String key, float scale) {
+        final float[] v = custom.get(key);
+        return v != null ? new float[] {v[0], v[1], scale} : new float[] {Float.NaN, Float.NaN, scale};
     }
 
     /** Remembers every size, so scaleAll can scale them together from there. */
@@ -591,10 +624,7 @@ final class TouchControlsView extends View {
     /** Every element at its size from beginScaleAll times `factor`, each kept within the limits. */
     void scaleAll(float factor) {
         if (scaleSnapshot.isEmpty()) beginScaleAll();
-        for (String key : ELEMENTS) {
-            final float[] b = bounds(key);
-            custom.put(key, new float[] {b[0] / getWidth(), b[1] / getHeight(), clampScale(scaleSnapshot.get(key) * factor)});
-        }
+        for (String key : ELEMENTS) custom.put(key, resized(key, clampScale(scaleSnapshot.get(key) * factor)));
         layoutControls(getWidth(), getHeight());
     }
 

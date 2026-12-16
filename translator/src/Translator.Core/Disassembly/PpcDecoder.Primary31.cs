@@ -327,7 +327,7 @@ public static partial class PpcDecoder
                 operands.Add(Reg(rb));
                 break;
 
-            case 498: // stwcx. rS,rA,rB
+            case 150: // stwcx. rS,rA,rB (extended opcode 150; this read 498, slbia, a 64-bit instruction the Gekko lacks, so every stwcx. was "unimplemented")
                 mnemonic = "stwcx.";
                 operands.Add(Reg(rs));
                 operands.Add(Reg(ra));

@@ -55,12 +55,28 @@ extern "C" void aurora_vk_save_pipeline_cache();
 extern "C" bool aurora_vk_has_bc();
 static bool vulkan_backend_has_bc() { return aurora_vk_has_bc(); }
 extern "C" int aurora_vk_surface_rotation();
+extern "C" void aurora_vk_set_next_pass_area(uint32_t x, uint32_t y, uint32_t width, uint32_t height);
 static bool vulkan_backend_active() { return aurora_wgpu_vk; }
 static void set_vulkan_backend(bool on) { aurora_wgpu_vk = on; }
+bool pass_area_supported() noexcept { return aurora_wgpu_vk; }
+wgpu::RenderPassEncoder begin_render_pass_in_area(const wgpu::CommandEncoder& encoder,
+                                                  const wgpu::RenderPassDescriptor& descriptor, uint32_t x,
+                                                  uint32_t y, uint32_t width, uint32_t height) noexcept {
+  if (aurora_wgpu_vk) {
+    aurora_vk_set_next_pass_area(x, y, width, height);
+  }
+  return encoder.BeginRenderPass(&descriptor);
+}
 #else
 static bool vulkan_backend_active() { return false; }
 static void set_vulkan_backend(bool) {}
 static bool vulkan_backend_has_bc() { return true; }
+bool pass_area_supported() noexcept { return false; }
+wgpu::RenderPassEncoder begin_render_pass_in_area(const wgpu::CommandEncoder& encoder,
+                                                  const wgpu::RenderPassDescriptor& descriptor, uint32_t, uint32_t,
+                                                  uint32_t, uint32_t) noexcept {
+  return encoder.BeginRenderPass(&descriptor);
+}
 #endif
 
 wgpu::Device g_device;

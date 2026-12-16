@@ -1661,6 +1661,120 @@ static bool clear_only_pass(const RenderPass& pass) noexcept {
   return true;
 }
 
+// AURORA_PASS_AREA (render_impl): =0 opens every EFB pass on its whole target, on by default.
+static bool pass_area_enabled() noexcept {
+  static const bool enabled = [] {
+    const char* v = std::getenv("AURORA_PASS_AREA");
+    return v == nullptr || v[0] != '0';
+  }();
+  return enabled;
+}
+
+// The part of its target that a pass's draws and clears can touch, for a Vulkan render area: the
+// union of every draw's viewport (a pixel wider on each side, for rounding) cut by its scissor, with
+// the state replayed as render_pass_impl and clear::render set it, from the backend's whole-target
+// defaults. Empty when the pass draws nothing or most of the target, where the whole target is kept.
+static std::optional<ClipRect> pass_draw_area(const RenderPass& pass) noexcept {
+  const auto targetWidth = static_cast<int64_t>(pass.targetSize.width);
+  const auto targetHeight = static_cast<int64_t>(pass.targetSize.height);
+  if (targetWidth <= 0 || targetHeight <= 0) {
+    return std::nullopt;
+  }
+  struct Box {
+    int64_t x0, y0, x1, y1;
+    bool empty() const { return x1 <= x0 || y1 <= y0; }
+  };
+  const Box full{0, 0, targetWidth, targetHeight};
+  const auto clampBox = [&](Box b) {
+    b.x0 = std::clamp<int64_t>(b.x0, 0, targetWidth);
+    b.y0 = std::clamp<int64_t>(b.y0, 0, targetHeight);
+    b.x1 = std::clamp<int64_t>(b.x1, b.x0, targetWidth);
+    b.y1 = std::clamp<int64_t>(b.y1, b.y0, targetHeight);
+    return b;
+  };
+  const auto intersect = [](const Box& a, const Box& b) {
+    return Box{std::max(a.x0, b.x0), std::max(a.y0, b.y0), std::min(a.x1, b.x1), std::min(a.y1, b.y1)};
+  };
+  const auto unite = [](const Box& a, const Box& b) {
+    if (a.empty()) {
+      return b;
+    }
+    if (b.empty()) {
+      return a;
+    }
+    return Box{std::min(a.x0, b.x0), std::min(a.y0, b.y0), std::max(a.x1, b.x1), std::max(a.y1, b.y1)};
+  };
+  Box viewport = full;
+  Box scissor = full;
+  Box drawn{0, 0, 0, 0};
+  for (const auto& cmd : pass.commands) {
+    switch (cmd.type) {
+    case CommandType::SetViewport: {
+      const auto& vp = cmd.data.setViewport;
+      const double left = std::min<double>(vp.left, static_cast<double>(vp.left) + vp.width);
+      const double right = std::max<double>(vp.left, static_cast<double>(vp.left) + vp.width);
+      const double top = std::min<double>(vp.top, static_cast<double>(vp.top) + vp.height);
+      const double bottom = std::max<double>(vp.top, static_cast<double>(vp.top) + vp.height);
+      if (!std::isfinite(left) || !std::isfinite(right) || !std::isfinite(top) || !std::isfinite(bottom) ||
+          !(right > left) || !(bottom > top)) {
+        // A degenerate viewport (the backend turns a zero width into a 1x0 one): assume anything.
+        viewport = full;
+        break;
+      }
+      const auto toPixel = [](double v) {
+        return static_cast<int64_t>(std::clamp(v, -1.0e9, 1.0e9));
+      };
+      viewport = clampBox({toPixel(std::floor(left)) - 1, toPixel(std::floor(top)) - 1,
+                           toPixel(std::ceil(right)) + 1, toPixel(std::ceil(bottom)) + 1});
+    } break;
+    case CommandType::SetScissor: {
+      const auto& sc = cmd.data.setScissor;
+      scissor = clampBox({sc.x, sc.y, int64_t{sc.x} + sc.width, int64_t{sc.y} + sc.height});
+    } break;
+    case CommandType::Draw: {
+      const auto& draw = cmd.data.draw;
+      if (draw.type == ShaderType::GX) {
+        drawn = unite(drawn, intersect(viewport, scissor));
+        break;
+      }
+      if (draw.type != ShaderType::Clear) {
+        return std::nullopt;
+      }
+      const auto& clear = draw.clear;
+      const Box rect = clear.useScissor ? clampBox({clear.scissor.x, clear.scissor.y,
+                                                    int64_t{clear.scissor.x} + clear.scissor.width,
+                                                    int64_t{clear.scissor.y} + clear.scissor.height})
+                                        : full;
+      if (rect.empty()) {
+        break;  // clear::render returns before it draws or sets anything
+      }
+      drawn = unite(drawn, rect);
+      if (clear.clearColor != clear.clearAlpha) {
+        // The clear draw (not vkCmdClearAttachments) leaves a whole-target viewport and its scissor
+        // behind, unless its pipeline was not ready and it drew nothing: allow for either.
+        viewport = full;
+        scissor = unite(scissor, rect);
+      }
+    } break;
+    case CommandType::DebugMarker:
+      break;
+    }
+  }
+  if (drawn.empty()) {
+    return std::nullopt;
+  }
+  const int64_t drawnPixels = (drawn.x1 - drawn.x0) * (drawn.y1 - drawn.y0);
+  if (drawnPixels * 4 > targetWidth * targetHeight * 3) {
+    return std::nullopt;
+  }
+  return ClipRect{
+      .x = static_cast<int32_t>(drawn.x0),
+      .y = static_cast<int32_t>(drawn.y0),
+      .width = static_cast<int32_t>(drawn.x1 - drawn.x0),
+      .height = static_cast<int32_t>(drawn.y1 - drawn.y0),
+  };
+}
+
 static void render_impl(std::vector<RenderPass>& renderPasses, wgpu::CommandEncoder& cmd, int32_t interpolatedFrame,
                         bool finalize, DebugFrameData& debugFrame, const depth_peek::FrameMapping& depthMapping,
                         bool frameEnd) {
@@ -1776,7 +1890,32 @@ static void render_impl(std::vector<RenderPass>& renderPasses, wgpu::CommandEnco
     }
 
     if (!copyOnly) {
-      auto pass = cmd.BeginRenderPass(&renderPassDescriptor);
+      // A pass that draws into part of its target opens on that part only (Vulkan render area), so a
+      // tile-based GPU loads and stores those tiles and not the whole EFB. In battle the screen effect
+      // copies the frame into the top-left corner again and again: one quad drawn there, an EFB copy
+      // (375x178, 560x267, ...), the next pass, five or six of them a frame, each loading and storing
+      // the whole target for one corner draw: about 1 ms a pass on a Mali-G52 at 1070x480, 3.5 ms on a
+      // PowerVR BXM-8-256 at 2133x960, 0.8 ms on an Adreno 610 at 1600x720 ("gpu passes" log lines).
+      // The rest of the EFB keeps what the earlier passes stored, so the copy after the pass and every
+      // later pass read the same picture as before. Only passes that load both attachments: a clear
+      // load op would clear the area alone. AURORA_PASS_AREA=0 opens every pass on the whole target.
+      std::optional<ClipRect> area;
+      if (pass_area_enabled() && webgpu::vulkan_backend_active() && !passInfo.clearColor && !passInfo.clearDepth) {
+        area = pass_draw_area(passInfo);
+      }
+      if (area) {
+        static std::atomic<bool> s_logged{false};
+        if (!s_logged.exchange(true, std::memory_order_relaxed)) {
+          Log.info("EFB: a pass drawing into {}x{} of its {}x{} target opens on that part only "
+                   "(AURORA_PASS_AREA=0 opens the whole target)",
+                   area->width, area->height, passInfo.targetSize.width, passInfo.targetSize.height);
+        }
+      }
+      auto pass = area ? webgpu::begin_render_pass_in_area(cmd, renderPassDescriptor, static_cast<uint32_t>(area->x),
+                                                           static_cast<uint32_t>(area->y),
+                                                           static_cast<uint32_t>(area->width),
+                                                           static_cast<uint32_t>(area->height))
+                       : cmd.BeginRenderPass(&renderPassDescriptor);
       render_pass_impl(pass, renderPasses, i, interpolatedFrame, debugFrame);
       pass.End();
     }

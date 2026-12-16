@@ -120,4 +120,13 @@ BlobCacheStats blob_cache_stats() noexcept;
 // Persists the monolithic Vulkan pipeline cache into the blob cache (no-op elsewhere).
 void serialize_pipeline_caches() noexcept;
 
+// True where begin_render_pass_in_area can open a pass on part of its target (the Vulkan backend).
+bool pass_area_supported() noexcept;
+// BeginRenderPass for a pass that draws only inside x, y, width, height of its target: the Vulkan
+// backend opens it on that part (grown to whole tiles) unless an attachment clears. Every draw and
+// clear in the pass must stay inside it. A plain BeginRenderPass elsewhere (AURORA_PASS_AREA).
+wgpu::RenderPassEncoder begin_render_pass_in_area(const wgpu::CommandEncoder& encoder,
+                                                  const wgpu::RenderPassDescriptor& descriptor, uint32_t x,
+                                                  uint32_t y, uint32_t width, uint32_t height) noexcept;
+
 } // namespace aurora::webgpu

@@ -141,5 +141,11 @@ void vulkan_wait_submit_idle() noexcept;
 void vulkan_clear_attachments(const wgpu::RenderPassEncoder& pass, bool clearColor, const wgpu::Color& color,
                               bool clearDepth, float depth, uint32_t x, uint32_t y, uint32_t width,
                               uint32_t height) noexcept;
+// BeginRenderPass for a pass that draws only inside x, y, width, height of its target: the Vulkan
+// backend opens it on that part (grown to whole tiles) unless an attachment clears. Every draw and
+// clear in the pass must stay inside it. A plain BeginRenderPass elsewhere (AURORA_PASS_AREA).
+wgpu::RenderPassEncoder begin_render_pass_in_area(const wgpu::CommandEncoder& encoder,
+                                                  const wgpu::RenderPassDescriptor& descriptor, uint32_t x,
+                                                  uint32_t y, uint32_t width, uint32_t height) noexcept;
 
 } // namespace aurora::webgpu

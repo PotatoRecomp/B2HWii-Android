@@ -1844,6 +1844,10 @@ struct WGPURenderPassEncoderImpl : Object {
   BindState binds;
   SlotTiming::Pass timed{UINT32_MAX, 0, 0, 0};
   uint32_t lastStamp = UINT32_MAX;
+  // The pass's render area when it is less than the target (AURORA_PASS_AREA): scissors are cut to
+  // it, so nothing lands where the pass neither loads nor stores.
+  bool restricted = false;
+  VkRect2D area{};
   ~WGPURenderPassEncoderImpl() override { encoder->Release(); }
 };
 
@@ -3727,8 +3731,53 @@ void wgpuCommandEncoderCopyTextureToTexture(WGPUCommandEncoder encoder, const WG
   encoder->Ref(destination->texture);
 }
 
+namespace {
+// AURORA_PASS_AREA (gfx/common.cpp render_impl): the part of its target that the next render pass begun
+// on this thread draws into, handed over by aurora_vk_set_next_pass_area just before
+// wgpuCommandEncoderBeginRenderPass, which takes it. WebGPU has no render area of its own.
+thread_local bool t_nextPassAreaSet = false;
+thread_local VkRect2D t_nextPassArea{};
+
+// Tiles are this size or smaller on the GPUs the area is for (Mali 16x16, PowerVR 32x32, Adreno bins
+// are aligned to 32 or less).
+constexpr uint32_t kPassAreaAlign = 32;
+
+// `want` grown outwards to whole kPassAreaAlign blocks, inside a width x height target.
+VkRect2D AlignPassArea(const VkRect2D& want, uint32_t width, uint32_t height) {
+  const uint64_t left = std::min<uint64_t>(static_cast<uint64_t>(std::max(want.offset.x, 0)), width);
+  const uint64_t top = std::min<uint64_t>(static_cast<uint64_t>(std::max(want.offset.y, 0)), height);
+  const uint64_t right = std::min<uint64_t>(left + want.extent.width, width);
+  const uint64_t bottom = std::min<uint64_t>(top + want.extent.height, height);
+  const uint64_t x0 = left / kPassAreaAlign * kPassAreaAlign;
+  const uint64_t y0 = top / kPassAreaAlign * kPassAreaAlign;
+  const uint64_t x1 = std::min<uint64_t>((right + kPassAreaAlign - 1) / kPassAreaAlign * kPassAreaAlign, width);
+  const uint64_t y1 = std::min<uint64_t>((bottom + kPassAreaAlign - 1) / kPassAreaAlign * kPassAreaAlign, height);
+  if (x1 <= x0 || y1 <= y0) {
+    return VkRect2D{};
+  }
+  return VkRect2D{{static_cast<int32_t>(x0), static_cast<int32_t>(y0)},
+                  {static_cast<uint32_t>(x1 - x0), static_cast<uint32_t>(y1 - y0)}};
+}
+
+VkRect2D IntersectRect(const VkRect2D& a, const VkRect2D& b) {
+  const int64_t x0 = std::max<int64_t>(a.offset.x, b.offset.x);
+  const int64_t y0 = std::max<int64_t>(a.offset.y, b.offset.y);
+  const int64_t x1 = std::min<int64_t>(int64_t{a.offset.x} + a.extent.width, int64_t{b.offset.x} + b.extent.width);
+  const int64_t y1 = std::min<int64_t>(int64_t{a.offset.y} + a.extent.height, int64_t{b.offset.y} + b.extent.height);
+  if (x1 <= x0 || y1 <= y0) {
+    return VkRect2D{{static_cast<int32_t>(std::max<int64_t>(x0, 0)), static_cast<int32_t>(std::max<int64_t>(y0, 0))},
+                    {0, 0}};
+  }
+  return VkRect2D{{static_cast<int32_t>(x0), static_cast<int32_t>(y0)},
+                  {static_cast<uint32_t>(x1 - x0), static_cast<uint32_t>(y1 - y0)}};
+}
+} // namespace
+
 WGPURenderPassEncoder wgpuCommandEncoderBeginRenderPass(WGPUCommandEncoder encoder,
                                                         const WGPURenderPassDescriptor* descriptor) {
+  // Taken whether or not this pass can use it, so it never reaches a later pass.
+  const bool areaRequested = std::exchange(t_nextPassAreaSet, false);
+  const VkRect2D requestedArea = t_nextPassArea;
   const VkImageLayout colorLayout = OpLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
   VkImageLayout depthLayout = VK_IMAGE_LAYOUT_GENERAL;
   if (const auto* d = descriptor->depthStencilAttachment) {
@@ -3833,9 +3882,50 @@ WGPURenderPassEncoder wgpuCommandEncoderBeginRenderPass(WGPUCommandEncoder encod
       stencil.storeOp = depth.storeOp;
     }
   }
+  // AURORA_PASS_AREA: a pass whose draws all fall inside part of its target is opened on that part
+  // only, so a tiler loads and stores just those tiles. The battle screen effect's blur chain draws one
+  // quad into the top-left corner per pass and EFB-copies it, five or six passes a frame; opened on the
+  // whole target, each cost about 1 ms on a Mali-G52 at 1070x480, 3.5 ms on a PowerVR BXM-8-256 at
+  // 2133x960 and 0.8 ms on an Adreno 610 at 1600x720. Load, store and resolve act inside the render
+  // area only and leave the rest of every attachment as it was, which is what the pass would have
+  // stored there anyway, so a copy reading outside the area still reads the right picture. A clear
+  // load op would clear only inside the area too: such a pass keeps the whole target.
+  bool restricted = false;
+  VkRect2D area{{0, 0}, {width, height}};
+  if (areaRequested) {
+    bool clears = (hasDepth && depth.loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR) ||
+                  (hasStencil && stencil.loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR);
+    uint32_t limitWidth = UINT32_MAX;
+    uint32_t limitHeight = UINT32_MAX;
+    const auto limit = [&](const WGPUTextureViewImpl* view) {
+      limitWidth = std::min(limitWidth, view->width);
+      limitHeight = std::min(limitHeight, view->height);
+    };
+    for (size_t i = 0; i < descriptor->colorAttachmentCount; ++i) {
+      const auto& a = descriptor->colorAttachments[i];
+      if (a.view == nullptr) {
+        continue;
+      }
+      clears = clears || colors[i].loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR;
+      limit(a.view);
+      if (a.resolveTarget != nullptr) {
+        limit(a.resolveTarget);
+      }
+    }
+    if (const auto* d = descriptor->depthStencilAttachment) {
+      limit(d->view);
+    }
+    if (!clears && limitWidth != UINT32_MAX) {
+      const VkRect2D aligned = AlignPassArea(requestedArea, limitWidth, limitHeight);
+      if (aligned.extent.width != 0 && (aligned.extent.width < limitWidth || aligned.extent.height < limitHeight)) {
+        restricted = true;
+        area = aligned;
+      }
+    }
+  }
   const VkRenderingInfo info{
       .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
-      .renderArea = {{0, 0}, {width, height}},
+      .renderArea = area,
       .layerCount = 1,
       .colorAttachmentCount = static_cast<uint32_t>(colors.size()),
       .pColorAttachments = colors.data(),
@@ -3848,7 +3938,9 @@ WGPURenderPassEncoder wgpuCommandEncoderBeginRenderPass(WGPUCommandEncoder encod
   const VkViewport viewport{0.0f, static_cast<float>(height), static_cast<float>(width), -static_cast<float>(height),
                             0.0f, 1.0f};
   vkCmdSetViewport(cb, 0, 1, &viewport);
-  const VkRect2D scissor{{0, 0}, {width, height}};
+  // A pass opened on part of its target keeps its drawing there (Vulkan leaves rendering outside the
+  // render area undefined): the default scissor is the area, and every scissor set later is cut to it.
+  const VkRect2D scissor = restricted ? area : VkRect2D{{0, 0}, {width, height}};
   vkCmdSetScissor(cb, 0, 1, &scissor);
   const float blend[4] = {0, 0, 0, 0};
   vkCmdSetBlendConstants(cb, blend);
@@ -3858,6 +3950,8 @@ WGPURenderPassEncoder wgpuCommandEncoderBeginRenderPass(WGPUCommandEncoder encod
   pass->encoder = encoder;
   encoder->AddRef();
   pass->cb = cb;
+  pass->restricted = restricted;
+  pass->area = area;
   pass->timed = {startQuery, 0, width, height};
   return pass;
 }
@@ -3914,7 +4008,10 @@ void wgpuRenderPassEncoderSetViewport(WGPURenderPassEncoder pass, float x, float
 
 void wgpuRenderPassEncoderSetScissorRect(WGPURenderPassEncoder pass, uint32_t x, uint32_t y, uint32_t width,
                                          uint32_t height) {
-  const VkRect2D scissor{{static_cast<int32_t>(x), static_cast<int32_t>(y)}, {width, height}};
+  VkRect2D scissor{{static_cast<int32_t>(x), static_cast<int32_t>(y)}, {width, height}};
+  if (pass->restricted) {
+    scissor = IntersectRect(scissor, pass->area);
+  }
   vkCmdSetScissor(pass->cb, 0, 1, &scissor);
 }
 
@@ -4550,5 +4647,17 @@ WGPUStatus wgpuSurfacePresent(WGPUSurface surface) {
 // Degrees (0/90/180/270) aurora's final copy pass must rotate the picture by: the swapchain is in
 // the panel's orientation (see wgpuSurfaceConfigure). 0 when the compositor rotates.
 int aurora_vk_surface_rotation() { return g_surfaceRotation.load(std::memory_order_acquire); }
+
+// AURORA_PASS_AREA: the part of its target the next render pass this thread begins draws into
+// (webgpu/gpu.cpp begin_render_pass_in_area). The pass opens on it, grown to whole tiles, unless one of
+// its attachments clears.
+void aurora_vk_set_next_pass_area(uint32_t x, uint32_t y, uint32_t width, uint32_t height) {
+  if (width == 0 || height == 0 || x > INT32_MAX || y > INT32_MAX) {
+    t_nextPassAreaSet = false;
+    return;
+  }
+  t_nextPassArea = VkRect2D{{static_cast<int32_t>(x), static_cast<int32_t>(y)}, {width, height}};
+  t_nextPassAreaSet = true;
+}
 
 } // extern "C"

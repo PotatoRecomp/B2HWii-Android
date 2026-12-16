@@ -66,6 +66,7 @@ extern "C" void aurora_vk_wait_submit_idle();
 extern "C" void aurora_vk_clear_attachments(WGPURenderPassEncoder pass, bool clearColor, WGPUColor color,
                                             bool clearDepth, float depth, uint32_t x, uint32_t y, uint32_t width,
                                             uint32_t height);
+extern "C" void aurora_vk_set_next_pass_area(uint32_t x, uint32_t y, uint32_t width, uint32_t height);
 bool vulkan_backend_active() noexcept { return aurora_wgpu_vk; }
 static void set_vulkan_backend(bool on) { aurora_wgpu_vk = on; }
 void vulkan_flush_buffer_range(const wgpu::Buffer& buffer, uint64_t offset, uint64_t size) noexcept {
@@ -93,6 +94,14 @@ void vulkan_clear_attachments(const wgpu::RenderPassEncoder& pass, bool clearCol
                                 depth, x, y, width, height);
   }
 }
+wgpu::RenderPassEncoder begin_render_pass_in_area(const wgpu::CommandEncoder& encoder,
+                                                  const wgpu::RenderPassDescriptor& descriptor, uint32_t x,
+                                                  uint32_t y, uint32_t width, uint32_t height) noexcept {
+  if (aurora_wgpu_vk) {
+    aurora_vk_set_next_pass_area(x, y, width, height);
+  }
+  return encoder.BeginRenderPass(&descriptor);
+}
 #else
 bool vulkan_backend_active() noexcept { return false; }
 static void set_vulkan_backend(bool) {}
@@ -104,6 +113,11 @@ void vulkan_wait_serial(uint64_t) noexcept {}
 void vulkan_wait_submit_idle() noexcept {}
 void vulkan_clear_attachments(const wgpu::RenderPassEncoder&, bool, const wgpu::Color&, bool, float, uint32_t,
                               uint32_t, uint32_t, uint32_t) noexcept {}
+wgpu::RenderPassEncoder begin_render_pass_in_area(const wgpu::CommandEncoder& encoder,
+                                                  const wgpu::RenderPassDescriptor& descriptor, uint32_t, uint32_t,
+                                                  uint32_t, uint32_t) noexcept {
+  return encoder.BeginRenderPass(&descriptor);
+}
 #endif
 
 wgpu::Device g_device;

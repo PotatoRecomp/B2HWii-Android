@@ -263,6 +263,13 @@ final class Mods {
         return packs;
     }
 
+    /** For the save state tag: "+m:<first 8 of the key>" while a layer is played, else "". */
+    static String stateTag(Context context, AppSettings settings) {
+        if (existing() == null) return "";
+        final Plan plan = plan(context, settings);
+        return readyLayer(context, plan) != null ? "+m:" + plan.key.substring(0, 8) : "";
+    }
+
     /** For the log: the ticked mods and the layer, or "none". */
     static String logLine(Context context, AppSettings settings) {
         if (existing() == null) return "none";

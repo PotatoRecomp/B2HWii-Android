@@ -728,10 +728,13 @@ public final class GameActivity extends SDLActivity
 
     /** The translation patch in use as a state records it: "<id> <version>", or "none" (a state belongs to one). */
     private String statePatch() {
+        // With mods played, "+m:<first 8 of the layer key>" after it (Mods.stateTag, as Utage does), so a state made
+        // with other mods (other members in the archives) is told apart.
         final String id = settings.activePatch();
-        if (id == null || id.isEmpty()) return "none";
+        final String mods = Mods.stateTag(this, settings);
+        if (id == null || id.isEmpty()) return "none" + mods;
         final GamePatch.Info info = GamePatch.installed(this, id);
-        return id + " " + (info != null ? info.version : "?");
+        return id + " " + (info != null ? info.version : "?") + mods;
     }
 
     private static String stateScene(String scene) {

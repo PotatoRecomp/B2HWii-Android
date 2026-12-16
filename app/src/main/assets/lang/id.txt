@@ -925,3 +925,129 @@ PowerVR B-Series phones with an older Vulkan driver (for example ADVAN S50) drew
 Your save was restored from Basara2Heroes/Saves/Auto.	Save kamu dipulihkan dari Basara2Heroes/Saves/Auto.
 Your save is copied to Basara2Heroes/Saves/Auto whenever it changes, and comes back by itself after the app is uninstalled and installed again (needs "All files access").	Save kamu disalin ke Basara2Heroes/Saves/Auto setiap kali berubah, dan kembali sendiri setelah app di-uninstall lalu dipasang lagi (perlu "Akses semua file").
 Clearer Restart marks in the menu: settings that apply only after a restart carry a yellow "⟳ Restart" tag instead of *. Change one and its row turns yellow, the footer says how many changes wait for Restart, and the Restart button lights up.	Tanda Restart di menu lebih jelas: setting yang baru berlaku setelah restart diberi label kuning "⟳ Restart", bukan *. Ubah salah satunya, barisnya jadi kuning, footer menunjukkan berapa perubahan yang menunggu Mulai Ulang, dan tombol Mulai Ulang menyala.
+# The start screen, first-run pages, launcher settings and GPU Driver page (2026-12 redesign)
+Version 	Versi
+Start Game	Mulai Main
+Start screen	Layar awal
+Back	Kembali
+Next	Lanjut
+Less	Kurangi
+More	Tambah
+Step %d of %d	Langkah %d dari %d
+Loading your game…	Memuat game…
+Checking for updates…	Mengecek update…
+Check for updates	Cek update
+No game file yet	Belum ada file game
+Your own ISO or RVZ of the game (Japan, RBSJ08).	ISO atau RVZ game milik Anda sendiri (Jepang, RBSJ08).
+The game can't be played	Game tidak bisa dimainkan
+Keep the app open until it is done.	Biarkan app tetap terbuka sampai selesai.
+driver: 	driver:
+Graphics, controls and more	Grafis, kontrol, dan lainnya
+Textures and Mods	Tekstur dan Mod
+HD texture packs	Paket tekstur HD
+Help and Log	Bantuan dan Log
+Send a problem log	Kirim log masalah
+Your own ISO or RVZ: unpacked once, or played straight from the file.	ISO atau RVZ milik Anda: diekstrak sekali, atau dimainkan langsung dari file.
+Share a log, device info, testing options, reset and clear.	Bagikan log, info perangkat, opsi uji, reset dan bersihkan.
+Report a problem or read what others found.	Laporkan masalah atau baca temuan orang lain.
+This phone has no file picker. Allow file access and use the app's own file browser instead.	HP ini tidak punya pemilih file. Izinkan akses file dan pakai penjelajah file bawaan app.
+Before you start	Sebelum mulai
+The game keeps its log, save backups and texture mods in the 	Game menyimpan log, backup save, dan mod tekstur di folder
+ folder on your phone's storage, so a problem can be reported. It needs file access for that.	 di penyimpanan HP Anda, agar masalah bisa dilaporkan. Untuk itu game butuh akses file.
+File access allowed	Akses file diizinkan
+Logs, save backups and mods can be written.	Log, backup save, dan mod bisa disimpan.
+How	Caranya
+This page carries on by itself.	Halaman ini lanjut sendiri.
+Allow File Access	Izinkan Akses File
+Use your own ISO or RVZ of Sengoku BASARA 2 Heroes, Japanese version (RBSJ08).	Pakai ISO atau RVZ Sengoku BASARA 2 Heroes versi Jepang (RBSJ08) milik Anda sendiri.
+Keep the game file you have	Pakai file game yang sudah ada
+unpacked	diekstrak
+read from the file	dibaca dari file
+Where to look?	Cari dari mana?
+Search the phone's storage	Cari di penyimpanan HP
+The app's own file browser, opening on Download. It uses the file access you gave.	Penjelajah file bawaan, mulai dari Download. Memakai izin akses file yang sudah diberikan.
+Use the system picker	Pakai pemilih sistem
+The phone's own picker: Download, an SD card or Drive.	Pemilih file bawaan HP: Download, kartu SD, atau Drive.
+Found in Download	Ditemukan di Download
+Looking in Download…	Mencari di Download…
+Matches: RBSJ08	Cocok: RBSJ08
+It can't be read as a disc.	File ini tidak bisa dibaca sebagai disc.
+How to load	Cara memuat
+Once, about 4 GB. The fastest loading.	Sekali saja, sekitar 4 GB. Loading paling cepat.
+Needs about 4 GB free; this phone has %.1f GB.	Butuh sekitar 4 GB ruang kosong; HP ini punya %.1f GB.
+Read directly	Baca langsung
+Saves space; loads a bit slower. The file must stay where it is.	Hemat ruang, loading sedikit lebih lama. File harus tetap di tempatnya.
+Choose it later	Pilih nanti saja
+Tuned for your phone	Disesuaikan untuk HP Anda
+Your phone was checked and the settings that suit it best were picked. You can change them any time.	HP Anda sudah dicek dan pengaturan yang paling pas sudah dipilih. Bisa diubah kapan saja.
+Performance preset	Preset kinerja
+Recommended	Disarankan
+Render %s	Render %s
+display %dp	layar %dp
+30 FPS lock	kunci 30 FPS
+frame skip	lewati frame
+no upscaler	tanpa upscaler
+Touch controls, gamepad and graphics can be changed later in Settings.	Kontrol sentuh, gamepad, dan grafis bisa diatur nanti di Pengaturan.
+Ready for battle	Siap bertempur
+Everything is set. Start the game now, or look around the start screen first.	Semua sudah siap. Mulai main sekarang, atau lihat-lihat layar awal dulu.
+Game file	File game
+Not chosen yet	Belum dipilih
+In the game, the phone's Back opens the menu with every setting.	Di dalam game, tombol Kembali HP membuka menu berisi semua pengaturan.
+Go to the start screen	Ke layar awal
+Saved automatically	Tersimpan otomatis
+from the next game start	berlaku saat game dimulai lagi
+Category	Kategori
+Send a log when something goes wrong	Kirim log saat ada masalah
+Picture shape, resolution and the overlay	Bentuk gambar, resolusi, dan overlay
+Sharpness, renderer and GPU driver	Ketajaman, renderer, dan driver GPU
+Smoothness and phone heat	Kelancaran game dan suhu HP
+Gamepad, touch controls and camera	Gamepad, kontrol sentuh, dan kamera
+Back up your save and bring it back	Backup save dan pulihkan lagi
+They change your save: back it up first	Mengubah save: backup dulu
+Texture mods and HD textures	Mod tekstur dan tekstur HD
+Game file, updates and credits	File game, update, dan kredit
+How sharp the 3D picture is. 1× draws the Wii's 480 lines; higher is sharper and works the GPU harder. Match screen draws at the screen's own size.	Seberapa tajam gambar 3D. 1× menggambar 480 garis seperti Wii; makin tinggi makin tajam dan makin berat untuk GPU. Sesuai layar menggambar seukuran layar HP.
+None on	Tidak ada yang aktif
+%d on	%d aktif
+Start screen fonts: Shippori Mincho B1, Zen Kaku Gothic New and Yuji Syuku (SIL Open Font License 1.1).	Font layar awal: Shippori Mincho B1, Zen Kaku Gothic New, dan Yuji Syuku (SIL Open Font License 1.1).
+What was found	Isi yang ditemukan
+Move up	Naikkan
+Move down	Turunkan
+Manage	Atur
+This phone's GPU	GPU HP ini
+The game needs Vulkan 1.1 or newer, with a few extra features.	Game butuh Vulkan 1.1 atau lebih baru, dengan beberapa fitur tambahan.
+Installed drivers	Driver terpasang
+System driver	Driver sistem
+The phone's own	Bawaan HP
+, the phone's own	, bawaan HP
+below Vulkan 1.1: the game may need the OpenGL ES renderer	di bawah Vulkan 1.1: game mungkin butuh renderer OpenGL ES
+ran fine 	jalan normal
+its Vulkan version is checked at its first start	versi Vulkan-nya dicek saat pertama dipakai
+Works	Cocok
+Not supported	Tidak didukung
+Not tried yet	Belum dicoba
+Install a driver from a .zip file	Pasang driver dari file .zip
+A driver's Vulkan version is checked the first time the game starts with it. If a driver fails, the app goes back to the system driver and says why.	Versi Vulkan driver dicek saat game pertama kali dimulai dengannya. Kalau driver gagal dipakai, app kembali ke driver sistem dan menjelaskan alasannya.
+Changing the driver takes effect when the game starts again.	Ganti driver berlaku setelah game dimulai ulang.
+This driver failed last time	Driver ini gagal terakhir kali
+Try It Again	Coba Lagi
+Chosen for the next start. If it fails again, the app goes back to the system driver by itself.	Dipilih untuk mulai berikutnya. Kalau gagal lagi, app kembali ke driver sistem dengan sendirinya.
+Use it from the next game start? Its Vulkan version is checked then; if it fails, the app goes back to the system driver.	Pakai mulai game berikutnya? Versi Vulkan-nya dicek saat itu; kalau gagal, app kembali ke driver sistem.
+Use It	Pakai
+Only Vulkan %s on this phone, so the game cannot start.	Hanya Vulkan %s di HP ini, jadi game tidak bisa mulai.
+It lacks what the game needs: 	Tidak punya yang dibutuhkan game:
+The game could not start with it.	Game tidak bisa mulai dengan driver ini.
+The driver gave no Vulkan device to the game.	Driver tidak memberi perangkat Vulkan ke game.
+The GPU driver can't be used	Driver GPU tidak bisa dipakai
+The game could not start with 	Game tidak bisa mulai dengan
+On %s, this driver only offers Vulkan %s, and the game needs Vulkan 1.1.	Di %s, driver ini hanya menyediakan Vulkan %s, sedangkan game butuh Vulkan 1.1.
+this phone	HP ini
+The game closed while it was starting.	Game tertutup saat sedang dimulai.
+The phone's own driver is back in use.	Driver bawaan HP dipakai lagi.
+missing 	tidak ada
+A driver that works is installed: 	Driver cocok yang sudah terpasang:
+Starts with: 	Dimulai dengan:
+Use %s and start	Pakai %s dan mulai
+Start with the system driver	Mulai dengan driver sistem
+Choose another driver	Pilih driver lain
+Send the log to the developer	Kirim log ke pengembang

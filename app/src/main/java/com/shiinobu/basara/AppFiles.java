@@ -100,6 +100,8 @@ final class AppFiles {
             + "HD-Cache/  Textures made sharper by HD Textures. Safe to delete: made again while playing.\n"
             + "Saves/     Save backups (game menu > Save Data).\n"
             + "Logs/      A log of each game run, for bug reports (game menu > System > Share Log).\n"
+            + "Patch/     Translation patches (.patch) to install from the start screen's Translation Patch.\n"
+            + "           A downloaded one is deleted once installed; one you put here stays.\n"
             + "\n"
             + "Your ISO or RVZ can stay anywhere (Download is fine). It is read once, the first time,\n"
             + "and can be deleted afterwards.\n"
@@ -110,6 +112,8 @@ final class AppFiles {
             + "HD-Cache/  Tekstur yang dipertajam HD Textures. Aman dihapus: dibuat lagi saat bermain.\n"
             + "Saves/     Cadangan save (menu game > Save Data).\n"
             + "Logs/      Log tiap kali game dijalankan, untuk lapor bug (menu game > System > Share Log).\n"
+            + "Patch/     Patch terjemahan (.patch) untuk dipasang dari Patch Terjemahan di layar awal.\n"
+            + "           Yang diunduh dihapus setelah terpasang; yang kamu taruh sendiri tetap ada.\n"
             + "\n"
             + "ISO atau RVZ milikmu boleh disimpan di mana saja (misalnya Download). File itu hanya dibaca\n"
             + "sekali, saat pertama kali, dan boleh dihapus sesudahnya.\n";
@@ -278,6 +282,13 @@ final class AppFiles {
     }
 
     static File gameDir(Context context) { return new File(dataDir(context), "game"); }
+
+    /**
+     * The installed translation patches, one folder each (GamePatch.root): beside the unpacked game, since
+     * they are game data made from the player's own game file, as the game folder is. The runtime lays the
+     * one in use over the game (writeConfig's overlay_roots).
+     */
+    static File patchDir(Context context) { return new File(dataDir(context), "patches"); }
 
     static File runtimeDir(Context context) { return new File(context.getFilesDir(), "runtime"); }
 
@@ -520,6 +531,9 @@ final class AppFiles {
     static void writeConfig(Context context, AppSettings settings) throws IOException {
         final File config = new File(dataDir(context), "Config.toml");
         final String game = gameDir(context).getAbsolutePath().replace('\\', '/');
+        // The translation patch in use, when it is whole: its files/ mirrors the disc's, so the runtime
+        // takes it as a disc-shaped overlay (dvd.cpp ScanOverlayRoot), over the ISO/RVZ or the unpacked game.
+        final File patch = GamePatch.overlay(context, settings.activePatch());
         final String text = "# Written by the app before every start; change settings in the game menu.\n"
                 + "\n[video]\n"
                 + "aspect_mode = " + settings.aspectMode() + "\n"
@@ -568,7 +582,8 @@ final class AppFiles {
                 + "\n[network]\nenabled = false\n"
                 + "\n[discord]\nenabled = false\n"
                 + "\n[paths]\n"
-                + "dvd_root = '" + game + "'\n";
+                + "dvd_root = '" + game + "'\n"
+                + (patch != null ? "overlay_roots = ['" + patch.getAbsolutePath().replace('\\', '/') + "']\n" : "");
         writeReplacing(config, text + keptSections(config));
     }
 

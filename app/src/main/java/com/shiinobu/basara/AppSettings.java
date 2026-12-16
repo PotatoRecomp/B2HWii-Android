@@ -406,6 +406,14 @@ final class AppSettings {
     /** The installed GPU driver (GpuDrivers id) the game loads; "" = the phone's own. */
     String gpuDriver() { return prefs.getString("gpu_driver", ""); }
 
+    /**
+     * The translation patch laid over the game (GamePatch: "full", "desc"), "" for the original Japanese
+     * game. Each installed patch keeps its folder, so this switches between them (and back to Japanese)
+     * without installing again. Read at start (AppFiles.writeConfig).
+     */
+    String activePatch() { return prefs.getString("active_patch", ""); }
+    void setActivePatch(String id) { prefs.edit().putString("active_patch", id == null ? "" : id).commit(); }
+
     /** 0 = Auto (Dawn; the Vulkan backend only for a driver Dawn cannot use), 1 = Vulkan backend first. */
     /**
      * Renderer: 0 Auto, 1 Vulkan (aurora's own), 2 OpenGL ES (Dawn on OpenGL ES), 3 Dawn, 4 WebGPU 1.0

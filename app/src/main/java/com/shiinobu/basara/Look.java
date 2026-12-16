@@ -470,6 +470,8 @@ final class Look {
         static final String ALERT = "O12 12 9 M12 7v6M12 16.5v.5";
         static final String FOLDER = "M3 6h6l2 2h10v11H3z";
         static final String DOTS = "O6 12 .6 O12 12 .6 O18 12 .6";
+        /** 文 and A: the translation patch. */
+        static final String LANGUAGE = "M3 6h10M8 3.5v2.5M5 6l7 9M11 6l-7 9M13 21l4-9 4 9M14.5 17.5h5";
 
         private final Path path = new Path();
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);

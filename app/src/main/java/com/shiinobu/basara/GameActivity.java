@@ -522,6 +522,27 @@ public final class GameActivity extends SDLActivity
                         .action(Tr.t("Choose"), null, true, false, () -> toLauncher(LauncherActivity.ACTION_DISC, null))
                         .action(Tr.t("Cancel"), null, false, false, null)
                         .show());
+        // The installed patches and the original Japanese game: switching needs no new install (Utage's row).
+        final java.util.List<GamePatch.Info> patches = GamePatch.installedAll(this);
+        final String[] patchNames = new String[patches.size() + 1];
+        patchNames[0] = Tr.t("None (Japanese)");
+        int patchIndex = 0;
+        for (int i = 0; i < patches.size(); ++i) {
+            patchNames[i + 1] = patches.get(i).name;
+            if (patches.get(i).id.equals(settings.activePatch())) patchIndex = i + 1;
+        }
+        rows.restart(null);
+        rows.choiceRow(Tr.t("Translation Patch"), patches.isEmpty()
+                        ? Tr.t("None installed: install one with Manage Patches.")
+                        : Tr.t("Laid over your game file; a change applies after Restart."),
+                patchNames, patchIndex, !patches.isEmpty(),
+                which -> settings.setActivePatch(which == 0 ? "" : patches.get(which - 1).id));
+        rows.actionRow(Tr.t("Manage Patches"), Tr.t("Install, update or remove patches on the start screen."),
+                Tr.t("Open"), () -> new Sheet(this, Tr.t("Go to the patch list?"), Tr.t("The game closes without saving; "
+                        + "start it again from the start screen."))
+                        .action(Tr.t("Open"), null, true, false, () -> toLauncher(LauncherActivity.ACTION_PATCHES, null))
+                        .action(Tr.t("Cancel"), null, false, false, null)
+                        .show());
         rows.valueRow(Tr.t("Check for Updates"), Updater.displayVersion(this), Tr.t("Check"),
                 () -> toLauncher(LauncherActivity.ACTION_UPDATE, null));
         rows.toggleRow(Tr.t("Auto Update"), BuildConfig.ONLINE_UPDATES ? Tr.t("Update on launch")

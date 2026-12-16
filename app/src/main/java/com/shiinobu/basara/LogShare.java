@@ -158,7 +158,8 @@ final class LogShare {
         return CrashReport.header(context)
                 + "gpu: " + (gpu.isEmpty() ? "?" : gpu) + ", vulkan " + vulkan + "\n"
                 + "gpu driver: " + (settings.gpuDriver().isEmpty() ? "system" : settings.gpuDriver())
-                + ", renderer " + AppSettings.rendererName(settings.renderer()).toLowerCase(java.util.Locale.ROOT) + "\n";
+                + ", renderer " + AppSettings.rendererName(settings.renderer()).toLowerCase(java.util.Locale.ROOT) + "\n"
+                + "translation patch: " + GamePatch.logName(context, settings.activePatch()) + "\n";
     }
 
     static void copyDeviceInfo(Context context) {

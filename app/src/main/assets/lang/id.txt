@@ -1055,3 +1055,79 @@ Use %s and start	Pakai %s dan mulai
 Start with the system driver	Mulai dengan driver sistem
 Choose another driver	Pilih driver lain
 Send the log to the developer	Kirim log ke pengembang
+
+# Translation Patch: the Indonesian patches installed and laid over the game (GamePatch, PatchCatalog, PatchPage)
+Translation Patch	Patch Terjemahan
+Patches	Patch
+Item Descriptions Only	Deskripsi Item
+The whole game in Indonesian: menus, story, dialogue, items, pictures and videos.	Seluruh game dalam Bahasa Indonesia: menu, cerita, dialog, item, gambar, dan video.
+Only the item descriptions are in Indonesian (weapons, armour and accessories); the rest of the game stays Japanese.	Hanya deskripsi item yang berbahasa Indonesia (senjata, zirah, dan aksesori); bagian lain game tetap bahasa Jepang.
+This is the translation patch for the PS2 version. This app needs the Wii patch (basara2_wii_id_….patch).	Ini patch terjemahan untuk versi PS2. Aplikasi ini butuh patch Wii (basara2_wii_id_….patch).
+This is a patch for Sengoku Basara 3 Utage.	Ini patch untuk Sengoku Basara 3 Utage.
+Not a patch for Sengoku Basara 2 Heroes.	Bukan patch untuk Sengoku Basara 2 Heroes.
+The patch is damaged.	File patch rusak.
+The patch is incomplete. Download it again.	File patch tidak lengkap. Unduh ulang.
+This patch needs a newer version of the app.	Patch ini butuh versi aplikasi yang lebih baru.
+Choose your game file first.	Pilih file game dulu.
+This is an update from %1$s %2$s only. Install the whole patch instead.	Ini update khusus dari %1$s %2$s. Pasang patch lengkapnya saja.
+Couldn't write 	Gagal menulis
+Your game's %s is damaged, so the patch can't be put on it. Choose your ISO or RVZ again.	%s di game-mu rusak, jadi patch tidak bisa dipasang. Pilih lagi ISO atau RVZ-mu.
+Not enough space: the patch needs %.1f GB on the phone's storage, %.1f GB is free.	Ruang tidak cukup: patch butuh %.1f GB di penyimpanan HP, yang kosong %.1f GB.
+The patch list answered 	Daftar patch menjawab
+Not available yet	Belum tersedia
+Allow file access first.	Izinkan akses file dulu.
+Not enough space: the download needs %.0f MB, %.0f MB is free.	Ruang tidak cukup: unduhan butuh %.0f MB, yang kosong %.0f MB.
+The download answered 	Unduhan menjawab
+The download stopped. Try again.	Unduhan terhenti. Coba lagi.
+The download is damaged. Try again.	Unduhan rusak. Coba lagi.
+A patch chosen here is used when the game starts again.	Patch yang dipilih di sini dipakai saat game dimulai ulang.
+The translation on GitHub (DeZer04)	Terjemahannya di GitHub (DeZer04)
+No patch: the original Japanese game	Tanpa patch: game asli bahasa Jepang
+Choose your game file first: the patch is made from it.	Pilih file game dulu: patch dibuat dari file itu.
+made from 	dibuat dari
+your game file	file game-mu
+made from your unpacked game	dibuat dari game hasil ekstrak
+No Patch	Tanpa Patch
+The original Japanese game.	Game asli bahasa Jepang.
+In use · update 	Dipakai · update
+ available	 tersedia
+Installed · update 	Terpasang · update
+Installed	Terpasang
+On this phone: 	Ada di HP:
+Not on this phone; the online list can't be reached	Tidak ada di HP; daftar online tidak terjangkau
+Checking the online list…	Mengecek daftar online…
+Use the Original Game	Pakai Game Asli (Jepang)
+Made from your own game file and kept in the app's folder beside the game; your game file isn't changed. The full patch needs about 2.2 GB there.	Dibuat dari file game milikmu dan disimpan di folder aplikasi, di samping game; file game-mu tidak diubah. Patch penuh butuh sekitar 2,2 GB di sana.
+Use This Patch	Pakai Patch Ini
+Not released yet. When you have its .patch file, put it in Download or Basara2Heroes/Patch, or choose it below.	Belum dirilis. Kalau sudah punya file .patch-nya, taruh di Download atau Basara2Heroes/Patch, atau pilih di bawah.
+Choose a .patch File	Pilih File .patch
+Remove 	Hapus
+Its files are deleted from the app's folder. You can install it again later.	File-nya dihapus dari folder aplikasi. Kamu bisa memasangnya lagi nanti.
+ is removed.	 sudah dihapus.
+Choose a .patch file	Pilih file .patch
+The Wii patch of the Indonesian translation (basara2_wii_id_….patch).	Patch Wii terjemahan Indonesia (basara2_wii_id_….patch).
+No folders or .patch files here.	Tidak ada folder atau file .patch di sini.
+Can't use this file	File ini tidak bisa dipakai
+An update from v%s: it goes over that version only.	Update dari v%s: hanya bisa dipasang di atas versi itu.
+Choose your game file first	Pilih file game dulu
+The patch is made from your own game file.	Patch dibuat dari file game milikmu.
+Installing 	Memasang
+Keep the app open until it is done. Your game file isn't changed.	Biarkan aplikasi terbuka sampai selesai. File game-mu tidak diubah.
+Checking the patch file…	Mengecek file patch…
+Checking your game file…	Mengecek file game-mu…
+Installing… %.1f of %.1f GB, %d of %d files	Memasang… %.1f dari %.1f GB, %d dari %d file
+Patch file: %s	File patch: %s
+The patch couldn't be installed	Patch gagal dipasang
+\n\nWhat was done is kept: Install again carries on from there.	\n\nYang sudah selesai tetap disimpan: Pasang lagi untuk melanjutkan.
+Stopped. Install again to carry on.	Dihentikan. Pasang lagi untuk melanjutkan.
+ is installed and in use.	 terpasang dan dipakai.
+None: the original Japanese game	Tidak ada: game asli bahasa Jepang
+ · update 	 · update
+None (Japanese)	Tidak ada (Jepang)
+Indonesian, laid over your game file: install, update, switch or remove it.	Bahasa Indonesia, dipasang di atas file game-mu: pasang, update, ganti, atau hapus.
+None installed: install one with Manage Patches.	Belum ada yang terpasang: pasang lewat Kelola Patch.
+Laid over your game file; a change applies after Restart.	Dipasang di atas file game-mu; perubahan berlaku setelah Restart.
+Manage Patches	Kelola Patch
+Install, update or remove patches on the start screen.	Pasang, update, atau hapus patch di layar awal.
+Go to the patch list?	Buka daftar patch?
+The game closes without saving; start it again from the start screen.	Game ditutup tanpa menyimpan; mulai lagi dari layar awal.

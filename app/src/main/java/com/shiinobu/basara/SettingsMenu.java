@@ -1215,7 +1215,7 @@ final class SettingsMenu {
     private boolean pendingRestart;
 
     /** Marks the next row as applying at the next start (`text` is not shown any more). */
-    private void restart(String text) {
+    void restart(String text) {
         pendingRestart = true;
     }
 

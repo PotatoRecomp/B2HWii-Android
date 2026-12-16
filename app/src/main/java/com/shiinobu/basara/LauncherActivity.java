@@ -46,9 +46,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * file access; the update check runs while the start screen shows, and Start waits for it (5 s at most).
  *
  * The game asks for this screen again for what its own process cannot do: a new game file
- * (ACTION_DISC), an update check (ACTION_UPDATE), a save import (ACTION_IMPORT_SAVE) or a restart
- * (EXTRA_RESTART_GAME). All but the new game file pass through in landscape on a plain page (showTransit)
- * and go back to the game.
+ * (ACTION_DISC), the translation patches (ACTION_PATCHES), an update check (ACTION_UPDATE), a save import
+ * (ACTION_IMPORT_SAVE) or a restart (EXTRA_RESTART_GAME). All but the new game file and the patches pass
+ * through in landscape on a plain page (showTransit) and go back to the game.
  */
 public final class LauncherActivity extends Activity {
     private static final int REQUEST_DISC = 1;
@@ -58,6 +58,8 @@ public final class LauncherActivity extends Activity {
     static final String EXTRA_ACTION = "action";
     /** Choose another game file: the running game is ended first. */
     static final String ACTION_DISC = "disc";
+    /** Translation Patch: install, update or remove patches; the running game is ended first. */
+    static final String ACTION_PATCHES = "patches";
     /** Check for updates by hand; the game waits in the background. */
     static final String ACTION_UPDATE = "update";
     /** Replace the save with EXTRA_FILE (a backup), or undo the last import when there is none. */
@@ -100,7 +102,7 @@ public final class LauncherActivity extends Activity {
 
     // --- screens ---------------------------------------------------------------------------------
 
-    private static final int HOME = 0, FIRST_RUN = 1, SETTINGS = 2, HELP = 3, GPU = 4, TRANSIT = 5;
+    private static final int HOME = 0, FIRST_RUN = 1, SETTINGS = 2, HELP = 3, GPU = 4, TRANSIT = 5, PATCHES = 6;
     private int screen = -1;
     /** Where Back goes from the page on screen. */
     private final ArrayDeque<Integer> backStack = new ArrayDeque<>();
@@ -109,6 +111,7 @@ public final class LauncherActivity extends Activity {
     int firstRunStep = 1;
     private SettingsPage settingsPage, helpPage;
     private GpuDriverPage gpuPage;
+    private PatchPage patchPage;
 
     // The start screen's live parts (refresh()).
     private TextView statusTitle, statusLine, statusAction;
@@ -116,6 +119,10 @@ public final class LauncherActivity extends Activity {
     private View statusRing;
     private LinearLayout startButton;
     private TextView startKanji, startLabel;
+    private TextView patchLine, patchAction;
+    /** A newer version of the patch in use (PatchCatalog.updateFor), once the releases answered; else null. */
+    private String patchUpdate;
+    private boolean patchChecked;
     // The pass-through page's.
     private TextView transitStatus;
     private TextView transitPlay;
@@ -201,6 +208,12 @@ public final class LauncherActivity extends Activity {
             setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
             showHome();
             pickDisc();
+        } else if (ACTION_PATCHES.equals(action)) {
+            warned = false;
+            endGame();  // the patch files can't change under a game reading them
+            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            showHome();
+            openPatches();
         } else if (ACTION_IMPORT_SAVE.equals(action)) {
             // The game's process ends first, so it cannot write over the save being put in.
             warned = true;
@@ -294,7 +307,7 @@ public final class LauncherActivity extends Activity {
 
     /** Start (the button, or START on a gamepad): into the game once the steps before it are done. */
     void requestStart() {
-        if (launched || importing) return;
+        if (launched || importing || patchBusy()) return;
         if (!AppFiles.gameReady(this)) {
             pickDisc();
             return;
@@ -348,6 +361,7 @@ public final class LauncherActivity extends Activity {
         statusRing = null;
         startButton = null;
         startKanji = startLabel = null;
+        patchLine = patchAction = null;
     }
 
     /** A page reached from another one: Back returns there. */
@@ -360,8 +374,10 @@ public final class LauncherActivity extends Activity {
         backStack.clear();
         settingsPage = helpPage = null;
         gpuPage = null;
+        patchPage = null;
         setScreen(HOME, homePage());
         refresh();
+        checkPatchUpdate();
         // A gamepad lands on Start first.
         if (startButton != null) startButton.post(() -> {
             if (startButton != null && screen == HOME) startButton.requestFocus();
@@ -420,6 +436,16 @@ public final class LauncherActivity extends Activity {
     void openGpuDrivers() {
         gpuPage = new GpuDriverPage(this, this::onBackPressed);
         open(GPU, gpuPage.view());
+    }
+
+    void openPatches() {
+        patchPage = new PatchPage(this, this::onBackPressed);
+        open(PATCHES, patchPage.view());
+    }
+
+    /** A patch is being downloaded, installed or removed: the game waits. */
+    private boolean patchBusy() {
+        return patchPage != null && patchPage.busy();
     }
 
     /** The plain page a pass-through from the game shows (landscape): the title, the state, Play when needed. */
@@ -549,6 +575,7 @@ public final class LauncherActivity extends Activity {
         body.addView(Look.text(this, Tr.t("Version ") + versionText(), 12, Look.MUTED), Ui.matchWidth(dp(6)));
 
         body.addView(statusCard(), Ui.matchWidth(dp(16)));
+        body.addView(patchCard(), Ui.matchWidth(dp(8)));
         final LinearLayout.LayoutParams startParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(68));
         startParams.topMargin = dp(16);
         body.addView(startButton(), startParams);
@@ -697,6 +724,57 @@ public final class LauncherActivity extends Activity {
         });
     }
 
+    /**
+     * The translation patch in use, under the game file's card (Utage shows it on its first page too); the
+     * card opens Translation Patch.
+     */
+    private View patchCard() {
+        final LinearLayout card = Look.card(this, false);
+        card.setMinimumHeight(dp(56));
+        card.setBackground(Look.touch(this, Look.PANEL, Look.BORDER));
+        card.addView(new Look.Glyph(this, Look.Glyph.LANGUAGE, Look.GOLD, 1.75f), new LinearLayout.LayoutParams(dp(22), dp(22)));
+        final LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.addView(Look.bold(this, Tr.t("Translation Patch"), 14, Look.WASHI));
+        patchLine = Look.text(this, "", 12, Look.MUTED);
+        words.addView(patchLine);
+        final LinearLayout.LayoutParams wordsParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        wordsParams.leftMargin = dp(15);
+        wordsParams.rightMargin = dp(10);
+        card.addView(words, wordsParams);
+        patchAction = Look.text(this, "", 12, Look.TEXT2);
+        patchAction.setGravity(Gravity.CENTER);
+        patchAction.setPadding(dp(12), 0, dp(12), 0);
+        patchAction.setBackground(Look.box(this, android.graphics.Color.TRANSPARENT, Look.BORDER));
+        card.addView(patchAction, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
+        return Look.focusable(card, v -> {
+            if (!importing) openPatches();
+        });
+    }
+
+    /**
+     * Once per start screen, when a patch is in use: whether the releases (or the phone) have a newer one,
+     * for the patch card. The patch page lists the rest.
+     */
+    private void checkPatchUpdate() {
+        final String id = settings.activePatch();
+        if (patchChecked || GamePatch.installed(this, id) == null) return;
+        patchChecked = true;
+        new Thread(() -> {
+            String update = null;
+            try {
+                update = PatchCatalog.updateFor(this, id, PatchCatalog.fetchOnline(false));
+            } catch (IOException | RuntimeException e) {
+                android.util.Log.w("Basara", "patch update check", e);
+            }
+            final String found = update;
+            main.post(() -> {
+                patchUpdate = found;
+                refresh();
+            });
+        }, "patch-update-check").start();
+    }
+
     /** 出陣 START: the crimson button with the gold edge. */
     private View startButton() {
         final LinearLayout button = new LinearLayout(this);
@@ -796,6 +874,14 @@ public final class LauncherActivity extends Activity {
             status(Look.Glyph.CHECK, Look.OK, Tr.t("Ready to play"), disc + " · " + Tr.t("driver: ")
                     + (driver != null ? driver.label() : Tr.t("System")), Tr.t("Change"));
         }
+        if (patchLine != null) {
+            final GamePatch.Info patch = GamePatch.installed(this, settings.activePatch());
+            final boolean update = patch != null && patchUpdate != null && Updater.isNewer(patchUpdate, patch.version);
+            patchLine.setText(patch == null ? Tr.t("None: the original Japanese game")
+                    : GamePatch.label(patch) + (update ? Tr.t(" · update ") + patchUpdate + Tr.t(" available") : ""));
+            patchLine.setTextColor(update ? Look.GOLD_LIGHT : Look.MUTED);
+            patchAction.setText(update ? Tr.t("Update") : patch != null ? Tr.t("Change") : Tr.t("Install"));
+        }
         final boolean busy = launched || importing || (startRequested && !checked);
         startButton.setEnabled(!busy);
         startButton.setAlpha(busy ? 0.7f : 1f);
@@ -839,6 +925,10 @@ public final class LauncherActivity extends Activity {
                         : AppFiles.discDifferences(this) != null ? Tr.t("RBSJ08, changed") : "RBSJ08",
                 Tr.t("Your own ISO or RVZ: unpacked once, or played straight from the file."),
                 Tr.t("Change"), !importing, this::pickDisc);
+        final GamePatch.Info patch = GamePatch.installed(this, settings.activePatch());
+        rows.valueRow(Tr.t("Translation Patch"), patch != null ? GamePatch.label(patch) : Tr.t("None (Japanese)"),
+                Tr.t("Indonesian, laid over your game file: install, update, switch or remove it."),
+                Tr.t("Open"), !importing, this::openPatches);
         rows.valueRow(Tr.t("Check for Updates"), Updater.displayVersion(this), Tr.t("Check"), this::checkByHand);
         rows.toggleRow(Tr.t("Auto Update"), BuildConfig.ONLINE_UPDATES ? Tr.t("Update on launch")
                         : Tr.t("Updates are sent by hand for now."),
@@ -930,6 +1020,8 @@ public final class LauncherActivity extends Activity {
             showFirstRun(firstRunStep);
         } else if (screen == GPU && gpuPage != null) {
             gpuPage.refresh();
+        } else if (screen == PATCHES && patchPage != null) {
+            patchPage.reload();
         }
     }
 
@@ -1100,7 +1192,7 @@ public final class LauncherActivity extends Activity {
     }
 
     /** A determinate progress bar in the launcher's gold. */
-    private ProgressBar progressBar() {
+    ProgressBar progressBar() {
         final ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setProgressTintList(ColorStateList.valueOf(Look.GOLD));
         bar.setProgressBackgroundTintList(ColorStateList.valueOf(Look.BORDER));
@@ -1110,7 +1202,7 @@ public final class LauncherActivity extends Activity {
     }
 
     /** A progress bar and a line under it, for a Sheet. */
-    private LinearLayout progressBox(ProgressBar bar, TextView label) {
+    LinearLayout progressBox(ProgressBar bar, TextView label) {
         final LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.addView(bar, Ui.matchWidth(dp(4)));

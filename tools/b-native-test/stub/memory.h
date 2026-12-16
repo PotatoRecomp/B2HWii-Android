@@ -28,6 +28,17 @@ struct Memory {
     static uint8_t Read8(uint32_t a) { return static_cast<uint8_t>(ppc::R8(a)); }
     static uint16_t Read16(uint32_t a) { return static_cast<uint16_t>(ppc::R16(a)); }
     static uint32_t Read32(uint32_t a) { return ppc::R32(a); }
+    // The runtime's exception-safe pair (hle code): false outside guest RAM instead of throwing.
+    static bool TryRead32(uint32_t a, uint32_t& v) noexcept {
+        if (a < ppc::kBase || uint64_t(a) + 4 > uint64_t(ppc::kBase) + ppc::kSize) return false;
+        v = ppc::R32(a);
+        return true;
+    }
+    static bool TryWrite32(uint32_t a, uint32_t v) noexcept {
+        if (a < ppc::kBase || uint64_t(a) + 4 > uint64_t(ppc::kBase) + ppc::kSize) return false;
+        ppc::W32(a, v);
+        return true;
+    }
     static void Write8(uint32_t a, uint8_t v) {
         if (NativeTestMemory::IsMmio(a)) NativeTestMemory::g_mmioStores.push_back({a, v});
         else ppc::W8(a, v);

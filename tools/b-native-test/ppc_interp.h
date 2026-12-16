@@ -2,9 +2,11 @@
 // a function's own bytes from main.dol, so the native is checked against the game's code and not
 // against a second reading of it. Integer, branch and condition-register instructions as the Gekko
 // defines them (XER[CA] included), the scalar double loads, stores and arithmetic a few library
-// routines use, and nothing it does not know: an unknown instruction stops the run. Guest RAM is a
-// flat 24 MiB at 0x80000000 (`g_ram`). With `g_followCalls` set, bl calls into the callee (LR saved
-// and restored by the guest code as usual) instead of asking which targets may be skipped.
+// routines use, the single-precision arithmetic of the matrix library (C_MTXLookAt), and nothing it
+// does not know: an unknown instruction stops the run. Guest RAM is a flat 24 MiB at 0x80000000
+// (`g_ram`). With `g_followCalls` set, bl calls into the callee (LR saved and restored by the guest code
+// as usual) instead of asking which targets may be skipped; `g_nativeCall` can do a call in C++ instead
+// (a paired-single helper the interpreter does not carry, such as VECNormalize).
 #pragma once
 #include <bit>
 #include <cmath>
@@ -43,6 +45,9 @@ struct State {
     bool ca = false, so = false;
     long steps = 0;
 };
+
+// A bl whose target this returns true for is done (by it, on the registers and RAM) instead of followed.
+inline bool (*g_nativeCall)(uint32_t target, State& s) = nullptr;
 
 inline double D(uint64_t b) { return std::bit_cast<double>(b); }
 inline uint64_t B(double d) { return std::bit_cast<uint64_t>(d); }
@@ -125,6 +130,7 @@ inline void Run(uint32_t pc, State& s, AllowedCall&& allowedCall) {
             const uint32_t target = pc + li;
             if (w & 2) goto bad;
             if (w & 1) {
+                if (g_nativeCall != nullptr && g_nativeCall(target, s)) break;
                 const int verdict = g_followCalls ? 2 : static_cast<int>(allowedCall(target));
                 if (verdict == 0) goto bad;
                 if (verdict == 2) {
@@ -246,6 +252,23 @@ inline void Run(uint32_t pc, State& s, AllowedCall&& allowedCall) {
         case 50: s.f[rd] = R64(ea0); break;                                   // lfd
         case 52: W32(ea0, std::bit_cast<uint32_t>(float(D(s.f[rd])))); break; // stfs
         case 54: W64(ea0, s.f[rd]); break;                                    // stfd
+        case 59: {  // single precision: the double result rounded to a float, as the Gekko stores it
+            const int xo5 = (w >> 1) & 31, rcf = (w >> 6) & 31;
+            if (rc) goto bad;
+            const double a = D(s.f[ra]), b = D(s.f[rb]), c = D(s.f[rcf]);
+            double r;
+            if (xo5 == 18) r = a / b;                 // fdivs
+            else if (xo5 == 20) r = a - b;            // fsubs
+            else if (xo5 == 21) r = a + b;            // fadds
+            else if (xo5 == 25) r = a * c;            // fmuls
+            else if (xo5 == 28) r = a * c - b;        // fmsubs
+            else if (xo5 == 29) r = a * c + b;        // fmadds
+            else if (xo5 == 30) r = -(a * c - b);     // fnmsubs
+            else if (xo5 == 31) r = -(a * c + b);     // fnmadds
+            else goto bad;
+            s.f[rd] = B(double(float(r)));
+            break;
+        }
         case 63: {
             const int xo10 = (w >> 1) & 0x3FF, xo5 = (w >> 1) & 31, rcf = (w >> 6) & 31;
             if (rc) goto bad;

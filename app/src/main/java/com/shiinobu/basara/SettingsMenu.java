@@ -152,10 +152,7 @@ final class SettingsMenu {
                 }, false);
         resolutionRow();
         displayResolutionRow();
-        choiceRow(Tr.t("Camera Distance"), Tr.t("How far the camera stays from your character in battle. Farther shows "
-                        + "more of the field. Off in LAN play."),
-                new String[] {Tr.t("Default"), "1.5x", "2x"}, settings.cameraDistance(), true,
-                which -> settings.setCameraDistance(which));
+        cameraDistanceRow();
         heldToggle("show_fps", Tr.t("Performance Overlay"), Tr.t("A see-through bar at the top of the game with FPS and phone stats."),
                 settings.showFps(), on -> settings.setShowFps(on));
         choiceRow(Tr.t("Overlay Style"), settings.showFps()
@@ -985,15 +982,56 @@ final class SettingsMenu {
                 settings.fixedStick(), on -> settings.setFixedStick(on));
         toggleRow(Tr.t("Vibration"), Tr.t("A short buzz when a touch button is pressed."), settings.haptics(),
                 on -> settings.setHaptics(on));
-        toggleRow(Tr.t("Touch camera"), Tr.t("Drag on the empty right side of the screen to turn the camera. The right stick is hidden while this is on."),
-                settings.touchCamera(), on -> settings.setTouchCamera(on));
-        toggleRow(Tr.t("Invert Camera"), Tr.t("On: the scene follows the finger (drag right, the view turns left), and the "
-                        + "right touch stick is reversed both ways. Off: the game's own directions."),
-                settings.invertCamera(), on -> settings.setInvertCamera(on));
         toggleRow(Tr.t("Tilt"), Tr.t("Turn the phone like a steering wheel."), settings.motionTilt(),
                 on -> settings.setMotionTilt(on));
         toggleRow(Tr.t("Shake"), Tr.t("Jolt the phone to shake the remote."), settings.motionShake(),
                 on -> settings.setMotionShake(on));
+        group(Tr.t("Camera"));
+        cameraDistanceRow();
+        topCameraRows();
+        toggleRow(Tr.t("Drag to Turn Camera"), Tr.t("Drag on the empty right side of the screen to turn the camera. The right stick is hidden while this is on."),
+                settings.touchCamera(), on -> settings.setTouchCamera(on));
+        // How short a drag already turns the camera; the game turns it at one speed (TouchControlsView.camAxis).
+        final String[] sensitivities = {"60%", "100%", "160%", "250%"};
+        sliderRow(Tr.t("Drag Camera Sensitivity"), sensitivities, settings.touchCameraSensitivity(),
+                settings.touchCamera(), which -> settings.setTouchCameraSensitivity(which));
+        toggleRow(Tr.t("Invert Camera"), Tr.t("On: the scene follows the finger (drag right, the view turns left), and the "
+                        + "right touch stick is reversed both ways. Off: the game's own directions."),
+                settings.invertCamera(), on -> settings.setInvertCamera(on));
+    }
+
+    /** Camera Distance, in Display and in Controls > Camera: the same row in both. */
+    private void cameraDistanceRow() {
+        final String[] cameraOptions = new String[AppSettings.CAMERA_DISTANCES.length];
+        for (int i = 0; i < cameraOptions.length; ++i) cameraOptions[i] = AppSettings.cameraDistanceLabel(i);
+        choiceRow(Tr.t("Camera Distance"), Tr.t("How far the camera stays from your character in battle. Farther shows "
+                        + "more of the field. Off in LAN play. The zoom button right of + and L3 on a gamepad step "
+                        + "through these too."),
+                cameraOptions, settings.cameraDistance(), true, which -> settings.setCameraDistance(which));
+    }
+
+    /** Top-Down Camera: off, a level, or Custom; Angle and Distance set the view (a slider makes it Custom). */
+    private void topCameraRows() {
+        final int top = settings.topCamera();
+        choiceRow(Tr.t("Top-Down Camera (Experimental)"), Tr.t("Battles seen from above, as in Diablo: your character "
+                        + "in the middle, the view turning with the game's camera. Low, Medium and High set how steep and "
+                        + "far; Angle and Distance below set your own. Cutscenes keep their own camera. Roofs, gates and "
+                        + "walls between the camera and your character are cut away. Off in LAN play."),
+                new String[] {Tr.t("Off"), Tr.t("Low"), Tr.t("Medium"), Tr.t("High"), Tr.t("Custom")}, top, true,
+                which -> {
+                    if (which < AppSettings.TOP_CAMERA_CUSTOM) settings.setTopCamera(which);
+                    else settings.setTopCameraView(settings.topCameraAngle(), settings.topCameraDistance());
+                });
+        final int minAngle = AppSettings.TOP_CAMERA_MIN_ANGLE, angleStep = AppSettings.TOP_CAMERA_ANGLE_STEP;
+        final String[] angles = new String[(AppSettings.TOP_CAMERA_MAX_ANGLE - minAngle) / angleStep + 1];
+        for (int i = 0; i < angles.length; ++i) angles[i] = (minAngle + i * angleStep) + "°";
+        sliderRow(Tr.t("Angle"), angles, (settings.topCameraAngle() - minAngle) / angleStep, top != 0,
+                step -> settings.setTopCameraView(minAngle + step * angleStep, settings.topCameraDistance()));
+        final int minDistance = AppSettings.TOP_CAMERA_MIN_DISTANCE;
+        final String[] distances = new String[AppSettings.TOP_CAMERA_MAX_DISTANCE - minDistance + 1];
+        for (int i = 0; i < distances.length; ++i) distances[i] = (minDistance + i) + " m";
+        sliderRow(Tr.t("Distance"), distances, settings.topCameraDistance() - minDistance, top != 0,
+                step -> settings.setTopCameraView(settings.topCameraAngle(), minDistance + step));
     }
 
     /** RAM under 4.5 GB, or a render scale below 1x: HD Textures costs a lot and shows little. */

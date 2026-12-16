@@ -2159,7 +2159,7 @@ void HandleEvents(const AuroraEvent* events) noexcept {
         }
         // F7 / F8: the battle camera closer / farther (cheats.cpp, steps of Android's Camera Distance).
         if (!g_rebind.active && (IsToggleKey(ev->sdl, SDL_SCANCODE_F7) || IsToggleKey(ev->sdl, SDL_SCANCODE_F8))) {
-            static constexpr std::array<float, 3> kSteps{1.0f, 1.5f, 2.0f};
+            static constexpr std::array<float, 4> kSteps{1.0f, 1.25f, 1.5f, 2.0f};
             const float now = Cheats::CameraDistance();
             size_t step = 0;
             for (size_t i = 0; i < kSteps.size(); ++i) {
@@ -2171,7 +2171,7 @@ void HandleEvents(const AuroraEvent* events) noexcept {
                 --step;
             }
             Cheats::SetCameraDistance(kSteps[step]);
-            RT_LOGF(RT_TAG_OS, "cheats: camera distance x%.1f (F7 closer, F8 farther)\n", kSteps[step]);
+            RT_LOGF(RT_TAG_OS, "cheats: camera distance x%.2f (F7 closer, F8 farther)\n", kSteps[step]);
         }
         if (!g_rebind.active && IsToggleKey(ev->sdl, SDL_SCANCODE_F10)) {
             SetTopBarVisible(!g_topBarVisible);

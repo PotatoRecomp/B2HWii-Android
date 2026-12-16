@@ -14,6 +14,7 @@
 #include "settings_overlay.h"
 #include "system_stats.h"
 #include "thermal.h"
+#include "topcam.h"
 #include "virtual_remote.h"
 
 #include "netplay/net_socket.h"
@@ -125,10 +126,19 @@ JNIEXPORT void JNICALL Java_com_shiinobu_basara_GameActivity_nativeApplyCheats(
                             unlockAll == JNI_TRUE);
 }
 
-// GameActivity.nativeSetCameraDistance: Settings > Display > Camera Distance (cheats.cpp).
+// GameActivity.nativeSetCameraDistance: Settings > Controls > Camera > Camera Distance, the touch zoom button and
+// L3 (cheats.cpp).
 JNIEXPORT void JNICALL Java_com_shiinobu_basara_GameActivity_nativeSetCameraDistance(JNIEnv*, jclass, jfloat distance)
 {
     Cheats::SetCameraDistance(static_cast<float>(distance));
+}
+
+// GameActivity.nativeSetTopCameraView: Settings > Controls > Camera > Top-Down Camera's angle (degrees above the
+// horizon) and distance (metres, 10 battle units each); 0 for either is off (hle/basara_topcam.cpp).
+JNIEXPORT void JNICALL Java_com_shiinobu_basara_GameActivity_nativeSetTopCameraView(JNIEnv*, jclass, jint angle,
+                                                                                 jint metres)
+{
+    TopCam::SetView(static_cast<int>(angle), static_cast<int>(metres) * 10);
 }
 
 // GameActivity.nativeSetDisableFog: Settings > Performance > Disable Fog (aurora gx.cpp).

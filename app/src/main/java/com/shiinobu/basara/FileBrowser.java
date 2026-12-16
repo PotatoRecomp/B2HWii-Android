@@ -230,7 +230,8 @@ final class FileBrowser {
     /** A table row: [DIR] (amber) or nothing, the name, the size on the right. */
     private View row(String type, String name, String size, boolean file, View.OnClickListener onClick) {
         final LinearLayout row = columns(type, name, size, Ui.TEXT, 13);
-        ((TextView) row.getChildAt(0)).setTextColor(Ui.tone(activity, Ui.WARNING));
+        // [DIR] in the menu's amber; gold on the start screen (its red means an error there).
+        ((TextView) row.getChildAt(0)).setTextColor(Ui.launcher(activity) ? Look.GOLD : Ui.WARNING);
         ((TextView) row.getChildAt(2)).setTextColor(Ui.tone(activity, Ui.MUTED));
         row.setPadding(dp(4), dp(7), dp(4), dp(7));
         row.setBackground(Ui.touchBox(activity, Color.TRANSPARENT, 0, 0));

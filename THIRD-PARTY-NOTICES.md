@@ -133,6 +133,23 @@ Roboto by Google, <https://fonts.google.com/specimen/Roboto>, licensed under the
 (<https://www.apache.org/licenses/LICENSE-2.0>). `app/src/main/assets/fonts/Roboto-Medium.ttf` is the
 unmodified copy shipped in Dear ImGui's `misc/fonts`; the performance overlay draws its text with it.
 
+### Shippori Mincho B1, Zen Kaku Gothic New, Yuji Syuku - SIL OFL 1.1
+
+The start screen's fonts, licensed under the SIL Open Font License, Version 1.1
+(<https://openfontlicense.org>), each licence text beside the fonts in `app/src/main/assets/fonts/`:
+
+- **Shippori Mincho B1** ExtraBold - Copyright 2021 The Shippori Mincho Project Authors
+  (<https://github.com/fontdasu/ShipporiMincho>). `ShipporiMinchoB1-ExtraBold.ttf`, `OFL-ShipporiMinchoB1.txt`.
+- **Zen Kaku Gothic New** Regular and Bold - Copyright 2022 The Zen Kaku Gothic Project Authors
+  (<https://github.com/googlefonts/zen-kakugothic>). `ZenKakuGothicNew-Regular.ttf`,
+  `ZenKakuGothicNew-Bold.ttf`, `OFL-ZenKakuGothicNew.txt`.
+- **Yuji Syuku** Regular - Copyright 2021 The Yuji Project Authors (<https://github.com/Kinutafontfactory/Yuji>).
+  `YujiSyuku-Regular.ttf`, `OFL-YujiSyuku.txt`.
+
+Taken from <https://github.com/google/fonts> (`ofl/` folders) and subset with fontTools to the characters
+the start screen draws (Latin text and a few decorative kanji), hinting removed; these are Modified Versions
+under the OFL. None of the three declares a Reserved Font Name.
+
 ---
 
 ## Fetched at build time and redistributed in release builds

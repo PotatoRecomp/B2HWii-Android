@@ -64,9 +64,13 @@ final class Ui {
         return Math.round(value * context.getResources().getDisplayMetrics().density);
     }
 
-    /** Shown on the start screen, which has its own look (Look). */
+    /**
+     * Shown on the start screen, which has its own look (Look), or opened from the in-game menu, which
+     * shares it. The game's other views (the touch layout editor, made when the game starts) keep ImGui's.
+     */
     static boolean launcher(Context context) {
-        return context instanceof LauncherActivity;
+        return context instanceof LauncherActivity
+                || context instanceof GameActivity && ((GameActivity) context).menuOpen();
     }
 
     /** An ImGui colour as the start screen's palette has it there; unchanged anywhere else. */

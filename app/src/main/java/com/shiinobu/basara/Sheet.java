@@ -17,9 +17,9 @@ import android.widget.TextView;
  * the buttons. Short buttons sit side by side at the bottom right (the first one added on the right);
  * a button with a line under its name gets a full-width row of its own.
  *
- * On the start screen (LauncherActivity) the same sheet takes the launcher's look instead (Look): a
- * bottom sheet with a gold top edge, the title in the heading font and full-width buttons stacked in the
- * order they were added, 48 dp each. The game's own sheets keep the ImGui window.
+ * On the start screen (LauncherActivity), and over the in-game menu that shares its look, the same sheet
+ * takes the launcher's look instead (Look): a bottom sheet with a gold top edge, the title in the heading
+ * font and full-width buttons stacked in the order they were added, 48 dp each.
  */
 final class Sheet {
     private final Activity activity;
@@ -87,12 +87,12 @@ final class Sheet {
             }
         }
         // The launcher keeps its bars (it shows them); the game's sheets keep the game full screen.
-        if (!themed) dialog.setOnShowListener(d -> SystemBars.hide(w));
+        if (!(activity instanceof LauncherActivity)) dialog.setOnShowListener(d -> SystemBars.hide(w));
     }
 
-    /** Sheets on the start screen take its look. */
+    /** Sheets on the start screen, and those the in-game menu opens, take the launcher's look. */
     private static boolean themed(Activity activity) {
-        return activity instanceof LauncherActivity;
+        return Ui.launcher(activity);
     }
 
     /** The bottom sheet's grip and title. */

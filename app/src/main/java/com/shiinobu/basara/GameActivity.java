@@ -820,6 +820,14 @@ public final class GameActivity extends SDLActivity
         new PauseMenu(this, inSession, byPad).show();
     }
 
+    /**
+     * The menu is open (or the layout editor it opened): the dialogs made now take its look (Ui.launcher),
+     * as its confirmations and lists open from it.
+     */
+    boolean menuOpen() {
+        return menuOpen;
+    }
+
     void resumeFromMenu() {
         menuOpen = false;
         setMenuPause(false);

@@ -8,12 +8,17 @@ import android.graphics.Path;
  * <p>Icons from game-icons.net by Lorc, Delapouite and contributors, licensed CC BY 3.0
  * (https://creativecommons.org/licenses/by/3.0/): saber-slash, sword-spin, fire-dash, jump-across,
  * eye-target, bordered-shield, lightning-helix, crosshair, pause-button, shouting, cog, house.
- * Converted to absolute path data; the shapes are unchanged.
+ * Converted to absolute path data; the shapes are unchanged. ZOOM is SB3Utage's, drawn for that app.
  */
 final class TouchGlyphs {
     private TouchGlyphs() {}
 
     static final float BOX = 512f;
+
+    /** Camera zoom: a magnifier with a plus (SB3Utage's, tools/u-glyphs.py there previews it). */
+    static final Path ZOOM = TouchIcons.svg("M 362 212 A 150 150 0 1 1 62 212 A 150 150 0 1 1 362 212 Z M 320 212 A 108 108 0 1 0 104 212 A 108 "
+            + "108 0 1 0 320 212 Z M 336.5 285.5 L 449.6 398.7 L 398.7 449.6 L 285.5 336.5 Z M 150 195 L 274 195 L "
+            + "274 229 L 150 229 Z M 195 150 L 229 150 L 229 274 L 195 274 Z");
 
     static final Path ATTACK = TouchIcons.svg("M 275 20 C 310.3 69.6 328.6 133.6 330.7 193.5 C 315.2 143 289.1 88.4 250.8 48.8 C 291.1 128.3 302 22"
             + "1.1 288.7 304.8 C 276.5 229.1 248.2 145.3 196.4 77.7 C 226 148.6 233 227.5 221.2 299.5 C 212.4 247.7"

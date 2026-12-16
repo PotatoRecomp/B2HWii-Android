@@ -17,7 +17,8 @@ import android.view.WindowInsets;
 /**
  * The on-screen Classic Controller, laid out like the Classic Controller Pro: left stick and face
  * buttons on the outside under the thumbs, D-pad and right stick further in, the four shoulder
- * buttons along the top corners, -, the menu gear, Home and + at the bottom centre.
+ * buttons along the top corners, -, the menu gear, Home and + at the bottom centre, and the camera
+ * zoom right of +.
  *
  * <p>Every finger is tracked on its own and stays live wherever it slides:
  * <ul>
@@ -40,6 +41,8 @@ final class TouchControlsView extends View {
     private static final int NATIVE_MASK = 0x7FFF;
     /** The settings gear: never sent to the game, opens the in-game menu when lifted on it. */
     static final int MENU = 0x8000;
+    /** Camera zoom: never sent to the game either; steps Camera Distance when lifted on it. */
+    static final int ZOOM = 0x10000;
 
     private static final int MODE_BUTTONS = 1;  // the finger presses whatever button it is over
     private static final int MODE_PAD = 2;      // the finger steers the D-pad until lifted
@@ -65,6 +68,8 @@ final class TouchControlsView extends View {
         /** The sticks, -1..1 with +y up. */
         void onTouchSticks(float leftX, float leftY, float rightX, float rightY);
         void onMenu();
+        /** The zoom button was tapped: the next Camera Distance. */
+        void onZoom();
         /** A tap on the game while its menus are up (menu mode), as fractions of the view. */
         void onTap(float x, float y);
         /** A finger held on the game's menus (menu mode), as fractions of the view; held is false
@@ -117,6 +122,7 @@ final class TouchControlsView extends View {
 
     private final Button[] buttons;
     private int gearFinger = -1;  // the finger on the gear, or -1
+    private int zoomFinger = -1;  // the finger on the zoom button, or -1
     private final Stick leftStick = new Stick(), rightStick = new Stick();
     private float padX, padY, padR;
     private final SparseIntArray pointerModes = new SparseIntArray();  // pointer id -> MODE_*
@@ -135,7 +141,7 @@ final class TouchControlsView extends View {
     // The player's layout: element key -> {centre x / width, centre y / height, size multiplier}.
     // "face" (all four face buttons together) is only read from older layouts.
     static final String[] ELEMENTS = {"lstick", "rstick", "pad", "A", "B", "X", "Y", "L", "ZL", "R", "ZR",
-        "minus", "menu", "home", "plus"};
+        "minus", "menu", "home", "plus", "zoom"};
     private final java.util.HashMap<String, float[]> custom = new java.util.HashMap<>();
     private boolean editing;
     private String selected;
@@ -175,6 +181,7 @@ final class TouchControlsView extends View {
             new Button(MENU, "menu", TouchGlyphs.MENU, null, null, false, true, 1.3f),
             new Button(HOME, "home", TouchGlyphs.HOME, null, null, false, true, 1.25f),
             new Button(PLUS, "plus", TouchGlyphs.PLUS, null, "+", false, true, 1.25f),
+            new Button(ZOOM, "zoom", TouchGlyphs.ZOOM, null, null, false, true, 1.3f),
         };
     }
 
@@ -211,6 +218,10 @@ final class TouchControlsView extends View {
     private boolean touchCamera = false;
     private boolean invertCamera = true;
     void setInvertCamera(boolean on) { invertCamera = on; }
+    /** Drag Camera Sensitivity 0..3: how short a drag already turns the camera (the game turns it at one speed). */
+    private static final float[] CAMERA_GAINS = {0.6f, 1f, 1.6f, 2.5f};
+    private float cameraGain = 1f;
+    void setCameraSensitivity(int level) { cameraGain = CAMERA_GAINS[Math.max(0, Math.min(3, level))]; }
     /** Touch camera on: a drag on the empty right side turns the camera, and the right stick is hidden. */
     void setTouchCamera(boolean on) {
         touchCamera = on;
@@ -383,12 +394,13 @@ final class TouchControlsView extends View {
             place(ZR, rightEdge - 0.01f * u - 3 * shoulderR - shoulderGap, shoulderY, shoulderR);
         }
 
-        // -, the gear, Home and + in one row at the bottom centre.
+        // -, the gear, Home and + in one row at the bottom centre; the camera zoom one step right of +.
         final float centreY = 0.925f * u, centreR = 0.042f * u, centreGap = 0.125f * u;
         place(MINUS, w / 2f - 1.5f * centreGap, centreY, centreR);
         place(MENU, w / 2f - 0.5f * centreGap, centreY, centreR);
         place(HOME, w / 2f + 0.5f * centreGap, centreY, centreR);
         place(PLUS, w / 2f + 1.5f * centreGap, centreY, centreR);
+        place(ZOOM, w / 2f + 2.5f * centreGap, centreY, centreR);
 
         final float[] group = custom.get("face");
         if (group != null) transformFace(group[0] * w, group[1] * h, group[2], fx, fy);
@@ -458,6 +470,7 @@ final class TouchControlsView extends View {
             case "home": return HOME;
             case "plus": return PLUS;
             case "menu": return MENU;
+            case "zoom": return ZOOM;
             default: return 0;
         }
     }
@@ -492,6 +505,7 @@ final class TouchControlsView extends View {
             case "minus": return "−";
             case "plus": return "+";
             case "home": return "HOME";
+            case "zoom": return Tr.t("Camera zoom");
             default: return Tr.t("Menu");
         }
     }
@@ -677,6 +691,7 @@ final class TouchControlsView extends View {
         if (action == MotionEvent.ACTION_CANCEL) {
             endDrag(e.getX(), e.getY());
             gearFinger = -1;
+            zoomFinger = -1;
             release();
             return true;
         }
@@ -694,6 +709,22 @@ final class TouchControlsView extends View {
             gearFinger = -1;
             invalidate();
             if (button(MENU).hit(e.getX(i), e.getY(i)) && listener != null) listener.onMenu();
+            return true;
+        }
+        // The zoom button, while the controls show: its finger does nothing else either.
+        if ((action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) && zoomFinger < 0
+                && showsControls() && button(ZOOM).hit(e.getX(e.getActionIndex()), e.getY(e.getActionIndex()))) {
+            zoomFinger = e.getPointerId(e.getActionIndex());
+            if (haptics) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            invalidate();
+            return true;
+        }
+        if (zoomFinger >= 0 && e.getPointerId(e.getActionIndex()) == zoomFinger
+                && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP)) {
+            final int i = e.getActionIndex();
+            zoomFinger = -1;
+            invalidate();
+            if (button(ZOOM).hit(e.getX(i), e.getY(i)) && listener != null) listener.onZoom();
             return true;
         }
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
@@ -819,7 +850,7 @@ final class TouchControlsView extends View {
         final long dt = now - cameraLastTime;
         final float h = getHeight();
         if (dt <= 0 || h <= 0 || rightStick.finger >= 0) return;
-        final float scale = 1000f / (dt * h * CAMERA_FULL_SPEED);
+        final float scale = 1000f * cameraGain / (dt * h * CAMERA_FULL_SPEED);
         final float dx = invertCamera ? cameraLastX - x : x - cameraLastX;
         final float vx = camAxis(dx * scale);
         final float vy = camAxis((y - cameraLastY) * scale);
@@ -921,7 +952,7 @@ final class TouchControlsView extends View {
         if (!showsControls()) return 0;
         int bits = 0;
         for (Button b : buttons) {
-            if (b.bit != MENU && b.hit(x, y)) bits |= b.bit;
+            if (b.bit != MENU && b.bit != ZOOM && b.hit(x, y)) bits |= b.bit;
         }
         return bits;
     }
@@ -973,13 +1004,15 @@ final class TouchControlsView extends View {
     }
 
     private void drawButton(Canvas canvas, Button b) {
-        final boolean down = (held & b.bit) != 0 || (b.bit == MENU && gearFinger >= 0);
+        final boolean down = (held & b.bit) != 0 || (b.bit == MENU && gearFinger >= 0)
+                || (b.bit == ZOOM && zoomFinger >= 0);
         if (style != STYLE_CLASSIC) {
             icons.button(canvas, b.bit, b.glyph, b.caption, b.letter, b.x, b.y, b.r, down, b.hot, b.small);
         } else if (b.halfWidth > b.r * 1.01f) {
             icons.classicPill(canvas, b.bit, b.letter, b.caption, b.x, b.y, b.halfWidth, b.r, down, b.hot);
         } else if (b.small) {
-            icons.classicSystem(canvas, b.bit, b.letter, b.bit == MENU ? b.glyph : null, b.x, b.y, b.r, down);
+            icons.classicSystem(canvas, b.bit, b.letter, b.bit == MENU || b.bit == ZOOM ? b.glyph : null, b.x, b.y,
+                    b.r, down);
         } else {
             final int seal = b.bit == A ? 1 : b.bit == B ? 2 : b.bit == X ? 3 : b.bit == Y ? 4 : 0;
             icons.classic(canvas, b.bit, b.letter, b.caption, b.x, b.y, b.r, down, b.hot, seal);

@@ -200,15 +200,60 @@ final class AppSettings {
     int displayLines() { return Math.max(0, prefs.getInt("display_lines", 0)); }
     void setDisplayLines(int lines) { prefs.edit().putInt("display_lines", lines).commit(); }
 
-    /** Settings > Display > Camera Distance: how far the camera stays from what it looks at (cheats.cpp). */
-    static final float[] CAMERA_DISTANCES = {1f, 1.5f, 2f};
-    int cameraDistance() { return Math.max(0, Math.min(CAMERA_DISTANCES.length - 1, prefs.getInt("camera_distance", 0))); }
-    void setCameraDistance(int which) { prefs.edit().putInt("camera_distance", which).commit(); }
+    /**
+     * Settings > Controls > Camera > Camera Distance (also in Display), the touch zoom button and L3: how far the
+     * camera stays from what it looks at (cheats.cpp widens the view; the top-down camera pulls its eye back).
+     * Saved as "camera_distance_level"; 1.1's "camera_distance" counted 1x, 1.5x and 2x, before 1.25x came between.
+     */
+    static final float[] CAMERA_DISTANCES = {1f, 1.25f, 1.5f, 2f};
+    int cameraDistance() {
+        final int which = prefs.contains("camera_distance_level") ? prefs.getInt("camera_distance_level", 0)
+                : new int[] {0, 2, 3}[Math.max(0, Math.min(2, prefs.getInt("camera_distance", 0)))];
+        return Math.max(0, Math.min(CAMERA_DISTANCES.length - 1, which));
+    }
+    void setCameraDistance(int which) { prefs.edit().putInt("camera_distance_level", which).commit(); }
+    /** "Default", "1.25x", "1.5x", "2x". */
+    static String cameraDistanceLabel(int which) {
+        if (which <= 0) return Tr.t("Default");
+        final float v = CAMERA_DISTANCES[Math.min(which, CAMERA_DISTANCES.length - 1)];
+        return (v == Math.round(v) ? String.valueOf(Math.round(v)) : String.valueOf(v)) + "x";
+    }
     boolean disableFog() { return prefs.getBoolean("disable_fog", false); }
     void setDisableFog(boolean on) { prefs.edit().putBoolean("disable_fog", on).commit(); }
     boolean reduceEffects() { return prefs.getBoolean("reduce_effects", false); }
     void setReduceEffects(boolean on) { prefs.edit().putBoolean("reduce_effects", on).commit(); }
     float cameraDistanceFactor() { return CAMERA_DISTANCES[cameraDistance()]; }
+    /**
+     * Settings > Controls > Camera > Top-Down Camera (Experimental, runtime hle/basara_topcam.cpp): the battle camera
+     * from above, 0 off, 1 low, 2 medium, 3 high (TOP_CAMERA_LEVELS), TOP_CAMERA_CUSTOM after a slider. The view is
+     * topCameraAngle (degrees above the horizon) and topCameraDistance (metres from the character, 1 m = 10 battle
+     * units). SB3Utage's levels and ranges.
+     */
+    static final int[][] TOP_CAMERA_LEVELS = {{0, 0}, {45, 14}, {60, 18}, {75, 23}};
+    static final int TOP_CAMERA_CUSTOM = TOP_CAMERA_LEVELS.length;
+    static final int TOP_CAMERA_MIN_ANGLE = 30, TOP_CAMERA_MAX_ANGLE = 85, TOP_CAMERA_ANGLE_STEP = 5;
+    static final int TOP_CAMERA_MIN_DISTANCE = 6, TOP_CAMERA_MAX_DISTANCE = 30;
+    int topCamera() { return Math.max(0, Math.min(TOP_CAMERA_CUSTOM, prefs.getInt("top_camera", 0))); }
+    int topCameraAngle() {
+        return Math.max(TOP_CAMERA_MIN_ANGLE, Math.min(TOP_CAMERA_MAX_ANGLE, prefs.getInt("top_camera_angle", 60)));
+    }
+    int topCameraDistance() {
+        return Math.max(TOP_CAMERA_MIN_DISTANCE, Math.min(TOP_CAMERA_MAX_DISTANCE, prefs.getInt("top_camera_distance", 18)));
+    }
+    /** Off, or a level with its angle and distance. */
+    void setTopCamera(int which) {
+        final android.content.SharedPreferences.Editor edit = prefs.edit().putInt("top_camera", which);
+        if (which > 0 && which < TOP_CAMERA_LEVELS.length) {
+            edit.putInt("top_camera_angle", TOP_CAMERA_LEVELS[which][0])
+                    .putInt("top_camera_distance", TOP_CAMERA_LEVELS[which][1]);
+        }
+        edit.commit();
+    }
+    /** A slider moved: the view becomes Custom, and on if it was off. */
+    void setTopCameraView(int angle, int distance) {
+        prefs.edit().putInt("top_camera", TOP_CAMERA_CUSTOM).putInt("top_camera_angle", angle)
+                .putInt("top_camera_distance", distance).commit();
+    }
     int aspectMode() { return prefs.getInt("aspect_mode", ASPECT_FILL); }
     void setAspectMode(int mode) { prefs.edit().putInt("aspect_mode", mode).commit(); }
 
@@ -309,6 +354,9 @@ final class AppSettings {
     int touchColor() { return prefs.getInt("touch_color", TouchIcons.COLOR_BLUE); }
     void setTouchColor(int color) { prefs.edit().putInt("touch_color", color).commit(); }
     void setTouchCamera(boolean on) { prefs.edit().putBoolean("touch_camera", on).commit(); }
+    /** Drag Camera Sensitivity, 0 low .. 3 very high (TouchControlsView.setCameraSensitivity). */
+    int touchCameraSensitivity() { return Math.max(0, Math.min(3, prefs.getInt("touch_camera_sensitivity", 1))); }
+    void setTouchCameraSensitivity(int level) { prefs.edit().putInt("touch_camera_sensitivity", level).commit(); }
     /** Settings > Controls > Gamepad Buttons (GamepadButtons): "a=b,b=a,...", "" = the default layout. */
     String gamepadMap() { return prefs.getString("gamepad_map", ""); }
     void setGamepadMap(String map) { prefs.edit().putString("gamepad_map", map).commit(); }

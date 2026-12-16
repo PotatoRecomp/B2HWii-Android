@@ -39,8 +39,10 @@ public final class GameActivity extends SDLActivity
     static native void nativeApplyCheats(int money, int amount, int onceSeq, boolean infiniteHp,
             boolean infiniteBasara, boolean unlockAll);
 
-    /** Settings > Display > Camera Distance (1 = the game's camera). */
+    /** Settings > Controls > Camera > Camera Distance, the zoom button and L3 (1 = the game's camera). */
     static native void nativeSetCameraDistance(float distance);
+    /** Settings > Controls > Camera > Top-Down Camera: degrees above the horizon and metres; either 0 is off. */
+    static native void nativeSetTopCameraView(int angle, int metres);
     static native void nativeSetDisableFog(boolean disabled);
     static native void nativeSetReduceEffects(boolean on);
 
@@ -459,6 +461,14 @@ public final class GameActivity extends SDLActivity
             }
             return true;
         }
+        // L3 (the left stick's click; a Classic Controller has none): the camera zoom, unless the
+        // player gave it to a Classic button in Gamepad Buttons.
+        if (event.getKeyCode() == android.view.KeyEvent.KEYCODE_BUTTON_THUMBL
+                && !(settings.gamepadMap().isEmpty() ? GamepadButtons.DEFAULT : settings.gamepadMap())
+                        .contains("=leftstick")) {
+            if (event.getAction() == android.view.KeyEvent.ACTION_UP && !event.isCanceled()) onZoom();
+            return true;
+        }
         return super.dispatchKeyEvent(event);
     }
 
@@ -650,6 +660,7 @@ public final class GameActivity extends SDLActivity
         touch.setTouchCamera(settings.touchCamera());
         touch.setStyle(TouchControlsView.STYLE_MODERN);  // one look only, from PR #3
         touch.setInvertCamera(settings.invertCamera());
+        touch.setCameraSensitivity(settings.touchCameraSensitivity());
         if (layoutEditor != null && layoutEditor.isOpen()) return;  // the editor holds unsaved changes
         touch.setOpacity(settings.touchOpacity());
         touch.setFixedStick(settings.fixedStick());
@@ -668,6 +679,12 @@ public final class GameActivity extends SDLActivity
             nativeSetCameraDistance(settings.cameraDistanceFactor());
         } catch (UnsatisfiedLinkError e) {
             Log.e(TAG, "camera distance bridge missing from libmain.so", e);
+        }
+        final boolean topOn = settings.topCamera() != 0;
+        try {
+            nativeSetTopCameraView(topOn ? settings.topCameraAngle() : 0, topOn ? settings.topCameraDistance() : 0);
+        } catch (UnsatisfiedLinkError e) {
+            Log.e(TAG, "top-down camera bridge missing from libmain.so", e);
         }
         try {
             nativeSetDisableFog(settings.disableFog());
@@ -695,6 +712,26 @@ public final class GameActivity extends SDLActivity
         } catch (UnsatisfiedLinkError e) {
             Log.e(TAG, "live settings bridge missing from libmain.so", e);
         }
+    }
+
+    /** The touch zoom button and L3: the next Camera Distance, applied at once. */
+    @Override
+    public void onZoom() {
+        final int next = (settings.cameraDistance() + 1) % AppSettings.CAMERA_DISTANCES.length;
+        settings.setCameraDistance(next);
+        try {
+            AppFiles.writeConfig(this, settings);  // the next start begins where the button left it
+        } catch (Exception e) {
+            Log.e(TAG, "could not save the camera distance", e);
+        }
+        if (nativeReady) {
+            try {
+                nativeSetCameraDistance(settings.cameraDistanceFactor());
+            } catch (UnsatisfiedLinkError e) {
+                Log.e(TAG, "camera distance bridge missing from libmain.so", e);
+            }
+        }
+        // No notice: the camera moving says it, and a toast over the battle at each press gets in the way.
     }
 
     /** A change in the in-game settings: everything that applies while playing, at once. */

@@ -177,7 +177,18 @@ Fixed Left Stick	Stik Kiri Tetap
 On: the stick moves only when touched where it is drawn. Off: a thumb anywhere on the empty left side grabs it.	Nyala: stik hanya bergerak bila disentuh di tempat gambarnya. Mati: ibu jari di mana saja di sisi kiri yang kosong langsung memegangnya.
 Vibration	Getar
 A short buzz when a touch button is pressed.	Getar singkat saat tombol sentuh ditekan.
-Touch camera	Kamera sentuh
+Camera	Kamera
+Drag to Turn Camera	Geser Layar untuk Kamera
+Drag Camera Sensitivity	Sensitivitas Geser Kamera
+Camera zoom	Zoom kamera
+Top-Down Camera (Experimental)	Kamera Atas (Eksperimental)
+Battles seen from above, as in Diablo: your character in the middle, the view turning with the game's camera. Low, Medium and High set how steep and far; Angle and Distance below set your own. Cutscenes keep their own camera. Roofs, gates and walls between the camera and your character are cut away. Off in LAN play.	Battle dilihat dari atas, seperti Diablo: karaktermu di tengah, pandangan ikut berputar dengan kamera game. Low, Medium, dan Tinggi mengatur seberapa curam dan jauh; Sudut dan Jarak di bawah untuk atur sendiri. Cutscene tetap memakai kameranya sendiri. Atap, gerbang, dan tembok di antara kamera dan karaktermu dipotong agar tidak menghalangi. Mati saat main LAN.
+Low	Low
+Medium	Medium
+High	Tinggi
+Custom	Custom
+Angle	Sudut
+Distance	Jarak
 Invert Camera	Balik Kamera
 On: the scene follows the finger (drag right, the view turns left). Off: drag right, the view turns right.	On: pemandangan ikut jari (geser kanan, pandangan berputar ke kiri). Off: geser kanan, pandangan berputar ke kanan.
 Drag on the empty right side of the screen to turn the camera. The right stick is hidden while this is on.	Seret di sisi kanan layar yang kosong untuk memutar kamera. Stik kanan disembunyikan selama ini aktif.
@@ -713,7 +724,7 @@ Adreno 5xx phones on Android 10 (for example Redmi Note 7) run the game on OpenG
 Auto uses Dawn, and the Vulkan renderer only for a GPU driver Dawn cannot use (like malisx2 on Mali). Vulkan always tries the Vulkan renderer first: lighter, made for older phones. OpenGL ES runs Dawn on OpenGL ES, for phones whose Vulkan driver shows a black screen or closes the game.	Auto memakai Dawn, dan renderer Vulkan hanya untuk driver GPU yang tidak bisa dipakai Dawn (seperti malisx2 di Mali). Vulkan selalu mencoba renderer Vulkan dulu: lebih ringan, dibuat untuk HP lama. OpenGL ES menjalankan Dawn di OpenGL ES, untuk HP yang driver Vulkan-nya membuat layar hitam atau menutup game.
 Graphics > Renderer has a third choice, OpenGL ES, for phones whose Vulkan driver shows a black screen or closes the game.	Grafis > Renderer punya pilihan ketiga, OpenGL ES, untuk HP yang driver Vulkan-nya membuat layar hitam atau menutup game.
 Camera Distance	Jarak Kamera
-How far the camera stays from your character in battle. Farther shows more of the field. Off in LAN play.	Seberapa jauh kamera dari karaktermu saat bertempur. Makin jauh, makin luas medan yang terlihat. Mati saat main LAN.
+How far the camera stays from your character in battle. Farther shows more of the field. Off in LAN play. The zoom button right of + and L3 on a gamepad step through these too.	Seberapa jauh kamera dari karaktermu saat bertempur. Makin jauh, makin luas medan yang terlihat. Mati saat main LAN. Tombol zoom di kanan + dan L3 di gamepad juga mengganti pilihan ini.
 Default	Bawaan
 Real widescreen: 16:9 and Fill Screen now show more of the battlefield to the sides instead of stretching the 4:3 picture, so characters keep their shape. Health bars and names above characters stay on them, and screen effects line up.	Layar lebar sungguhan: 16:9 dan Penuhi Layar kini menampilkan medan perang lebih luas ke samping, bukan menarik gambar 4:3, jadi karakter tetap proporsional. Bar HP dan nama di atas karakter tetap menempel, dan efek layar tetap pas.
 New Camera Distance (Settings > Display): pull the battle camera back to 1.5x or 2x to see more of the field. Cutscenes and stage intros keep the normal camera, and it is off in LAN play.	Baru: Jarak Kamera (Pengaturan > Tampilan): tarik kamera pertempuran ke 1.5x atau 2x supaya medan lebih luas terlihat. Cutscene dan intro stage tetap memakai kamera normal, dan fitur ini mati saat main LAN.

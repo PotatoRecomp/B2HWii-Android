@@ -171,8 +171,8 @@ Touch Control Opacity	Opasitas Kontrol Sentuh
 How solid the controls look over the game.	Seberapa pekat kontrol terlihat di atas game.
 How solid the controls look over the game. At 0% they are invisible but still work.	Seberapa pekat kontrol terlihat di atas game. Di 0% kontrol tidak terlihat tapi tetap berfungsi.
 Touch Control Layout	Tata Letak Kontrol Sentuh
-Move and resize the controls while playing: Back > Edit Controls Layout.	Pindah dan ubah ukuran kontrol saat main: Kembali > Edit Controls Layout.
-Arranged by you. Change it while playing: Back > Edit Controls Layout.	Diatur olehmu. Ubah saat main: Kembali > Edit Controls Layout.
+Move and resize the controls while playing: Back > Edit Controls Layout.	Pindah dan ubah ukuran kontrol saat main: Kembali > Tata Letak Kontrol.
+Arranged by you. Change it while playing: Back > Edit Controls Layout.	Diatur olehmu. Ubah saat main: Kembali > Tata Letak Kontrol.
 Reset	Reset
 Fixed Left Stick	Stik Kiri Tetap
 On: the stick moves only when touched where it is drawn. Off: a thumb anywhere on the empty left side grabs it.	Nyala: stik hanya bergerak bila disentuh di tempat gambarnya. Mati: ibu jari di mana saja di sisi kiri yang kosong langsung memegangnya.
@@ -781,7 +781,7 @@ Cheats change your save: back it up first (Save Data). Off in LAN play.	Cheat me
 RBSJ08, changed	RBSJ08, diubah
 Type	Jenis
 Name	Nama
-Resume	Lanjut
+Resume	Lanjutkan
 No save yet	Belum ada save
 Nothing to undo	Tidak ada yang dibatalkan
 Mods	Mod
@@ -1131,3 +1131,12 @@ Manage Patches	Kelola Patch
 Install, update or remove patches on the start screen.	Pasang, update, atau hapus patch di layar awal.
 Go to the patch list?	Buka daftar patch?
 The game closes without saving; start it again from the start screen.	Game ditutup tanpa menyimpan; mulai lagi dari layar awal.
+# The in-game menu: pause screen and settings (PauseMenu, after the 2026-12 mockups)
+Paused	Dijeda
+Select	Pilih
+Switch panel	Pindah panel
+Edit Controls Layout	Tata Letak Kontrol
+Restart Game	Mulai Ulang Game
+Quick Settings	Atur Cepat
+Applies at once	Langsung berlaku
+Restart Now	Mulai Ulang Sekarang

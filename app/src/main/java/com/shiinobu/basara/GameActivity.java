@@ -292,7 +292,7 @@ public final class GameActivity extends SDLActivity
     }
 
     /** The touch layout editor, over the paused game (it carries on when the editor closes). */
-    private void startLayoutEdit() {
+    void startLayoutEdit() {
         touch.release();
         menuOpen = true;
         setMenuPause(true);
@@ -423,6 +423,7 @@ public final class GameActivity extends SDLActivity
         final android.content.Context app = getApplicationContext();
         new Thread(() -> SaveData.autoBackup(app), "save-copy").start();
         menuPoll.removeCallbacks(pollMenu);
+        menuPoll.removeCallbacks(startHeld);  // Start held as the app left: no menu over the home screen
         if (motion != null) motion.stop();
         if (touch != null) touch.release();
         super.onPause();
@@ -452,14 +453,44 @@ public final class GameActivity extends SDLActivity
         onMenu();
     }
 
+    /** How long Start is held to open the menu. */
+    private static final long START_HOLD_MS = 600;
+    /** The press of Start being held (a copy: the system reuses its events). */
+    private android.view.KeyEvent startPress;
+
+    /**
+     * Start held: the game is let go of the Classic + it has held since the press, then the menu opens.
+     * (The menu's window taking the focus makes Android cancel the key for this one as well; the release
+     * here does not wait on that.)
+     */
+    private final Runnable startHeld = () -> {
+        if (menuOpen || isFinishing() || startPress == null) return;
+        super.dispatchKeyEvent(android.view.KeyEvent.changeAction(startPress, android.view.KeyEvent.ACTION_UP));
+        startPress = null;
+        openMenu(true);
+    };
+
     /** SDL takes the Back key as keyboard input before onBackPressed: the Back menu gets it first. */
     @Override
     public boolean dispatchKeyEvent(android.view.KeyEvent event) {
         if (event.getKeyCode() == android.view.KeyEvent.KEYCODE_BACK) {
             if (event.getAction() == android.view.KeyEvent.ACTION_UP && !event.isCanceled()) {
-                onMenu();
+                openMenu(PauseMenu.fromPad(event));
             }
             return true;
+        }
+        // Start held for a moment opens the menu too: a gamepad without a Back key had no way in but the
+        // touch gear. The press still reaches the game as the Classic + (its own pause), so a short press
+        // is exactly what it was.
+        if (event.getKeyCode() == android.view.KeyEvent.KEYCODE_BUTTON_START) {
+            if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                startPress = new android.view.KeyEvent(event);
+                menuPoll.removeCallbacks(startHeld);
+                menuPoll.postDelayed(startHeld, START_HOLD_MS);
+            } else if (event.getAction() == android.view.KeyEvent.ACTION_UP) {
+                startPress = null;
+                menuPoll.removeCallbacks(startHeld);
+            }
         }
         // L3 (the left stick's click; a Classic Controller has none): the camera zoom, unless the
         // player gave it to a Classic button in Gamepad Buttons.
@@ -483,7 +514,7 @@ public final class GameActivity extends SDLActivity
     }
 
     /** "Restart": the game starts again in a fresh process, so settings read at start apply. */
-    private void confirmRestart(Runnable cancelled) {
+    void confirmRestart(Runnable cancelled) {
         // What Restart will change: the restart-only settings set since the game started.
         final StringBuilder text = new StringBuilder(Tr.t("Restart the game? Progress since your last save is lost."));
         final java.util.Map<String, String> pending = SettingsMenu.pendingRestarts();
@@ -501,7 +532,7 @@ public final class GameActivity extends SDLActivity
     }
 
     /** "Quit": asked first, like Restart, since progress since the last save goes. */
-    private void confirmQuit() {
+    void confirmQuit() {
         new Sheet(this, Tr.t("Quit"), Tr.t("Quit the game? Progress since your last save is lost."))
                 .action(Tr.t("Quit"), null, true, false, this::quitApp)
                 .action(Tr.t("Cancel"), null, false, false, null)
@@ -514,7 +545,7 @@ public final class GameActivity extends SDLActivity
     }
 
     /** Settings > System in the game: the game file, updates and the report tools. */
-    private void systemRows(SettingsMenu rows) {
+    void systemRows(SettingsMenu rows) {
         final boolean changed = AppFiles.discDifferences(this) != null;
         rows.valueRow(Tr.t("Game File"), changed ? Tr.t("RBSJ08, changed") : "RBSJ08", Tr.t("Change"), () ->
                 new Sheet(this, Tr.t("Choose another game file?"), Tr.t("The game closes without saving; it "
@@ -587,7 +618,7 @@ public final class GameActivity extends SDLActivity
     }
 
     /** "Leave LAN Game": keep the host's progress, then start the game again on its own. */
-    private void leaveSession() {
+    void leaveSession() {
         nativePrepareToLeave();
         restartForSession();  // with the session file gone, the next start is an ordinary one
     }
@@ -747,7 +778,7 @@ public final class GameActivity extends SDLActivity
     }
 
     /** A change in the in-game settings: everything that applies while playing, at once. */
-    private void applyLiveSettings() {
+    void applyLiveSettings() {
         settings = new AppSettings(this);
         applyNativeSettings();
         applyDisplayResolution();
@@ -759,18 +790,24 @@ public final class GameActivity extends SDLActivity
         }
     }
 
-    private void hideSystemBars() {
+    void hideSystemBars() {
         SystemBars.hide(getWindow());
     }
 
     // --- menu ----------------------------------------------------------------------------------
 
-    /**
-     * The in-game menu, from the phone's Back gesture or the gear on the touch controls: the game
-     * pauses while it is open.
-     */
+    /** The gear on the touch controls (and the phone's Back, through onBackPressed). */
     @Override
     public void onMenu() {
+        openMenu(false);
+    }
+
+    /**
+     * The in-game menu (PauseMenu), from the phone's Back gesture, the gear on the touch controls or a
+     * gamepad (its Back, or Start held): the game pauses while it is open. `byPad`: the gold focus ring
+     * starts on Resume.
+     */
+    private void openMenu(boolean byPad) {
         if (layoutEditor != null && layoutEditor.isOpen()) {
             layoutEditor.save();  // Back while editing: keep what was arranged
             return;
@@ -780,208 +817,11 @@ public final class GameActivity extends SDLActivity
         // The game stands still while the menu is open (no backup save: it isn't leaving the screen).
         menuOpen = true;
         setMenuPause(true);
-        new PauseMenu(inSession).show();
+        new PauseMenu(this, inSession, byPad).show();
     }
 
-    /**
-     * The in-game menu, as an ImGui window over the dimmed game (the look hikki made for DefJam): a
-     * title bar, the sections as a row of tabs, their settings, and the actions in the footer. What the
-     * game can change while playing applies at once; settings read only at start carry a "*".
-     */
-    private final class PauseMenu {
-        private final android.app.Dialog dialog;
-        private final android.widget.LinearLayout tabs;
-        private final android.widget.ScrollView rowsScroll;
-        private final SettingsMenu menu;
-        private final int[] sections = SettingsMenu.gameSections();
-        private android.widget.TextView note;
-        private android.widget.TextView restartButton;
-        private android.graphics.drawable.Drawable restartLook;
-        private android.content.res.ColorStateList restartText;
-
-        /** The footer note, or the settings waiting for Restart, with Restart lit in amber. */
-        private void showPending() {
-            if (note == null || restartButton == null) return;
-            final java.util.Map<String, String> pending = SettingsMenu.pendingRestarts();
-            if (pending.isEmpty()) {
-                note.setText(Tr.t("Changes are saved as you make them. ⟳ Restart = applies after Restart."));
-                note.setTextColor(Ui.MUTED);
-                note.setBackground(null);
-                note.setPadding(0, 0, 0, 0);
-                restartButton.setBackground(restartLook);
-                restartButton.setTextColor(restartText);
-                return;
-            }
-            note.setText("⟳ " + (pending.size() == 1 ? Tr.t("1 change waiting for Restart")
-                    : pending.size() + Tr.t(" changes waiting for Restart")));
-            note.setTextColor(Ui.PENDING);
-            note.setBackground(Ui.box(GameActivity.this, Ui.PENDING_BG, Ui.PENDING, 0));
-            note.setPadding(dp(6), dp(2), dp(6), dp(2));
-            restartButton.setBackground(Ui.box(GameActivity.this, Ui.PENDING, Ui.PENDING, 0));
-            restartButton.setTextColor(0xFF1B1300);
-        }
-
-        PauseMenu(boolean inSession) {
-            final GameActivity a = GameActivity.this;
-            final android.widget.LinearLayout window = new android.widget.LinearLayout(a);
-            window.setOrientation(android.widget.LinearLayout.VERTICAL);
-            window.setBackground(Ui.box(a, Ui.WINDOW, Ui.BORDER, 0));
-            window.setPadding(1, 1, 1, 1);
-            window.addView(Ui.titleBar(a, Tr.t("Settings"),
-                    "port by xu@shiinobu · designed by hikki@datfooldive"), Ui.matchWidth(0));
-
-            final android.widget.LinearLayout root = new android.widget.LinearLayout(a);
-            root.setOrientation(android.widget.LinearLayout.VERTICAL);
-            root.setPadding(dp(10), dp(6), dp(10), dp(8));
-            window.addView(root, new android.widget.LinearLayout.LayoutParams(
-                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-
-            tabs = new android.widget.LinearLayout(a);
-            root.addView(tabs, Ui.matchWidth(0));
-            root.addView(Ui.line(a));
-
-            final android.widget.LinearLayout rows = new android.widget.LinearLayout(a);
-            rows.setOrientation(android.widget.LinearLayout.VERTICAL);
-            rowsScroll = new android.widget.ScrollView(a);
-            // ImGui's scrollbar beside the rows, not over their buttons.
-            rowsScroll.setScrollbarFadingEnabled(false);
-            rowsScroll.setScrollBarStyle(android.view.View.SCROLLBARS_OUTSIDE_OVERLAY);
-            rowsScroll.setPadding(0, 0, dp(8), 0);
-            rowsScroll.addView(rows);
-            root.addView(rowsScroll, new android.widget.LinearLayout.LayoutParams(
-                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-            root.addView(Ui.line(a));
-
-            // The footer: what the "⟳ Restart" tag means, or (once one changed) the settings that wait
-            // for Restart in amber; then the actions with Resume last (the bright one).
-            final android.widget.LinearLayout footer = new android.widget.LinearLayout(a);
-            footer.setGravity(android.view.Gravity.CENTER_VERTICAL);
-            note = Ui.text(a, "", 11, Ui.MUTED);
-            note.setMaxLines(2);
-            note.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            footer.addView(note, new android.widget.LinearLayout.LayoutParams(0,
-                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-            footer.addView(action(Tr.t("Layout"), false, v -> {
-                close();
-                startLayoutEdit();
-            }), actionParams());
-            restartButton = action(Tr.t("Restart"), false, v -> confirmRestart(null));
-            restartLook = restartButton.getBackground();
-            restartText = restartButton.getTextColors();
-            footer.addView(restartButton, actionParams());
-            if (inSession) {
-                footer.addView(action(Tr.t("Leave LAN"), false, v -> {
-                    close();
-                    leaveSession();
-                }), actionParams());
-            }
-            footer.addView(action(Tr.t("Quit"), false, v -> confirmQuit()), actionParams());
-            footer.addView(action(Tr.t("Resume"), true, v -> close()), actionParams());
-            root.addView(footer, Ui.matchWidth(dp(2)));
-
-            menu = new SettingsMenu(a, rows, true, GameActivity.this::applyLiveSettings);
-            menu.pendingChanged = this::showPending;
-            showPending();
-            menu.systemRows = GameActivity.this::systemRows;
-            // A new language: the window is made again around the same tab (the game stays paused).
-            menu.languageChanged = () -> tabs.post(() -> {
-                final int open = menu.section();
-                PauseMenu.this.dialog.dismiss();
-                final PauseMenu again = new PauseMenu(inSession);
-                again.select(open);
-                again.show();
-            });
-
-            // The game shows dimmed around the window, as DefJam's panel (most of the screen's height).
-            final android.widget.FrameLayout backdrop = new android.widget.FrameLayout(a);
-            backdrop.setBackgroundColor(android.graphics.Color.argb(166, 0, 0, 0));
-            final android.util.DisplayMetrics screen = getResources().getDisplayMetrics();
-            final int width = Math.min(dp(800), Math.round(screen.widthPixels * 0.84f));  // wide enough for eight tabs at full size
-            final int height = Math.round(screen.heightPixels * 0.9f);
-            backdrop.addView(window, new android.widget.FrameLayout.LayoutParams(width, height,
-                    android.view.Gravity.CENTER));
-            backdrop.setOnClickListener(v -> close());  // a tap beside the window resumes, as DefJam's
-            window.setClickable(true);
-
-            dialog = new android.app.Dialog(a, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen);
-            dialog.setContentView(backdrop);
-            final android.view.Window w = dialog.getWindow();
-            if (w != null) {
-                w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
-                w.setLayout(android.view.WindowManager.LayoutParams.MATCH_PARENT,
-                        android.view.WindowManager.LayoutParams.MATCH_PARENT);
-            }
-            dialog.setOnShowListener(d -> SystemBars.hide(w));
-            dialog.setOnCancelListener(d -> resumeFromMenu());
-            dialog.setOnDismissListener(d -> hideSystemBars());
-            select(SettingsMenu.DISPLAY);
-        }
-
-        void show() { dialog.show(); }
-
-        private void close() {
-            dialog.dismiss();
-            resumeFromMenu();
-        }
-
-        /** A footer button: ImGui's, the primary one (Resume) in the brighter blue. */
-        private android.widget.TextView action(String label, boolean primary, android.view.View.OnClickListener onClick) {
-            final android.widget.TextView button = Ui.chip(GameActivity.this,
-                    label.toUpperCase(java.util.Locale.ROOT), primary, true, onClick);
-            button.setPadding(dp(8), 0, dp(8), 0);
-            button.setMinWidth(dp(78));
-            button.setContentDescription(label);
-            return button;
-        }
-
-        private android.widget.LinearLayout.LayoutParams actionParams() {
-            // At least 78 dp, wider when the label needs it ("MULAI ULANG"): the note beside them shrinks.
-            final android.widget.LinearLayout.LayoutParams params = new android.widget.LinearLayout.LayoutParams(
-                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, dp(30));
-            params.leftMargin = dp(4);
-            return params;
-        }
-
-        /** The tabs, ImGui buttons sharing the width: the open one in the brighter blue. */
-        private void select(int section) {
-            menu.show(section);
-            rowsScroll.scrollTo(0, 0);
-            tabs.removeAllViews();
-            for (int id : sections) {
-                final android.widget.TextView tab = Ui.chip(GameActivity.this,
-                        SettingsMenu.name(id).toUpperCase(java.util.Locale.ROOT), id == section,
-                        !SettingsMenu.disabled(id), v -> select(id));
-                tab.setPadding(dp(2), 0, dp(2), 0);
-                // 11 sp, smaller once laid out when the name is wider than its tab (eight tabs share a row).
-                tab.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11);
-                tab.post(() -> {
-                    final float room = tab.getWidth() - tab.getPaddingLeft() - tab.getPaddingRight();
-                    float sp = 11;
-                    while (sp > 7 && tab.getPaint().measureText(tab.getText().toString()) > room) {
-                        sp -= 0.5f;
-                        tab.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, sp);
-                    }
-                });
-                final android.widget.LinearLayout.LayoutParams params = new android.widget.LinearLayout.LayoutParams(
-                        0, dp(28), 1f);
-                if (tabs.getChildCount() > 0) params.leftMargin = dp(2);
-                tabs.addView(tab, params);
-            }
-        }
-    }
-
-    private void resumeFromMenu() {
+    void resumeFromMenu() {
         menuOpen = false;
         setMenuPause(false);
-    }
-
-    private android.view.View line() {
-        final android.view.View view = new android.view.View(this);
-        view.setBackgroundColor(Ui.BORDER);
-        return view;
-    }
-
-    private int dp(int value) {
-        return Ui.dp(this, value);
     }
 }

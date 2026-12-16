@@ -1,0 +1,592 @@
+package com.shiinobu.basara;
+
+import android.app.Dialog;
+import android.content.Context;
+import android.graphics.Color;
+import android.graphics.Insets;
+import android.graphics.drawable.ColorDrawable;
+import android.view.Gravity;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+/**
+ * The in-game menu over the paused game, after Pause.dc.html and Settings.dc.html (the mockups the owner
+ * approved on 2026-12-15), in the launcher's look (Look) and laid out for a landscape screen:
+ * - the pause screen: Resume, Settings, the touch layout editor, Restart and Quit down the left, and
+ *   Quick Settings beside them;
+ * - the settings screen: the categories down the left, the open one's rows on the right, drawn by the
+ *   same SettingsMenu as the launcher's Settings page.
+ * Touch and a gamepad both reach everything: the D-pad moves a gold focus ring, A picks, B goes back
+ * (settings, then the game), L1 / R1 switch the panel (pause) or the category (settings) and Start closes
+ * the menu. What the game can change while playing applies at once; settings read at start carry a
+ * RESTART tag, and Restart counts them while any waits.
+ */
+final class PauseMenu {
+    /** The game behind the pause screen: the mockup's ink at 80%. The settings screen is near solid, to read. */
+    private static final int DIM = 0xCC0B0908, DIM_SETTINGS = 0xF20B0908;
+    /** The widest the pause screen grows: a tablet keeps a phone's proportions, centred. */
+    private static final int MAX_WIDTH_DP = 940;
+
+    private final GameActivity game;
+    private final boolean inSession;
+    /** A short screen (720 lines at 2x, or a large display size): tighter margins and buttons. */
+    private final boolean compact;
+    /** A gamepad is connected: its buttons are named in the corners. */
+    private final boolean pad;
+    private final Dialog dialog;
+    private final FrameLayout root;
+    private final View pauseView, settingsView;
+    private final LinearLayout quickRows, rows;
+    private final SettingsMenu quick, menu;
+    private final int[] sections = SettingsMenu.gameSections();
+    private LinearLayout tabs;
+    private ScrollView tabScroll, rowsScroll;
+    private TextView title, about, note, restartCount;
+    private View resume, settingsButton, restartButton, restartNow, chosenTab;
+    /** Start went down while the menu was open (see onKey). */
+    private boolean startDown;
+
+    /** `ring`: opened from a gamepad, so the gold focus ring starts on Resume. */
+    PauseMenu(GameActivity game, boolean inSession, boolean ring) {
+        this.game = game;
+        this.inSession = inSession;
+        final android.util.DisplayMetrics screen = game.getResources().getDisplayMetrics();
+        final int widthDp = Math.round(screen.widthPixels / screen.density);
+        compact = screen.heightPixels / screen.density < 380;
+        pad = Look.controllerConnected();
+
+        quickRows = new LinearLayout(game);
+        quickRows.setOrientation(LinearLayout.VERTICAL);
+        quick = new SettingsMenu(game, quickRows, true, game::applyLiveSettings);
+        rows = new LinearLayout(game);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        menu = new SettingsMenu(game, rows, true, game::applyLiveSettings);
+        menu.systemRows = game::systemRows;
+
+        root = new FrameLayout(game);
+        // Clear of a camera cutout on either short edge, and of bars a swipe brings in; the dim itself
+        // reaches every edge (the window covers the cutout, below).
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            final Insets room = SystemBars.bars(insets, true);
+            v.setPadding(room.left, room.top, room.right, room.bottom);
+            return SystemBars.consumed(insets);
+        });
+        pauseView = pauseScreen(widthDp);
+        root.addView(pauseView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        settingsView = settingsScreen(widthDp);
+        root.addView(settingsView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        menu.pendingChanged = this::showPending;
+        quick.pendingChanged = this::showPending;
+
+        dialog = new Dialog(game, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen);
+        dialog.setContentView(root);
+        final Window w = dialog.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+            final WindowManager.LayoutParams attrs = w.getAttributes();
+            attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            w.setAttributes(attrs);
+        }
+        dialog.setOnShowListener(d -> SystemBars.hide(w));
+        dialog.setOnCancelListener(d -> game.resumeFromMenu());
+        dialog.setOnDismissListener(d -> game.hideSystemBars());
+        dialog.setOnKeyListener((d, keyCode, event) -> onKey(keyCode, event));
+        // A new language: the menu is made again around the same category (the game stays paused).
+        menu.languageChanged = () -> root.post(() -> {
+            final int open = menu.section();
+            final boolean focused = !root.isInTouchMode();
+            dialog.dismiss();
+            final PauseMenu again = new PauseMenu(game, inSession, focused);
+            again.openSettings(open, focused);
+            again.show();
+        });
+        showPause(resume, ring);
+    }
+
+    void show() {
+        dialog.show();
+    }
+
+    private void close() {
+        dialog.dismiss();
+        game.resumeFromMenu();
+    }
+
+    // --- the pause screen ------------------------------------------------------------------------
+
+    /** Pause.dc.html: the title, the actions down the left, Quick Settings beside them. */
+    private View pauseScreen(int widthDp) {
+        final GameActivity a = game;
+        final int side = compact ? 20 : 32;
+        final Column page = new Column(a, dp(MAX_WIDTH_DP));
+        page.setPadding(dp(side), dp(compact ? 12 : 28), dp(side), dp(compact ? 12 : 28));
+
+        final LinearLayout header = new LinearLayout(a);
+        header.setGravity(Gravity.BOTTOM);
+        final LinearLayout names = new LinearLayout(a);
+        names.setOrientation(LinearLayout.VERTICAL);
+        final TextView mark = Look.kanji(a, "一時停止", 12, Look.GOLD, false);
+        mark.setLetterSpacing(0.3f);
+        names.addView(mark);
+        names.addView(Look.heading(a, Tr.t("Paused"), compact ? 22 : 26));
+        header.addView(names, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (pad) {
+            header.addView(hints(new String[] {"A", Tr.t("Select")}, new String[] {"B", Tr.t("Resume")},
+                    new String[] {"L / R", Tr.t("Switch panel")}));
+        }
+        page.addView(header, Ui.matchWidth(0));
+
+        final LinearLayout body = new LinearLayout(a);
+        final LinearLayout.LayoutParams bodyParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        bodyParams.topMargin = dp(compact ? 10 : 16);
+        page.addView(body, bodyParams);
+
+        final LinearLayout actions = new LinearLayout(a);
+        actions.setOrientation(LinearLayout.VERTICAL);
+        resume = action(Look.Glyph.PLAY, Look.GOLD_LIGHT, true, Tr.t("Resume"), "再開", v -> close());
+        addAction(actions, resume);
+        settingsButton = action(Look.Glyph.SLIDERS, Look.GOLD, false, Tr.t("Settings"), null,
+                v -> openSettings(menu.section(), false));
+        addAction(actions, settingsButton);
+        addAction(actions, action(Look.Glyph.MOVE, Look.GOLD, false, Tr.t("Edit Controls Layout"), null, v -> {
+            dialog.dismiss();
+            game.startLayoutEdit();  // the editor keeps the game paused, and resumes it when it closes
+        }));
+        final LinearLayout restart = action(Look.Glyph.RESTART, Look.GOLD, false, Tr.t("Restart Game"), null,
+                v -> game.confirmRestart(null));
+        // How many settings wait for it, in gold (showPending).
+        restartCount = Look.badge(a, "", 0xFF1B1300, Look.GOLD, Look.GOLD);
+        final LinearLayout.LayoutParams countParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        countParams.leftMargin = dp(8);
+        restart.addView(restartCount, countParams);
+        restartButton = restart;
+        addAction(actions, restart);
+        if (inSession) {
+            addAction(actions, action(Look.Glyph.EXIT, Look.GOLD, false, Tr.t("Leave LAN"), null, v -> {
+                close();
+                game.leaveSession();
+            }));
+        }
+        addAction(actions, action(Look.Glyph.POWER, Look.ERROR, false, Tr.t("Quit Game"), null,
+                v -> game.confirmQuit()));
+        // A short screen, a large font or a LAN game's extra button: the column scrolls rather than cuts.
+        final ScrollView actionScroll = new ScrollView(a);
+        actionScroll.setVerticalScrollBarEnabled(false);
+        actionScroll.addView(actions);
+        final int contentDp = Math.min(widthDp, MAX_WIDTH_DP) - 2 * side;
+        final int actionsDp = Math.max(220, Math.min(300, Math.round(contentDp * 0.36f)));
+        body.addView(actionScroll, new LinearLayout.LayoutParams(dp(actionsDp), ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final LinearLayout panel = new LinearLayout(a);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(Look.box(a, 0xEB16110F, Look.BORDER));
+        final int inner = compact ? 14 : 20;
+        panel.setPadding(dp(inner), dp(compact ? 8 : 14), dp(inner), dp(compact ? 6 : 10));
+        final LinearLayout panelHead = new LinearLayout(a);
+        panelHead.setGravity(Gravity.CENTER_VERTICAL);
+        panelHead.addView(Look.bold(a, Tr.t("Quick Settings"), 15, Look.WASHI),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        panelHead.addView(Look.text(a, Tr.t("Applies at once"), 12, Look.MUTED));
+        panel.addView(panelHead, Ui.matchWidth(0));
+        final ScrollView quickScroll = scroller();
+        quickScroll.addView(quickRows);
+        panel.addView(quickScroll, flushParams(dp(4)));
+        final LinearLayout.LayoutParams panelParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        panelParams.leftMargin = dp(compact ? 20 : 28);
+        body.addView(panel, panelParams);
+        return page;
+    }
+
+    /**
+     * One of the pause screen's actions: a line icon, the label, and Resume's kanji; Resume, the one to
+     * press, on crimson with a gold edge (its triangle filled).
+     */
+    private LinearLayout action(String glyph, int glyphColor, boolean primary, String label, String kanji,
+                                View.OnClickListener click) {
+        final LinearLayout button = new LinearLayout(game);
+        button.setGravity(Gravity.CENTER_VERTICAL);
+        final int side = compact ? 12 : 16;
+        button.setPadding(dp(side), dp(4), dp(side), dp(4));
+        button.setMinimumHeight(dp(compact ? 40 : 44));
+        button.setBackground(Look.touch(game, primary ? Look.CRIMSON : Look.PANEL, primary ? Look.GOLD : Look.BORDER));
+        final Look.Glyph icon = new Look.Glyph(game, glyph, glyphColor, 1.75f);
+        if (primary) icon.filled();
+        button.addView(icon, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        final TextView name = primary ? Look.bold(game, label, 15, Look.WASHI) : Look.text(game, label, 15, Look.WASHI);
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        final LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        nameParams.leftMargin = dp(12);
+        button.addView(name, nameParams);
+        if (kanji != null) button.addView(Look.kanji(game, kanji, 13, Look.GOLD_LIGHT, false));
+        button.setContentDescription(label);
+        return Look.focusable(button, click);
+    }
+
+    private void addAction(LinearLayout actions, View action) {
+        actions.addView(action, Ui.matchWidth(actions.getChildCount() == 0 ? 0 : dp(compact ? 5 : 6)));
+    }
+
+    /** The pause screen, with `focus` taking the gamepad's ring (`ring`: also out of touch mode). */
+    private void showPause(View focus, boolean ring) {
+        settingsView.setVisibility(View.GONE);
+        pauseView.setVisibility(View.VISIBLE);
+        root.setBackgroundColor(DIM);
+        quick.show(SettingsMenu.QUICK);  // drawn again: the settings screen may have changed its values
+        focus(focus, ring);
+    }
+
+    /** L1 / R1 on the pause screen: from the actions to Quick Settings and back. */
+    private void switchPanel() {
+        final View focused = root.findFocus();
+        // From touch: the window leaves touch mode, so the ring shows on the first quick row.
+        if ((focused == null || !inside(focused, quickRows)) && quickRows.requestFocusFromTouch()) return;
+        resume.requestFocusFromTouch();
+    }
+
+    // --- the settings screen ---------------------------------------------------------------------
+
+    /** Settings.dc.html: the categories down the left; the open one's heading, rows and footer. */
+    private View settingsScreen(int widthDp) {
+        final GameActivity a = game;
+        final LinearLayout page = new LinearLayout(a) {
+            @Override
+            public View focusSearch(View focused, int direction) {
+                final View next = super.focusSearch(focused, direction);
+                // Left out of the rows lands on the open category, not on whichever is level with the row.
+                if (direction == View.FOCUS_LEFT && next != null && chosenTab != null && inside(next, tabs)
+                        && !inside(focused, tabs)) {
+                    return chosenTab;
+                }
+                return next;
+            }
+        };
+
+        final LinearLayout nav = new LinearLayout(a);
+        nav.setOrientation(LinearLayout.VERTICAL);
+        nav.setBackgroundColor(Look.PANEL_LOW);
+        nav.setPadding(dp(12), dp(compact ? 10 : 16), dp(12), dp(compact ? 8 : 12));
+        final LinearLayout navHead = new LinearLayout(a);
+        navHead.setGravity(Gravity.CENTER_VERTICAL);
+        // Back to the pause screen by touch (B and the phone's Back do the same).
+        final FrameLayout back = new FrameLayout(a);
+        back.setBackground(Look.touch(a, Color.TRANSPARENT, Look.BORDER));
+        back.addView(new Look.Glyph(a, Look.Glyph.BACK, Look.WASHI, 2f),
+                new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
+        back.setContentDescription(Tr.t("Back"));
+        Look.focusable(back, v -> showPause(settingsButton, false));
+        navHead.addView(back, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        final TextView heading = Look.heading(a, Tr.t("Settings"), 18);
+        heading.setSingleLine(true);
+        heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        final LinearLayout.LayoutParams headingParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        headingParams.leftMargin = dp(8);
+        navHead.addView(heading, headingParams);
+        navHead.addView(Look.kanji(a, "設定", 12, Look.GOLD, false));
+        nav.addView(navHead, Ui.matchWidth(0));
+        tabs = new LinearLayout(a);
+        tabs.setOrientation(LinearLayout.VERTICAL);
+        tabScroll = scroller();
+        tabScroll.addView(tabs);
+        final LinearLayout.LayoutParams tabsParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        tabsParams.topMargin = dp(compact ? 6 : 10);
+        nav.addView(tabScroll, tabsParams);
+        final int navDp = Math.max(168, Math.min(210, Math.round(widthDp * 0.23f)));
+        page.addView(nav, new LinearLayout.LayoutParams(dp(navDp), ViewGroup.LayoutParams.MATCH_PARENT));
+        final View edge = new View(a);
+        edge.setBackgroundColor(Look.BORDER);
+        page.addView(edge, new LinearLayout.LayoutParams(Math.max(1, dp(1)), ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final LinearLayout content = new LinearLayout(a);
+        content.setOrientation(LinearLayout.VERTICAL);
+        final int side = compact ? 16 : 24;
+        content.setPadding(dp(side), dp(compact ? 10 : 16), dp(side), dp(compact ? 4 : 8));
+        final LinearLayout header = new LinearLayout(a);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        title = Look.heading(a, "", 20);
+        title.setSingleLine(true);
+        header.addView(title);
+        about = Look.text(a, "", 12, Look.MUTED);
+        about.setSingleLine(true);
+        about.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        final LinearLayout.LayoutParams aboutParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        aboutParams.leftMargin = dp(12);
+        header.addView(about, aboutParams);
+        if (pad) {
+            final LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            hintParams.leftMargin = dp(12);
+            header.addView(hints(new String[] {"L / R", Tr.t("Category")}, new String[] {"B", Tr.t("Close")}),
+                    hintParams);
+        }
+        content.addView(header, Ui.matchWidth(0));
+        final View rule = Look.rule(a, Look.BORDER);
+        ((LinearLayout.LayoutParams) rule.getLayoutParams()).topMargin = dp(compact ? 6 : 10);
+        content.addView(rule);
+        rowsScroll = scroller();
+        rowsScroll.addView(rows);
+        content.addView(rowsScroll, flushParams(0));
+
+        // Saved as they change; what waits for Restart, and Restart itself while anything does.
+        final LinearLayout footer = new LinearLayout(a);
+        footer.setGravity(Gravity.CENTER_VERTICAL);
+        note = Look.text(a, "", 12, Look.MUTED);
+        note.setMaxLines(2);
+        note.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        footer.addView(note, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final LinearLayout now = new LinearLayout(a);
+        now.setGravity(Gravity.CENTER);
+        now.setPadding(dp(14), 0, dp(14), 0);
+        now.setMinimumHeight(dp(Look.TOUCH));
+        now.setBackground(Look.touchInset(a, Color.TRANSPARENT, Look.GOLD, 6));
+        now.addView(new Look.Glyph(a, Look.Glyph.RESTART, Look.GOLD_LIGHT, 2f), new LinearLayout.LayoutParams(dp(14), dp(14)));
+        final TextView nowLabel = Look.bold(a, Tr.t("Restart Now"), 13, Look.GOLD_LIGHT);
+        nowLabel.setSingleLine(true);
+        final LinearLayout.LayoutParams nowParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nowParams.leftMargin = dp(8);
+        now.addView(nowLabel, nowParams);
+        now.setContentDescription(Tr.t("Restart Now"));
+        Look.focusable(now, v -> game.confirmRestart(null));
+        restartNow = now;
+        final LinearLayout.LayoutParams restartParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        restartParams.leftMargin = dp(12);
+        footer.addView(now, restartParams);
+        content.addView(footer, Ui.matchWidth(dp(2)));
+        page.addView(content, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        return page;
+    }
+
+    /** The settings screen on `section`, its tab taking the gamepad's ring (`ring`: also out of touch mode). */
+    private void openSettings(int section, boolean ring) {
+        pauseView.setVisibility(View.GONE);
+        settingsView.setVisibility(View.VISIBLE);
+        root.setBackgroundColor(DIM_SETTINGS);
+        select(section);
+        focus(chosenTab, ring);
+    }
+
+    /** One category in the list: its kanji and name, the open one in crimson with a gold edge. */
+    private View tab(int section, boolean open) {
+        final LinearLayout tab = new LinearLayout(game);
+        tab.setGravity(Gravity.CENTER_VERTICAL);
+        tab.setPadding(dp(10), dp(2), dp(10), dp(2));
+        tab.setMinimumHeight(dp(compact ? 36 : 38));
+        tab.setBackground(Look.touch(game, open ? Look.CRIMSON : Color.TRANSPARENT, open ? Look.GOLD : 0));
+        tab.addView(Look.kanji(game, SettingsPage.kanji(section), 12, open ? Look.GOLD_LIGHT : Look.GOLD_DIM, false),
+                new LinearLayout.LayoutParams(dp(28), ViewGroup.LayoutParams.WRAP_CONTENT));
+        final String label = SettingsMenu.name(section);
+        final TextView name = open ? Look.bold(game, label, 13, Look.WASHI) : Look.text(game, label, 13, Look.TEXT2);
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        final LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        nameParams.leftMargin = dp(6);
+        tab.addView(name, nameParams);
+        tab.setContentDescription(label);
+        if (SettingsMenu.disabled(section)) {
+            tab.setAlpha(0.4f);  // Cheats in a build without them: listed, greyed, never opened
+            return tab;
+        }
+        return Look.focusable(tab, v -> select(section));
+    }
+
+    /** Opens `section`: its tab lit, its heading, its rows. */
+    private void select(int section) {
+        if (SettingsMenu.disabled(section)) return;
+        final boolean onTabs = tabs.hasFocus();  // a gamepad on the list stays on the one it opened
+        final boolean onRows = rows.hasFocus();  // ...and one in the rows goes to the new rows' first
+        menu.show(section);
+        rowsScroll.scrollTo(0, 0);
+        title.setText(SettingsMenu.name(section));
+        about.setText(SettingsPage.about(section));
+        tabs.removeAllViews();
+        for (int id : sections) {
+            final View tab = tab(id, id == section);
+            tabs.addView(tab, Ui.matchWidth(tabs.getChildCount() == 0 ? 0 : dp(2)));
+            if (id == section) chosenTab = tab;
+        }
+        if (onTabs || (onRows && !rows.requestFocus(View.FOCUS_DOWN))) chosenTab.requestFocus();
+        final View lit = chosenTab;
+        // Posted: the new tabs have no place until the next layout. On a list that scrolls (a short screen,
+        // a large font) the open one comes to the middle.
+        tabScroll.post(() -> {
+            if (lit.getParent() == null) return;  // a quicker L / R drew the list again; its post scrolls
+            tabScroll.smoothScrollTo(0, lit.getTop() + lit.getHeight() / 2 - tabScroll.getHeight() / 2);
+        });
+    }
+
+    /** The next (1) or previous (-1) category that opens: L1 and R1. */
+    private void step(int by) {
+        int at = 0;
+        for (int i = 0; i < sections.length; ++i) if (sections[i] == menu.section()) at = i;
+        for (int to = at + by; to >= 0 && to < sections.length; to += by) {
+            if (SettingsMenu.disabled(sections[to])) continue;
+            select(sections[to]);
+            return;
+        }
+    }
+
+    /** The settings waiting for Restart: counted on Restart (pause screen) and in the footer (settings). */
+    private void showPending() {
+        final int waiting = SettingsMenu.pendingRestarts().size();
+        final String count = waiting == 1 ? Tr.t("1 change waiting for Restart")
+                : waiting + Tr.t(" changes waiting for Restart");
+        restartCount.setText(String.valueOf(waiting));
+        restartCount.setVisibility(waiting > 0 ? View.VISIBLE : View.GONE);
+        restartButton.setContentDescription(Tr.t("Restart Game") + (waiting > 0 ? ", " + count : ""));
+        final android.text.SpannableStringBuilder text = new android.text.SpannableStringBuilder(
+                Tr.t("Saved automatically") + " · ");
+        final int start = text.length();
+        text.append(waiting > 0 ? count : Tr.t("Restart").toUpperCase(java.util.Locale.ROOT));
+        text.setSpan(new android.text.style.ForegroundColorSpan(Look.GOLD_LIGHT), start, text.length(), 0);
+        if (waiting == 0) text.append(" = ").append(Tr.t("from the next game start"));
+        note.setText(text);
+        restartNow.setVisibility(waiting > 0 ? View.VISIBLE : View.GONE);
+    }
+
+    // --- keys ------------------------------------------------------------------------------------
+
+    /**
+     * The keys, before the focused view sees them: B and Back go back, L1 / R1 switch the panel or the
+     * category, Start closes the menu. The D-pad and A are the views' own (an A no view takes reaches the
+     * focused one as the D-pad's centre, Android's fallback, as on the launcher).
+     */
+    private boolean onKey(int keyCode, KeyEvent event) {
+        final boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+        final boolean up = event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled();
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_BACK:
+            case KeyEvent.KEYCODE_BUTTON_B:
+                if (!up) return true;
+                final boolean ring = keyCode == KeyEvent.KEYCODE_BUTTON_B || fromPad(event);
+                if (settingsView.getVisibility() == View.VISIBLE) showPause(settingsButton, ring);
+                else close();
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_L1:
+            case KeyEvent.KEYCODE_BUTTON_R1:
+                if (!down) return true;
+                if (settingsView.getVisibility() == View.VISIBLE) {
+                    step(keyCode == KeyEvent.KEYCODE_BUTTON_R1 ? 1 : -1);
+                    // Nothing focused yet (opened by touch): the ring starts on the category now open.
+                    if (root.findFocus() == null) chosenTab.requestFocusFromTouch();
+                } else if (event.getRepeatCount() == 0) {
+                    switchPanel();
+                }
+                return true;
+            case KeyEvent.KEYCODE_BUTTON_START:
+                // Only a press that began here closes: Start held in the game opened the menu, and that
+                // same press may still repeat or let go after the menu is up.
+                if (down && event.getRepeatCount() == 0) startDown = true;
+                if (up && startDown) close();
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /** A gamepad's key (a pad's Select often arrives as Back). */
+    static boolean fromPad(KeyEvent event) {
+        final InputDevice device = event.getDevice();
+        final int sources = event.getSource() | (device != null ? device.getSources() : 0);
+        return (sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+                || (sources & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
+    }
+
+    // --- pieces ----------------------------------------------------------------------------------
+
+    /**
+     * Gives `view` the focus once it is on screen. `ring`: a gamepad asked, so the window leaves touch
+     * mode and the ring shows; else the focus only moves if a gamepad already has it (no ring by touch).
+     */
+    private void focus(View view, boolean ring) {
+        if (view == null) return;
+        root.post(() -> {
+            if (ring) view.requestFocusFromTouch();
+            else view.requestFocus();
+        });
+    }
+
+    /** The gamepad's buttons and what they do here, while one is connected. */
+    private LinearLayout hints(String[]... pairs) {
+        final LinearLayout row = new LinearLayout(game);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        for (String[] pair : pairs) {
+            final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (row.getChildCount() > 0) params.leftMargin = dp(16);
+            row.addView(Look.padHint(game, pair[0], pair[1]), params);
+        }
+        return row;
+    }
+
+    /** A list that scrolls, its edges fading where there is more (no bar over the controls). */
+    private ScrollView scroller() {
+        final ScrollView scroll = new ScrollView(game);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setVerticalFadingEdgeEnabled(true);
+        scroll.setFadingEdgeLength(dp(24));
+        return scroll;
+    }
+
+    /**
+     * The rows' list fills what is left and reaches 8 dp past both sides, so a focused or pressed row has
+     * room round its text while the text lines up with the heading (as on the launcher's page).
+     */
+    private LinearLayout.LayoutParams flushParams(int top) {
+        final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        params.topMargin = top;
+        params.leftMargin = -dp(8);
+        params.rightMargin = -dp(8);
+        return params;
+    }
+
+    private static boolean inside(View view, ViewGroup group) {
+        for (View at = view; at != null; at = at.getParent() instanceof View ? (View) at.getParent() : null) {
+            if (at == group) return true;
+        }
+        return false;
+    }
+
+    private int dp(int value) {
+        return Look.dp(game, value);
+    }
+
+    /** A column no wider than `max`, centred by its parent. */
+    private static final class Column extends LinearLayout {
+        private final int max;
+
+        Column(Context context, int max) {
+            super(context);
+            this.max = max;
+            setOrientation(VERTICAL);
+        }
+
+        @Override
+        protected void onMeasure(int widthSpec, int heightSpec) {
+            if (MeasureSpec.getSize(widthSpec) > max) widthSpec = MeasureSpec.makeMeasureSpec(max, MeasureSpec.EXACTLY);
+            super.onMeasure(widthSpec, heightSpec);
+        }
+    }
+}

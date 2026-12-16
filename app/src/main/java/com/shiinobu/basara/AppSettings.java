@@ -454,9 +454,10 @@ final class AppSettings {
     /**
      * Proportional HUD: 16:9 and Fill Screen keep the HUD, text, menus and movies in the game's 4:3 shape
      * instead of stretching them to the screen, while bars, fades and wipes across the game's width still
-     * reach the edges (Config.toml fill_2d, aurora's fill2d_screen_layer). On by default; read at start.
+     * reach the edges (Config.toml fill_2d, aurora's fill2d_screen_layer). Off by default (the owner's call,
+     * 2026-12-16): screen by screen it still has layouts to sort out, so it is a choice; read at start.
      */
-    boolean proportionalHud() { return prefs.getBoolean("proportional_hud", true); }
+    boolean proportionalHud() { return prefs.getBoolean("proportional_hud", false); }
     void setProportionalHud(boolean on) { prefs.edit().putBoolean("proportional_hud", on).commit(); }
     void setGxThread(boolean on) { prefs.edit().putBoolean("gx_thread", on).commit(); }
     /** Thermal Control (off by default). */

@@ -1120,7 +1120,7 @@ inline bool RealWidescreen() {
 
 // 16:9 and Fill keep 2D (HUD, text, menus, movies) in its 4:3 shape in the middle instead of
 // stretching it to the edges; bars, fades and wipes across the game's width still reach them. The
-// Android app writes it (Proportional HUD, on by default); BASARA_FILL_2D=1/0 forces it.
+// Android app writes it (Proportional HUD, off by default); BASARA_FILL_2D=1/0 forces it.
 inline bool Fill2D() {
     if (const char* env = std::getenv("BASARA_FILL_2D"); env && *env) return *env == '1';
     return Get().fill2D.value_or(false);

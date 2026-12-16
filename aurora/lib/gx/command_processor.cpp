@@ -469,7 +469,12 @@ std::atomic<float> g_fill2DShape{4.0f / 3.0f};
 // The current projection is squeezed by Fill 2D (see fill2d_screen_layer), by this factor.
 static bool g_fill2DSqueezed = false;
 static float g_fill2DSqueeze = 1.0f;
-static const bool g_logOrtho = std::getenv("BASARA_LOG_ORTHO") != nullptr;
+// BASARA_LOG_ORTHO, read at the first projection rather than when the library loads: the runtime applies env.txt
+// after that (main.cpp), and set there it was never seen (a Poco's pgo9b log, 2026-12-16).
+static bool log_ortho() noexcept {
+  static const bool on = std::getenv("BASARA_LOG_ORTHO") != nullptr;
+  return on;
+}
 
 static void apply_xf_projection() {
   const auto& raw = g_gxState.xfProjection;
@@ -515,7 +520,7 @@ static void apply_xf_projection() {
     g_fill2DSqueezed = true;
     g_fill2DSqueeze = widen;
   }
-  if (g_logOrtho && g_gxState.projType == GX_ORTHOGRAPHIC) {
+  if (log_ortho() && g_gxState.projType == GX_ORTHOGRAPHIC) {
     static std::mutex s_lock;
     static std::vector<std::array<float, 4>> s_seen;
     std::lock_guard<std::mutex> lock(s_lock);
@@ -526,7 +531,7 @@ static void apply_xf_projection() {
                    2.0f / std::fabs(raw[0]), 2.0f / std::fabs(raw[2]), raw[0], raw[1], raw[2], raw[3], widen);
     }
   }
-  if (g_logOrtho && g_gxState.projType != GX_ORTHOGRAPHIC && raw[0] != 0.0f) {
+  if (log_ortho() && g_gxState.projType != GX_ORTHOGRAPHIC && raw[0] != 0.0f) {
     static std::mutex s_plock;
     static std::vector<std::array<int, 3>> s_pseen;
     std::lock_guard<std::mutex> lock(s_plock);
@@ -2744,7 +2749,7 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
   // BASARA_LOG_ORTHO: small draws too, once per kind with the view they use, 192 kinds at most. Under Fill 2D an
   // enemy's gauge over its head kept the squeeze and sat toward the middle, off the enemy (a vivo's pgo8 video,
   // 2026-12-16): which draws follow the 3D and which are the HUD, and what tells them apart.
-  if (g_logOrtho && width < 0.4f && height < 0.25f) UNLIKELY {
+  if (width < 0.4f && height < 0.25f && log_ortho()) UNLIKELY {
     static absl::flat_hash_set<u64> s_small;
     const auto& raw = g_gxState.xfProjection;
     const u32 orthoW = std::min(static_cast<u32>(std::lround(2.0f / std::fabs(raw[0]))), 1023u);

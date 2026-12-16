@@ -2,16 +2,13 @@ package com.shiinobu.basara;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
-import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
@@ -19,9 +16,9 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * The app's look, shared by the in-game menu and every dialog: Dear ImGui's default dark style (square
- * corners, one pixel borders, blue frames and grabs), after the menu hikki (datfooldive) made for
- * DefJam-FFNY-Android. Every view is built in code.
+ * The game's dialogs' look: Dear ImGui's default dark style (square corners, one pixel borders, blue
+ * frames and grabs), after the menu hikki (datfooldive) made for DefJam-FFNY-Android. Every view is built
+ * in code. (The in-game menu itself took the launcher's look, Look, with the mockups of 2026-12-15.)
  *
  * The same pieces shown on the start screen (LauncherActivity: the file browser, Share Log, Reset and
  * Clear, ...) take the launcher's colours and fonts instead (tone, Look), so its dialogs match it.
@@ -213,90 +210,6 @@ final class Ui {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         params.topMargin = topMarginPx;
         return params;
-    }
-
-    /**
-     * ImGui's SliderInt: a flat frame, a narrow grab at the value and the value written across the
-     * middle. A finger anywhere on it takes the grab there; `released` runs when it lets go.
-     */
-    static final class Slider extends View {
-        interface Listener {
-            void changed(int step);
-            void released(int step);
-        }
-
-        private final int steps;
-        private int step;
-        private String label = "";
-        private boolean held;
-        private Listener listener;
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final float grab;
-
-        Slider(Context context, int steps, int step) {
-            super(context);
-            this.steps = Math.max(steps, 1);
-            this.step = Math.max(0, Math.min(step, this.steps));
-            grab = dp(context, 24);  // a wide handle, easy to find and hold with a thumb
-            paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 13,
-                    context.getResources().getDisplayMetrics()));
-            paint.setTextAlign(Paint.Align.CENTER);
-        }
-
-        void setListener(Listener listener) { this.listener = listener; }
-
-        void setLabel(String value) {
-            label = value;
-            invalidate();
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            final float w = getWidth(), h = getHeight(), pad = 2;
-            paint.setColor(FRAME);
-            canvas.drawRect(0, 0, w, h, paint);
-            final float x = pad + (w - 2 * pad - grab) * step / steps;
-            paint.setColor(held ? GRAB_ON : GRAB);
-            canvas.drawRect(x, pad, x + grab, h - pad, paint);
-            paint.setColor(TEXT);
-            canvas.drawText(label, w / 2, h / 2 - (paint.descent() + paint.ascent()) / 2, paint);
-        }
-
-        @Override
-        public boolean onTouchEvent(MotionEvent e) {
-            if (!isEnabled()) return false;
-            switch (e.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    held = true;
-                    getParent().requestDisallowInterceptTouchEvent(true);
-                    // fall through: the press moves the grab as a drag does
-                case MotionEvent.ACTION_MOVE: {
-                    final float span = Math.max(getWidth() - grab, 1);
-                    final int at = Math.max(0, Math.min(steps, Math.round((e.getX() - grab / 2) / span * steps)));
-                    if (at != step) {
-                        step = at;
-                        if (listener != null) listener.changed(at);
-                    }
-                    invalidate();
-                    return true;
-                }
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    held = false;
-                    invalidate();
-                    // Posted like a click: the listener may rebuild the menu (removeAllViews), and doing
-                    // that inside this touch dispatch crashed the next draw (NullPointerException in
-                    // ViewGroup.dispatchDraw, tester video 2026-11-07, reproduced on a Redmi).
-                    if (listener != null) {
-                        final Listener l = listener;
-                        final int picked = step;
-                        post(() -> l.released(picked));
-                    }
-                    return true;
-                default:
-                    return true;
-            }
-        }
     }
 
     /** Children left to right, starting a new line when the next one does not fit. */

@@ -27,8 +27,8 @@ final class SettingsPage {
     private final LinearLayout rows;
     private View view;
 
-    /** The tabs' kanji, after the in-game menu mockup (表示 Display ... 系統 System). */
-    private static String kanji(int section) {
+    /** The tabs' kanji, after the in-game menu mockup (表示 Display ... 系統 System); the game's menu shows them too. */
+    static String kanji(int section) {
         switch (section) {
             case SettingsMenu.DISPLAY: return "表示";
             case SettingsMenu.GRAPHICS: return "画質";
@@ -41,8 +41,8 @@ final class SettingsPage {
         }
     }
 
-    /** The line under each category's name. */
-    private static String about(int section) {
+    /** The line under each category's name, here and in the game's menu. */
+    static String about(int section) {
         switch (section) {
             case SettingsMenu.DISPLAY: return Tr.t("Picture shape, resolution and the overlay");
             case SettingsMenu.GRAPHICS: return Tr.t("Sharpness, renderer and GPU driver");

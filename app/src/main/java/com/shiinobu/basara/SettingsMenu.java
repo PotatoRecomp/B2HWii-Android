@@ -2,7 +2,6 @@ package com.shiinobu.basara;
 
 import android.app.Activity;
 import android.graphics.Color;
-import android.graphics.Typeface;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.util.TypedValue;
@@ -16,16 +15,19 @@ import android.widget.TextView;
  * page (under its category tabs) or the in-game menu. Each change is saved to the app's preferences and
  * written to Config.toml at once, then `onChanged` runs (the game applies what it can while playing).
  *
- * In the game, settings that are only read when the game starts carry a "⟳ Restart" tag: they are
- * saved, and apply the next time the game starts. The game draws the rows in the ImGui look without
- * their descriptions (a short, calm menu); the launcher draws the same rows in its own look (Look), with
- * each setting's description under its name and a translated RESTART tag.
+ * Settings that are only read when the game starts carry a RESTART tag: they are saved, and apply the
+ * next time the game starts. Both draw the rows in the launcher's look (Look). The launcher's portrait
+ * page shows each setting's description in full under its name; the game's landscape menu (PauseMenu,
+ * Settings.dc.html) puts the control beside the name when it fits and keeps the description to two
+ * lines, all of it while a gamepad is on the row, so the menu stays short and calm.
  */
 final class SettingsMenu {
     private static final String TAG = "Basara";
 
     static final int DISPLAY = 0, GRAPHICS = 1, PERFORMANCE = 2, CONTROLS = 3, SAVE_DATA = 4, CHEATS = 5,
             TEXTURES = 6, SYSTEM = 7, DEVELOPER = 8;
+    /** The in-game pause screen's Quick Settings (Pause.dc.html): not a tab, so it has no name. */
+    static final int QUICK = 9;
     private static final String[] NAMES = {"Display", "Graphics", "Performance", "Controls", "Save Data",
         "Cheats", "Textures", "System", "Developer"};
     private static final int[] ICONS = {R.drawable.ic_display, R.drawable.ic_graphics, R.drawable.ic_performance,
@@ -56,7 +58,7 @@ final class SettingsMenu {
     private final Activity activity;
     private final LinearLayout rows;
     private final boolean inGame;
-    /** The launcher's look, with the descriptions shown (the game's menu leaves them out). */
+    /** The launcher's portrait rows, every description in full (the game's landscape rows keep them short). */
     private final boolean described;
     private final Runnable onChanged;
     private AppSettings settings;
@@ -76,6 +78,25 @@ final class SettingsMenu {
         this.described = !inGame;
         this.onChanged = onChanged;
         this.settings = new AppSettings(activity);
+        if (!described) {
+            // A gamepad on a row shows its whole description; the rows keep it to two lines otherwise.
+            // (The observer of a view not on screen yet hands its listeners to the window's once it is.)
+            rows.getViewTreeObserver().addOnGlobalFocusChangeListener((before, now) -> {
+                describe(before, false);
+                describe(now, true);
+            });
+        }
+    }
+
+    /** Opens or shuts the description of the row holding `focus` (gameCard tags the row with it). */
+    private void describe(View focus, boolean whole) {
+        for (View at = focus; at != null && at.getParent() instanceof View; at = (View) at.getParent()) {
+            if (at.getParent() != rows) continue;
+            if (at.getTag() instanceof TextView) {
+                ((TextView) at.getTag()).setMaxLines(whole ? Integer.MAX_VALUE : SHORT_LINES);
+            }
+            return;
+        }
     }
 
     int section() { return section; }
@@ -98,12 +119,13 @@ final class SettingsMenu {
     /** Draws `index` again in place (the views swap before the next frame, so nothing jumps). */
     void show(int index) {
         if (index == TEXTURES && section != index && !hdBusy) hdCacheBytes = -1;  // count again on entry
-        // The launcher keeps a gamepad's place in the category (the rows are made again after each change).
-        final int[] focus = described && index == section ? Look.focusPath(rows) : null;
+        // A gamepad keeps its place in the category (the rows are made again after each change).
+        final int[] focus = index == section ? Look.focusPath(rows) : null;
         section = index;
         settings = new AppSettings(activity);  // the other process may have written it
         rows.removeAllViews();
         switch (index) {
+            case QUICK: showQuick(); break;
             case DISPLAY: showDisplay(); break;
             case GRAPHICS: showGraphics(); break;
             case PERFORMANCE: showPerformance(); break;
@@ -119,7 +141,7 @@ final class SettingsMenu {
         if (pendingChanged != null) pendingChanged.run();
     }
 
-    /** Runs after each draw: the in-game footer shows the restart-only settings that wait (pendingRestarts). */
+    /** Runs after each draw: the in-game menu shows the restart-only settings that wait (pendingRestarts). */
     Runnable pendingChanged;
 
     /**
@@ -131,6 +153,25 @@ final class SettingsMenu {
     }
 
     // --- sections --------------------------------------------------------------------------------
+
+    /**
+     * The pause screen's Quick Settings: what a player changes mid-battle, each applied at once. The
+     * mockup's Volume has no Android setting yet (the game's mixer is only reachable from the desktop
+     * F10 bar), so Camera Distance takes its slider.
+     */
+    private void showQuick() {
+        final String[] distances = new String[AppSettings.CAMERA_DISTANCES.length];
+        for (int i = 0; i < distances.length; ++i) distances[i] = AppSettings.cameraDistanceLabel(i);
+        sliderRow(Tr.t("Camera Distance"), null, distances, settings.cameraDistance(), true,
+                which -> settings.setCameraDistance(which));
+        final float[] scales = AppSettings.RESOLUTION_SCALES;
+        final String[] labels = new String[scales.length];
+        for (int i = 0; i < scales.length; ++i) labels[i] = AppSettings.resolutionLabel(scales[i]);
+        stepperRow(Tr.t("Render Resolution"), labels, resolutionIndex(settings), true,
+                which -> settings.setResolutionScale(scales[which]));
+        heldToggle("show_fps", Tr.t("Performance Overlay"), null, settings.showFps(), on -> settings.setShowFps(on));
+        toggleRow(Tr.t("30 FPS Lock"), null, settings.fpsLock30(), on -> settings.setFpsLock30(on));
+    }
 
     private void showDisplay() {
         choiceRow(Tr.t("Language"), Tr.t("The menus' language. Auto follows the phone's region: Indonesian "
@@ -209,7 +250,12 @@ final class SettingsMenu {
 
     /** `about`, plus why it cannot be changed while the Low-End preset holds it. */
     private String held(String key, String about) {
-        return free(key) ? about : about + "\n" + Tr.t("Set by the Preset: turn the preset off to change it.");
+        if (free(key)) return about;
+        return about == null ? heldNote() : about + "\n" + heldNote();
+    }
+
+    private static String heldNote() {
+        return Tr.t("Set by the Preset: turn the preset off to change it.");
     }
 
     /** A toggle the Low-End preset may hold: then it shows its value, dimmed, and cannot be tapped. */
@@ -465,7 +511,8 @@ final class SettingsMenu {
         final java.util.Map<String, Integer> overridden = TexturePacks.overridden(packs);
         showTextureStatus(packs, overridden, enabled, folder);
 
-        group(Tr.t("Mods") + (inGame ? "  ⟳ Restart" : ""));
+        // The order and the ticks apply when the game starts again: in the game the heading says so.
+        group(Tr.t("Mods") + (inGame ? " · " + Tr.t("Restart").toUpperCase(java.util.Locale.ROOT) : ""));
         if (packs.isEmpty()) {
             note(Tr.t("No mods yet. Put each mod in its own folder in ") + folder + Tr.t(" (how: README.txt there)."),
                     Ui.SECONDARY);
@@ -484,23 +531,17 @@ final class SettingsMenu {
                     TexturePacks.save(settings, packs);
                     changed();
                 };
-                final TextView chip;
-                if (described) {
-                    chip = Look.outline(activity, label, Look.TEXT2, Look.BORDER, enabled ? click : null);
-                    if (!enabled) {
-                        chip.setAlpha(0.4f);
-                        chip.setFocusable(false);
-                    }
-                } else {
-                    chip = Ui.chip(activity, label.toUpperCase(java.util.Locale.ROOT), false, enabled, click);
+                final TextView chip = Look.outline(activity, label, Look.TEXT2, Look.BORDER, enabled ? click : null);
+                if (!enabled) {
+                    chip.setAlpha(0.4f);
+                    chip.setFocusable(false);
                 }
-                final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0,
-                        described ? dp(Look.TOUCH) : dp(28), 1f);
-                if (!tick) params.leftMargin = dp(described ? 8 : 4);
+                final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(Look.TOUCH), 1f);
+                if (!tick) params.leftMargin = dp(8);
                 bulk.addView(chip, params);
             }
-            if (described) bulk.setPadding(dp(8), 0, dp(8), 0);
-            rows.addView(bulk, Ui.matchWidth(dp(described ? 8 : 4)));
+            bulk.setPadding(dp(8), 0, dp(8), 0);
+            rows.addView(bulk, Ui.matchWidth(dp(8)));
         }
         valueRow(Tr.t("Mods Folder"), folder, Tr.t("Rescan"), () -> TexturePacks.recount());
     }
@@ -612,96 +653,53 @@ final class SettingsMenu {
             TexturePacks.save(settings, packs);
             changed();
         };
-        if (described) {
-            // Two lines on a narrow phone: the tick, name and buttons, then what was found under the name.
-            final LinearLayout row = new LinearLayout(activity);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(8), dp(6), dp(4), dp(6));
-            row.setMinimumHeight(dp(Look.TOUCH));
-            row.addView(Look.tick(activity, pack.on && enabled));
-            final LinearLayout words = new LinearLayout(activity);
-            words.setOrientation(LinearLayout.VERTICAL);
-            final TextView name = Look.bold(activity, loose ? Tr.t("(Loose files)") : pack.name, 14, Look.WASHI);
-            name.setSingleLine(true);
-            name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-            words.addView(name);
-            words.addView(Look.text(activity, status, 12, tone(color)));
-            final LinearLayout.LayoutParams wordsParams = new LinearLayout.LayoutParams(0,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            wordsParams.leftMargin = dp(10);
-            row.addView(words, wordsParams);
-            final TextView about = Look.small(activity, "i", Look.TEXT2, Look.BORDER,
-                    info != null ? v -> showPackInfo(pack, lost) : null);
-            about.setMinWidth(dp(44));
-            about.setContentDescription(Tr.t("What was found"));
-            if (info == null) about.setAlpha(0.4f);
-            row.addView(about);
-            for (int dir = -1; dir <= 1; dir += 2) {
-                final int to = index + dir;
-                final boolean can = enabled && to >= 0 && to < packs.size();
-                final TextView arrow = Look.small(activity, dir < 0 ? "▲" : "▼", Look.TEXT2, Look.BORDER, can ? v -> {
-                    java.util.Collections.swap(packs, index, to);
-                    TexturePacks.save(settings, packs);
-                    changed();
-                } : null);
-                arrow.setMinWidth(dp(44));
-                arrow.setContentDescription(dir < 0 ? Tr.t("Move up") : Tr.t("Move down"));
-                if (!can) {
-                    arrow.setAlpha(0.4f);
-                    arrow.setFocusable(false);
-                }
-                final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                params.leftMargin = dp(4);
-                row.addView(arrow, params);
-            }
-            if (enabled) {
-                row.setBackground(Look.touch(activity, android.graphics.Color.TRANSPARENT, 0));
-                Look.focusable(row, flip);
-            } else {
-                words.setAlpha(0.4f);
-            }
-            rows.addView(row, Ui.matchWidth(0));
-            return;
-        }
+        // Two lines on a narrow phone: the tick, name and buttons, then what was found under the name.
         final LinearLayout row = new LinearLayout(activity);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(3), 0, dp(3));
-        row.addView(Ui.toggle(activity, pack.on && enabled));
-        final TextView name = Ui.text(activity, loose ? Tr.t("(Loose files)") : pack.name, 13, Ui.TEXT);
+        row.setPadding(dp(8), dp(6), dp(4), dp(6));
+        row.setMinimumHeight(dp(Look.TOUCH));
+        row.addView(Look.tick(activity, pack.on && enabled));
+        final LinearLayout words = new LinearLayout(activity);
+        words.setOrientation(LinearLayout.VERTICAL);
+        final TextView name = Look.bold(activity, loose ? Tr.t("(Loose files)") : pack.name, 14, Look.WASHI);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-        final LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(0,
+        words.addView(name);
+        words.addView(Look.text(activity, status, 12, tone(color)));
+        final LinearLayout.LayoutParams wordsParams = new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        nameParams.leftMargin = dp(8);
-        row.addView(name, nameParams);
-        final TextView files = Ui.text(activity, status, 12, color);
-        files.setSingleLine(true);
-        row.addView(files);
-        final TextView about = Ui.chip(activity, "i", false, info != null, v -> showPackInfo(pack, lost));
-        about.setPadding(0, 0, 0, 0);
-        final LinearLayout.LayoutParams aboutParams = new LinearLayout.LayoutParams(dp(30), dp(28));
-        aboutParams.leftMargin = dp(8);
-        row.addView(about, aboutParams);
+        wordsParams.leftMargin = dp(10);
+        row.addView(words, wordsParams);
+        final TextView about = Look.small(activity, "i", Look.TEXT2, Look.BORDER,
+                info != null ? v -> showPackInfo(pack, lost) : null);
+        about.setMinWidth(dp(44));
+        about.setContentDescription(Tr.t("What was found"));
+        if (info == null) about.setAlpha(0.4f);
+        row.addView(about);
         for (int dir = -1; dir <= 1; dir += 2) {
             final int to = index + dir;
             final boolean can = enabled && to >= 0 && to < packs.size();
-            final TextView arrow = Ui.chip(activity, dir < 0 ? "▲" : "▼", false, can, v -> {
+            final TextView arrow = Look.small(activity, dir < 0 ? "▲" : "▼", Look.TEXT2, Look.BORDER, can ? v -> {
                 java.util.Collections.swap(packs, index, to);
                 TexturePacks.save(settings, packs);
                 changed();
-            });
-            arrow.setPadding(0, 0, 0, 0);
-            final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(30), dp(28));
-            params.leftMargin = dp(2);
+            } : null);
+            arrow.setMinWidth(dp(44));
+            arrow.setContentDescription(dir < 0 ? Tr.t("Move up") : Tr.t("Move down"));
+            if (!can) {
+                arrow.setAlpha(0.4f);
+                arrow.setFocusable(false);
+            }
+            final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            params.leftMargin = dp(4);
             row.addView(arrow, params);
         }
         if (enabled) {
-            row.setClickable(true);
-            row.setOnClickListener(flip);
+            row.setBackground(Look.touch(activity, android.graphics.Color.TRANSPARENT, 0));
+            Look.focusable(row, flip);
         } else {
-            name.setAlpha(0.4f);
-            files.setAlpha(0.4f);
+            words.setAlpha(0.4f);
         }
         rows.addView(row, Ui.matchWidth(0));
     }
@@ -1202,16 +1200,15 @@ final class SettingsMenu {
     }
 
     // --- rows ------------------------------------------------------------------------------------
-    // Dear ImGui rows, as hikki's DefJam menu: the name on the left in capitals, the control on the
-    // right (a stepper, a checkbox, a slider or a button). The lines about each setting are not shown
-    // in the game: the menu stays short and calm. The launcher (`described`) draws the same rows in its
-    // own look instead: the name, the description under it, a switch, a row of choices, − track + or a
-    // small button, every one 48 dp to touch and reachable with a gamepad.
+    // Rows in the launcher's look: the name, the description, and the control (a switch, a row of
+    // choices, − track +, ‹ value › or a small button), every one 48 dp to touch and reachable with a
+    // gamepad. The launcher's portrait page stacks them (launcherCard); the game's landscape menu sets the
+    // control beside the name when it fits (gameCard).
 
     interface Toggle { void set(boolean on); }
     interface Choice { void pick(int which); }
 
-    /** The next row is only read at start: its name gets a "⟳ Restart" tag (restartName). */
+    /** The next row is only read at start: its name gets a RESTART tag. */
     private boolean pendingRestart;
 
     /** Marks the next row as applying at the next start (`text` is not shown any more). */
@@ -1219,31 +1216,18 @@ final class SettingsMenu {
         pendingRestart = true;
     }
 
-    /** A dim heading and a line between groups in one section (ImGui's SeparatorText). */
+    /** A dim heading and a line between groups in one section. */
     private void group(String title) {
-        if (described) {
-            final TextView caption = Look.label(activity, title);
-            caption.setPadding(dp(8), dp(18), dp(8), dp(6));
-            rows.addView(caption, Ui.matchWidth(0));
-            rows.addView(Look.rule(activity, Look.BORDER));
-            return;
-        }
-        final TextView caption = Ui.caption(activity, title);
-        caption.setPadding(0, dp(10), 0, 0);
-        rows.addView(caption);
-        rows.addView(Ui.line(activity));
+        final TextView caption = Look.label(activity, title);
+        caption.setPadding(dp(8), dp(18), dp(8), dp(6));
+        rows.addView(caption, Ui.matchWidth(0));
+        rows.addView(Look.rule(activity, Look.BORDER));
     }
 
     /** A wrapped line of text between rows: status lines and warnings. */
     private void note(String text, int color) {
-        if (described) {
-            final TextView view = Look.text(activity, text, 13, tone(color));
-            view.setPadding(dp(8), dp(6), dp(8), dp(6));
-            rows.addView(view, Ui.matchWidth(0));
-            return;
-        }
-        final TextView view = Ui.text(activity, text, 12, color);
-        view.setPadding(0, dp(2), 0, dp(4));
+        final TextView view = Look.text(activity, text, 13, tone(color));
+        view.setPadding(dp(8), dp(6), dp(8), dp(6));
         rows.addView(view, Ui.matchWidth(0));
     }
 
@@ -1256,42 +1240,9 @@ final class SettingsMenu {
         return Look.WASHI;
     }
 
-    /** A checkbox (game) or a switch (launcher) showing `on`; the row takes the tap. */
+    /** The switch showing `on`; the row takes the tap. */
     private View toggleMark(boolean on) {
-        return described ? new Look.Switch(activity, on) : Ui.toggle(activity, on);
-    }
-
-    /**
-     * The row's name. A setting read only at start (in the game) carries a "⟳ Restart" tag; once it
-     * differs from the value the game started with, the row turns amber and the footer counts it
-     * (pendingRestarts) until it is set back or the game restarts.
-     */
-    private View restartName(String title, boolean restartOnly, LinearLayout row) {
-        final TextView name = Ui.text(activity, title.toUpperCase(java.util.Locale.ROOT), 13, Ui.TEXT);
-        if (!restartOnly) return name;
-        final LinearLayout box = new LinearLayout(activity);
-        box.setOrientation(LinearLayout.VERTICAL);
-        final LinearLayout line = new LinearLayout(activity);
-        line.setGravity(Gravity.CENTER_VERTICAL);
-        line.addView(name);
-        final TextView tag = Ui.text(activity, "⟳ Restart", 10, Ui.PENDING);
-        tag.setBackground(Ui.box(activity, 0, Ui.PENDING, 3));
-        tag.setPadding(dp(4), 0, dp(4), 0);
-        final LinearLayout.LayoutParams tagParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        tagParams.leftMargin = dp(6);
-        line.addView(tag, tagParams);
-        box.addView(line);
-        if (rowValue != null) {
-            final String before = START_VALUES.computeIfAbsent(title, k -> rowValue);
-            if (!before.equals(rowValue)) {
-                PENDING.put(title, before + " → " + rowValue);
-                row.setBackgroundColor(Ui.PENDING_BG);
-            } else {
-                PENDING.remove(title);
-            }
-        }
-        return box;
+        return new Look.Switch(activity, on);
     }
 
     /** Values of the restart-only rows when this game started (the process lives as long as the game). */
@@ -1306,37 +1257,14 @@ final class SettingsMenu {
     /** The value the next card shows, for the restart tracking (null: not tracked). */
     private String rowValue;
 
-    /** A row: the name, and `control` on the right (or under it, full width, when `underneath`). */
+    /**
+     * A row: the name, and `control` beside it. The launcher puts the control under the name, full width,
+     * when `underneath`; the game goes by the room it has (Beside).
+     */
     LinearLayout card(String title, String about, View control, boolean underneath, boolean enabled) {
-        if (described) {
-            return underneath ? launcherCard(title, null, about, null, control, enabled)
-                    : launcherCard(title, null, about, control, null, enabled);
-        }
-        final LinearLayout row = new LinearLayout(activity);
-        row.setOrientation(underneath ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
-        row.setGravity(underneath ? Gravity.START : Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(3), 0, dp(3));
-        final View name = restartName(title, pendingRestart && inGame, row);
-        pendingRestart = false;
-        rowValue = null;
-        if (underneath) {
-            row.addView(name, Ui.matchWidth(0));
-            if (control != null) row.addView(control, Ui.matchWidth(dp(4)));
-        } else {
-            row.addView(name, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-            if (control != null) {
-                final android.view.ViewGroup.LayoutParams own = control.getLayoutParams();
-                final boolean fixed = own != null && own.width > 0;  // the checkbox keeps its square
-                final LinearLayout.LayoutParams params = fixed
-                        ? new LinearLayout.LayoutParams(own.width, own.height)
-                        : new LinearLayout.LayoutParams(0, dp(28), 1.1f);
-                params.leftMargin = dp(10);
-                row.addView(control, params);
-            }
-        }
-        if (!enabled) row.setAlpha(0.4f);
-        rows.addView(row, Ui.matchWidth(0));
-        return row;
+        if (!described) return gameCard(title, null, about, null, control, enabled);
+        return underneath ? launcherCard(title, null, about, null, control, enabled)
+                : launcherCard(title, null, about, control, null, enabled);
     }
 
     /**
@@ -1358,7 +1286,8 @@ final class SettingsMenu {
             name.append("  ");
             final int start = name.length();
             name.append(Tr.t("Restart").toUpperCase(java.util.Locale.ROOT));
-            name.setSpan(new BadgeSpan(activity), start, name.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            name.setSpan(new BadgeSpan(activity, false), start, name.length(),
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         pendingRestart = false;
         rowValue = null;
@@ -1395,12 +1324,188 @@ final class SettingsMenu {
         return row;
     }
 
-    /** The RESTART tag inside a row's name, so it follows the last word when the name wraps. */
+    /** How many lines of its description a game row shows while no gamepad is on it. */
+    private static final int SHORT_LINES = 2;
+
+    /** A game row waiting for Restart: the mockup's gold at 8%. */
+    private static final int WAITING_TINT = 0x14D4A84B;
+
+    /** The game's last row, so the next one gets a line between them (none after a heading or a note). */
+    private View lastCard;
+
+    /**
+     * The game's row (Settings.dc.html): the name, `value` under it in the lighter grey, then the
+     * description cut to SHORT_LINES (all of it while a gamepad is on the row), and `control` beside them
+     * when it fits, across the row beneath when not (Beside); `trailing`, a slider's value, sits right of
+     * the name. A setting read only at start carries the RESTART tag; once it differs from the value the
+     * game started with, the tag fills in gold, the row takes a gold tint and the menu counts it
+     * (pendingRestarts) until it is set back or the game restarts. Quick Settings' rows are shorter.
+     */
+    private LinearLayout gameCard(String title, String value, String about, View trailing, View control,
+                                  boolean enabled) {
+        boolean waiting = false;
+        if (pendingRestart && rowValue != null) {
+            final String before = START_VALUES.computeIfAbsent(title, k -> rowValue);
+            waiting = !before.equals(rowValue);
+            if (waiting) PENDING.put(title, before + " → " + rowValue);
+            else PENDING.remove(title);
+        }
+        final android.text.SpannableStringBuilder name = new android.text.SpannableStringBuilder(title);
+        if (pendingRestart) {
+            name.append("  ");
+            final int start = name.length();
+            name.append(Tr.t("Restart").toUpperCase(java.util.Locale.ROOT));
+            name.setSpan(new BadgeSpan(activity, waiting), start, name.length(),
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        pendingRestart = false;
+        rowValue = null;
+        // Held by the Low-End preset: the reason gets a gold line of its own, never cut with the description.
+        final boolean held = about != null && about.endsWith(heldNote());
+        if (held) about = about.substring(0, about.length() - heldNote().length()).trim();
+
+        final LinearLayout words = new LinearLayout(activity);
+        words.setOrientation(LinearLayout.VERTICAL);
+        final TextView shownName = Look.bold(activity, name, 14, Look.WASHI);
+        if (trailing == null) {
+            words.addView(shownName);
+        } else {
+            final LinearLayout top = new LinearLayout(activity);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            top.addView(shownName, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            params.leftMargin = dp(12);
+            top.addView(trailing, params);
+            words.addView(top, Ui.matchWidth(0));
+        }
+        if (held) {
+            final TextView reason = Look.text(activity, heldNote(), 12, Look.GOLD_LIGHT);
+            reason.setPadding(0, dp(2), 0, 0);
+            words.addView(reason);
+        }
+        if (value != null && !value.isEmpty()) {
+            final TextView shown = Look.text(activity, value, 13, Look.TEXT2);
+            shown.setMaxLines(3);
+            shown.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            shown.setPadding(0, dp(2), 0, 0);
+            words.addView(shown);
+        }
+        TextView line = null;
+        if (about != null && !about.isEmpty()) {
+            line = Look.text(activity, about, 12, Look.MUTED);
+            line.setMaxLines(SHORT_LINES);
+            line.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            line.setPadding(0, dp(2), 0, 0);
+            words.addView(line);
+        }
+        final Beside body = new Beside(activity, dp(16));
+        body.addView(words);
+        if (control != null) body.addView(control);
+
+        final LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(8), dp(6), dp(8), dp(6));
+        row.setMinimumHeight(dp(section == QUICK ? 44 : 54));
+        row.addView(body, Ui.matchWidth(0));
+        if (waiting) row.setBackgroundColor(WAITING_TINT);
+        row.setTag(line);  // describe() opens it while a gamepad is on the row
+        if (!enabled) row.setAlpha(0.4f);
+        if (lastCard != null && rows.getChildCount() > 0 && rows.getChildAt(rows.getChildCount() - 1) == lastCard) {
+            final View rule = Look.rule(activity, Look.RULE);
+            final LinearLayout.LayoutParams ruleParams = (LinearLayout.LayoutParams) rule.getLayoutParams();
+            ruleParams.leftMargin = dp(8);
+            ruleParams.rightMargin = dp(8);
+            rows.addView(rule, ruleParams);
+        }
+        rows.addView(row, Ui.matchWidth(0));
+        lastCard = row;
+        return row;
+    }
+
+    /**
+     * A game row's body: the words, and the control on their right when it needs at most three fifths of
+     * the row, else across the row beneath them (a long row of choices wraps there). A control laid out
+     * MATCH_PARENT (a slider) always goes beneath; one with a fixed size (the switch) keeps it.
+     */
+    private static final class Beside extends android.view.ViewGroup {
+        private final int gap;
+        private boolean under;
+
+        Beside(android.content.Context context, int gap) {
+            super(context);
+            this.gap = gap;
+        }
+
+        private static int spec(int size, int mode) {
+            return MeasureSpec.makeMeasureSpec(size, mode);
+        }
+
+        @Override
+        protected void onMeasure(int widthSpec, int heightSpec) {
+            final int width = MeasureSpec.getSize(widthSpec);
+            final View words = getChildAt(0);
+            final View control = getChildCount() > 1 ? getChildAt(1) : null;
+            int controlWidth = 0;
+            under = false;
+            if (control != null) {
+                final LayoutParams own = control.getLayoutParams();
+                final int height = own != null && own.height > 0 ? spec(own.height, MeasureSpec.EXACTLY)
+                        : spec(0, MeasureSpec.UNSPECIFIED);
+                if (own != null && own.width == LayoutParams.MATCH_PARENT) {
+                    under = true;
+                } else {
+                    // Its natural width: a row of choices on one line, a button its label's.
+                    control.measure(own != null && own.width > 0 ? spec(own.width, MeasureSpec.EXACTLY)
+                            : spec(0, MeasureSpec.UNSPECIFIED), height);
+                    controlWidth = control.getMeasuredWidth();
+                    under = controlWidth > width * 3 / 5;
+                }
+                if (under) control.measure(spec(width, MeasureSpec.EXACTLY), height);
+            }
+            final int wordsWidth = under || control == null ? width : Math.max(0, width - controlWidth - gap);
+            words.measure(spec(wordsWidth, MeasureSpec.EXACTLY), spec(0, MeasureSpec.UNSPECIFIED));
+            int height = words.getMeasuredHeight();
+            if (control != null) {
+                height = under ? height + gap / 2 + control.getMeasuredHeight()
+                        : Math.max(height, control.getMeasuredHeight());
+            }
+            setMeasuredDimension(width, resolveSize(height, heightSpec));
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            final View words = getChildAt(0);
+            final View control = getChildCount() > 1 ? getChildAt(1) : null;
+            if (control == null || under) {
+                words.layout(0, 0, words.getMeasuredWidth(), words.getMeasuredHeight());
+                if (control != null) {
+                    final int top = words.getMeasuredHeight() + gap / 2;
+                    control.layout(0, top, control.getMeasuredWidth(), top + control.getMeasuredHeight());
+                }
+                return;
+            }
+            final int height = b - t, width = r - l;
+            final int wordsTop = (height - words.getMeasuredHeight()) / 2;
+            words.layout(0, wordsTop, words.getMeasuredWidth(), wordsTop + words.getMeasuredHeight());
+            final int controlTop = (height - control.getMeasuredHeight()) / 2;
+            control.layout(width - control.getMeasuredWidth(), controlTop, width,
+                    controlTop + control.getMeasuredHeight());
+        }
+    }
+
+    /**
+     * The RESTART tag inside a row's name, so it follows the last word when the name wraps: a gold edge,
+     * or `filled` in gold once the change waits for Restart (the game's rows).
+     */
     private static final class BadgeSpan extends android.text.style.ReplacementSpan {
         private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         private final float pad, edge;
+        private final boolean filled;
 
-        BadgeSpan(Activity activity) {
+        BadgeSpan(Activity activity, boolean filled) {
+            this.filled = filled;
             paint.setTypeface(Look.bold(activity));
             paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 10,
                     activity.getResources().getDisplayMetrics()));
@@ -1422,22 +1527,22 @@ final class SettingsMenu {
             final float h = (m.descent - m.ascent) + edge * 4;
             final float mid = y + (p.ascent() + p.descent()) / 2;
             final float w = paint.measureText(text, start, end) + 2 * pad;
-            paint.setStyle(android.graphics.Paint.Style.STROKE);
+            paint.setStyle(filled ? android.graphics.Paint.Style.FILL : android.graphics.Paint.Style.STROKE);
             paint.setStrokeWidth(edge);
             paint.setColor(Look.GOLD);
             canvas.drawRect(x + edge / 2, mid - h / 2, x + w - edge / 2, mid + h / 2, paint);
             paint.setStyle(android.graphics.Paint.Style.FILL);
-            paint.setColor(Look.GOLD_LIGHT);
+            paint.setColor(filled ? 0xFF1B1300 : Look.GOLD_LIGHT);
             canvas.drawText(text, start, end, x + pad, mid - (m.ascent + m.descent) / 2, paint);
         }
     }
 
-    /** The whole row toggles; the checkbox on the right shows it. */
+    /** The whole row toggles; the switch on the right shows it. */
     void toggleRow(String title, String about, boolean on, Toggle toggle) {
         toggleRow(title, about, on, true, toggle);
     }
 
-    /** Disabled: dimmed, unticked, and does nothing when tapped (the phone cannot do it). */
+    /** Disabled: dimmed, off, and does nothing when tapped (the phone cannot do it). */
     void toggleRow(String title, String about, boolean on, boolean enabled, Toggle toggle) {
         toggleRow(title, about, on, enabled, toggle, true);
     }
@@ -1452,17 +1557,15 @@ final class SettingsMenu {
             toggle.set(!was);
             if (redraw) changed();
         };
-        if (described) {
-            row.setBackground(Look.touch(activity, android.graphics.Color.TRANSPARENT, 0));
-            row.setContentDescription(title + ", " + (was ? Tr.t("On") : Tr.t("Off")));
-            Look.focusable(row, flip);
-            return;
-        }
-        row.setClickable(true);
-        row.setOnClickListener(flip);
+        // The ripple keeps the gold tint of a game row that waits for Restart.
+        final int tint = row.getBackground() instanceof android.graphics.drawable.ColorDrawable
+                ? ((android.graphics.drawable.ColorDrawable) row.getBackground()).getColor() : Color.TRANSPARENT;
+        row.setBackground(Look.touch(activity, tint, 0));
+        row.setContentDescription(title + ", " + (was ? Tr.t("On") : Tr.t("Off")));
+        Look.focusable(row, flip);
     }
 
-    /** ImGui's combo as DefJam draws it: the value in a frame, then < and > to step through the options. */
+    /** Every option in view as a row of choices, the chosen one in crimson. */
     void choiceRow(String title, String about, String[] options, int selected, boolean enabled, Choice choice) {
         choiceRow(title, about, options, selected, enabled, choice, true);
     }
@@ -1470,79 +1573,81 @@ final class SettingsMenu {
     /** `redraw` false: `choice` saves and redraws by itself (it may ask first). */
     private void choiceRow(String title, String about, String[] options, int selected, boolean enabled,
                            Choice choice, boolean redraw) {
-        if (described) {
-            // Every option in view as a row of choices, the chosen one in crimson.
-            final Ui.FlowLayout choices = new Ui.FlowLayout(activity, dp(6));
-            for (int i = 0; i < options.length; ++i) {
-                final int which = i;
-                choices.addView(Look.segment(activity, options[i], i == selected, enabled, v -> {
-                    if (which == selected) return;
-                    choice.pick(which);
-                    if (redraw) changed();
-                }));
-            }
-            rowValue = options[Math.max(0, Math.min(selected, options.length - 1))];
-            card(title, about, choices, true, enabled);
-            return;
-        }
-        final LinearLayout control = new LinearLayout(activity);
-        final TextView value = Ui.text(activity, options[Math.max(0, Math.min(selected, options.length - 1))]
-                .toUpperCase(java.util.Locale.ROOT), 13, Ui.TEXT);
-        value.setGravity(Gravity.CENTER);
-        value.setSingleLine(true);
-        value.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        value.setPadding(dp(4), 0, dp(4), 0);
-        value.setBackgroundColor(Ui.FRAME);
-        control.addView(value, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
-        for (int dir = -1; dir <= 1; dir += 2) {
-            final int step = dir;
-            final TextView arrow = Ui.chip(activity, dir < 0 ? "<" : ">", false, enabled, v -> {
-                final int next = ((selected + step) % options.length + options.length) % options.length;
-                if (next == selected) return;
-                choice.pick(next);
+        final Ui.FlowLayout choices = new Ui.FlowLayout(activity, dp(6));
+        for (int i = 0; i < options.length; ++i) {
+            final int which = i;
+            choices.addView(Look.segment(activity, options[i], i == selected, enabled, v -> {
+                if (which == selected) return;
+                choice.pick(which);
                 if (redraw) changed();
-            });
-            arrow.setPadding(0, 0, 0, 0);
-            final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(28),
-                    LinearLayout.LayoutParams.MATCH_PARENT);
-            params.leftMargin = dp(2);
-            control.addView(arrow, params);
+            }));
         }
         rowValue = options[Math.max(0, Math.min(selected, options.length - 1))];
-        card(title, about, control, false, enabled);
+        card(title, about, choices, true, enabled);
     }
 
-    /** ImGui's slider over the options: drag anywhere on it, saved when the finger lets go. */
-    private void sliderRow(String title, String about, String[] options, int selected, boolean enabled, Choice choice) {
-        if (described) {
-            // − track +, the value in gold beside the name (the mockup's volume rows).
-            final TextView shown = Look.bold(activity, options[selected], 15, Look.GOLD_LIGHT);
-            final Look.Track track = new Look.Track(activity, options.length - 1, selected);
-            track.setContentDescription(title);
-            track.setListener(new Look.Track.Listener() {
-                @Override
-                public void moving(int step) {
-                    shown.setText(options[step]);
-                }
-
-                @Override
-                public void released(int step) {
-                    if (step == selected) return;
-                    choice.pick(step);
-                    SettingsMenu.this.changed();
-                }
-            });
-            rowValue = options[selected];
-            launcherCard(title, null, about, shown, Look.stepper(activity, track, enabled), enabled);
-            return;
+    /**
+     * Quick Settings' ‹ value › (Pause.dc.html): the arrows step through the options, and so do left and
+     * right on a gamepad while it is on the value (at either end the key moves the focus on instead); A
+     * steps on, from the last back to the first.
+     */
+    private void stepperRow(String title, String[] options, int selected, boolean enabled, Choice choice) {
+        final LinearLayout control = new LinearLayout(activity);
+        control.setGravity(Gravity.CENTER_VERTICAL);
+        // Posted like a click: the change draws the rows again, which must not happen inside the touch or
+        // key event that asked for it (see Look.Track).
+        final java.util.function.IntConsumer pick = next -> control.post(() -> {
+            choice.pick(next);
+            changed();
+        });
+        for (int side = -1; side <= 1; side += 2) {
+            final int next = selected + side;
+            final boolean can = enabled && next >= 0 && next < options.length;
+            final android.widget.FrameLayout arrow = new android.widget.FrameLayout(activity);
+            arrow.setBackground(Look.touchInset(activity, Look.PANEL_HI, Look.BORDER, 6));
+            arrow.addView(new Look.Glyph(activity, side < 0 ? Look.Glyph.BACK : Look.Glyph.FORWARD, Look.TEXT2, 2.5f),
+                    new android.widget.FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER));
+            arrow.setContentDescription(side < 0 ? Tr.t("Less") : Tr.t("More"));
+            // Touch only: a gamepad steps with left and right on the value.
+            if (can) arrow.setOnClickListener(v -> pick.accept(next));
+            else arrow.setAlpha(0.4f);
+            if (side > 0) {
+                final TextView value = Look.bold(activity, options[selected], 14, Look.GOLD_LIGHT);
+                value.setGravity(Gravity.CENTER);
+                value.setSingleLine(true);
+                value.setMinWidth(dp(112));
+                value.setPadding(dp(6), 0, dp(6), 0);
+                control.addView(value, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                        dp(Look.TOUCH)));
+            }
+            control.addView(arrow, new LinearLayout.LayoutParams(dp(36), dp(Look.TOUCH)));
         }
-        final Ui.Slider slider = new Ui.Slider(activity, options.length - 1, selected);
-        slider.setLabel(options[selected]);
-        slider.setEnabled(enabled);
-        slider.setListener(new Ui.Slider.Listener() {
+        if (enabled) {
+            control.setContentDescription(title + ", " + options[selected]);
+            Look.focusable(control, v -> pick.accept((selected + 1) % options.length));
+            control.setOnKeyListener((v, keyCode, event) -> {
+                if (keyCode != android.view.KeyEvent.KEYCODE_DPAD_LEFT && keyCode != android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    return false;
+                }
+                final int next = selected + (keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1);
+                if (next < 0 || next >= options.length) return false;
+                if (event.getAction() == android.view.KeyEvent.ACTION_DOWN) pick.accept(next);
+                return true;
+            });
+        }
+        rowValue = options[selected];
+        card(title, null, control, false, enabled);
+    }
+
+    /** − track +, the value in gold beside the name (the mockups' volume rows): saved when let go. */
+    private void sliderRow(String title, String about, String[] options, int selected, boolean enabled, Choice choice) {
+        final TextView shown = Look.bold(activity, options[selected], described ? 15 : 14, Look.GOLD_LIGHT);
+        final Look.Track track = new Look.Track(activity, options.length - 1, selected);
+        track.setContentDescription(title);
+        track.setListener(new Look.Track.Listener() {
             @Override
-            public void changed(int step) {
-                slider.setLabel(options[step]);
+            public void moving(int step) {
+                shown.setText(options[step]);
             }
 
             @Override
@@ -1553,21 +1658,28 @@ final class SettingsMenu {
             }
         });
         rowValue = options[selected];
-        card(title, null, slider, false, enabled);
+        final LinearLayout stepper = Look.stepper(activity, track, enabled);
+        if (described) {
+            launcherCard(title, null, about, shown, stepper, enabled);
+            return;
+        }
+        // Across the row beneath the name and its value, as the mockup's volume row.
+        stepper.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        gameCard(title, null, about, shown, stepper, enabled);
     }
 
-    /** Buttons under the name that each turn on or off by themselves; the lit ones are on. */
+    /** Buttons that each turn on or off by themselves; the lit ones are on. */
     private void multiRow(String title, String about, String[] options, boolean[] lit, boolean enabled,
                           Choice flip) {
-        final Ui.FlowLayout chips = new Ui.FlowLayout(activity, dp(described ? 6 : 2));
+        final Ui.FlowLayout chips = new Ui.FlowLayout(activity, dp(6));
         for (int i = 0; i < options.length; ++i) {
             final int which = i;
             final View.OnClickListener click = v -> {
                 flip.pick(which);
                 changed();
             };
-            chips.addView(described ? Look.segment(activity, (lit[i] ? "✓ " : "") + options[i], lit[i], enabled, click)
-                    : Ui.chip(activity, (lit[i] ? "✓ " : "") + options[i], lit[i], enabled, click));
+            chips.addView(Look.segment(activity, (lit[i] ? "✓ " : "") + options[i], lit[i], enabled, click));
         }
         final StringBuilder value = new StringBuilder();
         for (int i = 0; i < options.length; ++i) {
@@ -1577,12 +1689,12 @@ final class SettingsMenu {
         card(title, about, chips, true, enabled);
     }
 
-    /** A button filling the control's place (dimmed when `label` is null: nothing to do now). */
+    /** A small button beside the name (none when `label` is null: nothing to do now). */
     void actionRow(String title, String about, String label, Runnable action) {
         valueRow(title, null, about, label, label != null, action);
     }
 
-    /** `value` in a frame (the amount, the version, the cache size), then the button beside it. */
+    /** `value` under the name (the amount, the version, the cache size), the button beside it. */
     void valueRow(String title, String value, String label, Runnable action) {
         valueRow(title, value, null, label, label != null, action);
     }
@@ -1592,45 +1704,21 @@ final class SettingsMenu {
         valueRow(title, value, null, label, enabled, action);
     }
 
-    /** As above, with the description the launcher shows under the value (the game leaves it out). */
+    /** As above, with the description under the value. */
     void valueRow(String title, String value, String about, String label, boolean enabled, Runnable action) {
-        if (described) {
-            final TextView button = label == null ? null
-                    : Look.small(activity, label, enabled ? Look.GOLD_LIGHT : Look.MUTED, enabled ? Look.GOLD : Look.BORDER,
-                            enabled ? v -> {
-                                action.run();
-                                changed();
-                            } : null);
-            if (button != null && !enabled) {
-                button.setAlpha(0.5f);
-                button.setFocusable(false);
-                button.setClickable(false);
-            }
-            launcherCard(title, value, about, button, null, true);
-            return;
+        final TextView button = label == null ? null
+                : Look.small(activity, label, enabled ? Look.GOLD_LIGHT : Look.MUTED, enabled ? Look.GOLD : Look.BORDER,
+                        enabled ? v -> {
+                            action.run();
+                            changed();
+                        } : null);
+        if (button != null && !enabled) {
+            button.setAlpha(0.5f);
+            button.setFocusable(false);
+            button.setClickable(false);
         }
-        final LinearLayout control = new LinearLayout(activity);
-        if (value != null) {
-            final TextView frame = Ui.text(activity, value, 13, Ui.TEXT);
-            frame.setGravity(Gravity.CENTER);
-            frame.setSingleLine(true);
-            frame.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            frame.setPadding(dp(4), 0, dp(4), 0);
-            frame.setBackgroundColor(Ui.FRAME);
-            control.addView(frame, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
-        }
-        final TextView button = Ui.chip(activity, label == null ? "–" : label.toUpperCase(java.util.Locale.ROOT),
-                false, enabled && label != null, v -> {
-                    action.run();
-                    changed();
-                });
-        final LinearLayout.LayoutParams params = value == null
-                ? new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
-                : new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.MATCH_PARENT);
-        if (value != null) params.leftMargin = dp(2);
-        control.addView(button, params);
-        card(title, null, control, false, true);
+        if (described) launcherCard(title, value, about, button, null, true);
+        else gameCard(title, value, about, null, button, true);
     }
 
     private int dp(int value) {

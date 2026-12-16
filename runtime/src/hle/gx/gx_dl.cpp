@@ -1698,11 +1698,16 @@ extern "C" void GX__CallDisplayList_80172f64(uint32_t listAddr, uint32_t nbytes)
         if (VPosDiagEnabled() && g_hleGxState.vtxDesc[GX_VA_POS] == GX_INDEX16) {
             LogDlWalkOnce(listAddr, list, nbytes);
         }
-        if (static bool s_softLogged = false; !s_softLogged && std::getenv("BASARA_DL_SOFT")) {
-            s_softLogged = true;
-            RT_LOGF(RT_TAG_GX, "BASARA_DL_SOFT on: display lists decoded per vertex\n");
-        }
-        if (static const bool soft = std::getenv("BASARA_DL_SOFT") != nullptr; soft) {
+        // Read once, at the first list with draws (after main() has applied env.txt). The log used to sit in
+        // its own `!logged && getenv()` test, and `logged` only turns true when the variable is set: with it
+        // unset, which is always, every list with draws scanned the whole environment (bionic's getenv is a
+        // linear strncmp walk), on the hottest runtime path of the testers' PGO profile.
+        static const bool soft = [] {
+            const bool on = std::getenv("BASARA_DL_SOFT") != nullptr;
+            if (on) RT_LOGF(RT_TAG_GX, "BASARA_DL_SOFT on: display lists decoded per vertex\n");
+            return on;
+        }();
+        if (soft) {
             EnsureAuroraFrameActive();
             GXMarkFrameWork();
             InvalidateAppliedAuroraState();

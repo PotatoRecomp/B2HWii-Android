@@ -2393,6 +2393,49 @@ static const CachedPipelineState& cached_pipeline_state(const PipelineConfig& co
   return entry.state;
 }
 
+// GX_LOAD_AURORA_ARRAYBASE gives an array a new base or size whenever the runtime's span for it changes: the HLE
+// display-list path binds maxIdx * stride + element bytes (gx_dl.cpp ApplyAuroraArraysForDisplayList), so lists that
+// share arrays but reach different indices rebind them, and so do XF matrix palettes and the GX thread's packed
+// copies. populate_pipeline_config reads an array's stride and byte order only (gx.cpp, the PNMTXIDX..TEX7
+// mappings), and a stride change dirties the pipeline through CP 0xB0, so a new base or size cannot change the
+// resolved pipeline: such a rebind marks the draw state dirty (the arrays are uploaded again, the draw is not merged)
+// and keeps the memo below, instead of sending the next draw down the long way. BASARA_GX_ARRAY_MEMO=0 drops the memo
+// on every rebind, as before. Read at the first rebind, after the runtime has applied env.txt.
+static bool array_rebind_keeps_pipeline() {
+  static const bool keep = [] {
+    const char* v = std::getenv("BASARA_GX_ARRAY_MEMO");
+    const bool on = v == nullptr || v[0] != '0';
+    Log.info("Array rebinds {} the resolved-pipeline memo (BASARA_GX_ARRAY_MEMO={})", on ? "keep" : "drop",
+             on ? 1 : 0);
+    return on;
+  }();
+  return keep;
+}
+
+// While StatTiming() is on (BASARA_LOG_FPS, the performance overlay): the memo's misses and the rebinds that kept
+// it, logged about every 10 s from the miss path, so a log shows what the memo saves.
+static std::atomic<uint64_t> g_statPipelineResolves{0}, g_statArrayKeeps{0};
+static void note_pipeline_resolve() {
+  const uint64_t resolves = g_statPipelineResolves.fetch_add(1, std::memory_order_relaxed) + 1;
+  if ((resolves & 1023u) != 0) {
+    return;
+  }
+  // Only ever reached under the FIFO lock, as the memo itself is.
+  static uint64_t lastNs = 0, lastResolves = 0, lastKeeps = 0;
+  const uint64_t now = stat_now_ns();
+  const uint64_t keeps = g_statArrayKeeps.load(std::memory_order_relaxed);
+  if (lastNs != 0 && now - lastNs < 10'000'000'000ull) {
+    return;
+  }
+  if (lastNs != 0) {
+    Log.info("Pipeline memo: {} resolves the long way, {} array rebinds kept the memo, in {} ms",
+             resolves - lastResolves, keeps - lastKeeps, (now - lastNs) / 1'000'000u);
+  }
+  lastNs = now;
+  lastResolves = resolves;
+  lastKeeps = keeps;
+}
+
 // Resolving a pipeline the long way costs a ~2.7KB zero-init, a full populate_pipeline_config, an XXH3 over the whole config and a memcmp against the hash-indexed slot -- roughly 11KB of memory traffic for a result that is almost always identical to the previous draw's.
 static const CachedPipelineState& resolve_pipeline_state(GXPrimitive prim, GXVtxFmt fmt) {
   struct Memo {
@@ -2411,6 +2454,9 @@ static const CachedPipelineState& resolve_pipeline_state(GXPrimitive prim, GXVtx
     return *memo.state;
   }
 
+  if (StatTiming()) {
+    note_pipeline_resolve();
+  }
   PipelineConfig config{};
   populate_pipeline_config(config, prim, fmt);
   // cached_pipeline_state hands back a reference into a fixed direct-mapped table, so the address stays valid; the entry it points at can only be rewritten by another call to that function, and every such call goes through this miss path and replaces the memo in the same breath.
@@ -3356,12 +3402,21 @@ bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
     auto& array = g_gxState.arrays[attrIdx];
     const auto newData = reinterpret_cast<void*>(arrayAddr);
     if (array.data != newData || array.size != arraySize || array.le != le) {
+      const bool orderChanged = array.le != le;
       array.data = newData;
       array.size = arraySize;
       array.le = le;
       // Only drop the cached upload when the backing array actually changes.
       array.cachedRange = {};
-      mark_pipeline_state_dirty();
+      // A new base or size leaves the pipeline as it was (array_rebind_keeps_pipeline); a new byte order does not.
+      if (orderChanged || !array_rebind_keeps_pipeline()) {
+        mark_pipeline_state_dirty();
+      } else {
+        g_gxState.stateDirty = true;
+        if (StatTiming()) {
+          g_statArrayKeeps.fetch_add(1, std::memory_order_relaxed);
+        }
+      }
     }
   } else if (subCmd == GX_LOAD_AURORA_TEXOBJ) {
     CHECK(pos + 34 <= size, "GX_LOAD_AURORA_TEXOBJ read overrun");

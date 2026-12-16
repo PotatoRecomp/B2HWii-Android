@@ -1386,6 +1386,22 @@ void invalidate_static_texture_cache() noexcept {
   g_gxState.stateDirty = true;
 }
 
+// A texture pack's file finished loading after the game already drew that texture with its original
+// pixels (aurora's 1.2.1 fix, here for Reload Textures and the background loads): the source caches
+// re-prove entries by their bytes, which have not changed, so they go; the revision bump retires the
+// memos in front of them. The content caches sit behind the replacement lookup and stay.
+static void drop_static_texture_sources() noexcept {
+  s_staticTextureSourceCache.clear();
+  s_staticPaletteTextureSourceCache.clear();
+  s_texObjSourceKeys.clear();
+  s_texObjPaletteSourceKeys.clear();
+  s_texObjSourceKeyMemo.reset();
+  s_texObjPaletteSourceKeyMemo.reset();
+  clear_static_source_front_cache();
+  note_texture_cache_stamp();
+  invalidate_static_texture_cache();
+}
+
 void clear_copy_texture_cache() noexcept {
   g_gxState.copyTextures.clear();
   g_gxState.copyTextureCache.clear();
@@ -1564,8 +1580,45 @@ GXState::CopyTextureRef* find_copy_texture_for_texobj(const GXTexObj_& obj) noex
   return nullptr;
 }
 
+// Save On-Screen Textures: a texture this draw samples from guest RAM, with the palette it uses. EFB copies
+// are left out (no pack replaces them), found as find_copy_texture_for_texobj finds them, without marking
+// them sampled.
+static void note_snapshot_texture(const GXTexObj_& obj) noexcept {
+  if (obj.data == nullptr) {
+    return;
+  }
+  const GXState::CopyTextureKey key{
+      .dest = obj.data,
+      .width = obj.width(),
+      .height = obj.height(),
+      .format = static_cast<GXTexFmt>(obj.format()),
+  };
+  if (const auto it = g_gxState.copyTextureCache.find(key); it != g_gxState.copyTextureCache.end() && it->second) {
+    return;
+  }
+  if (const auto it = g_gxState.copyTextures.find(obj.data);
+      it != g_gxState.copyTextures.end() && copy_ref_matches_texobj(it->second, obj)) {
+    return;
+  }
+  const GXTlutObj_* tlut = nullptr;
+  if (is_palette_format(obj.format())) {
+    const auto tlutIdx = static_cast<size_t>(obj.tlut);
+    if (tlutIdx >= g_gxState.loadedTluts.size() || g_gxState.loadedTluts[tlutIdx].data == nullptr) {
+      return;
+    }
+    tlut = &g_gxState.loadedTluts[tlutIdx];
+  }
+  gfx::texture_replacement::snapshot_note(obj, tlut);
+}
+
 void resolve_sampled_textures(const ShaderInfo& info) noexcept {
   ZoneScoped;
+
+  if (gfx::texture_replacement::take_finished_loads()) {
+    drop_static_texture_sources();
+  }
+  // Only for the few frames of a snapshot: before the memo shortcuts below, which skip most draws.
+  const bool snapshot = gfx::texture_replacement::snapshot_armed();
 
   for (u32 i = 0; i < MaxTextures; ++i) {
     if (!info.sampledTextures.test(i)) {
@@ -1573,6 +1626,9 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
     }
 
     GXTexObj_ obj = g_gxState.loadedTextures[i];
+    if (snapshot) [[unlikely]] {
+      note_snapshot_texture(obj);
+    }
     auto& textureBind = g_gxState.textures[i];
     const TextureResolveIdentity identity = make_texture_resolve_identity(obj);
     // NSMBW debugging: BASARA_NO_TEXMEMO resolves every sampled texture from scratch (no memo shortcuts).
@@ -2485,6 +2541,9 @@ wgpu::SamplerDescriptor aurora::gfx::TextureBind::get_descriptor() const noexcep
   const auto [magFilter, _] = wgpu_filter_mode(texObj.mag_filter());
   float minLod = texObj.min_lod();
   float maxLod = texObj.max_lod();
+  // The game's own texture is sampled with mipmaps (a replacement's levels come from its file, or are made for it
+  // when the game's texture has levels: texture_replacement.cpp make_mip_chain).
+  const bool gameMipmapped = mipFilter != wgpu::MipmapFilterMode::Undefined;
   if (ref && ref->isReplacement) {
     minFilter = wgpu::FilterMode::Linear;
     mipFilter = wgpu::MipmapFilterMode::Linear;
@@ -2499,7 +2558,9 @@ wgpu::SamplerDescriptor aurora::gfx::TextureBind::get_descriptor() const noexcep
   u16 maxAnisotropy = wgpu_aniso(texObj.max_aniso());
   // Texture Detail: mipmapped textures (the 3D world; menus are not mipmapped) are filtered
   // trilinear + anisotropic, so ground and walls seen at an angle stay sharp.
-  if (aurora::gx::g_textureFilterMode > 0 && ref && !ref->isReplacement && !ref->hasArbitraryMips &&
+  // A replacement with levels, for a texture the game mipmaps, too. Arbitrary mips never: anisotropy pushes their
+  // levels farther away (Dolphin turns it off for them).
+  if (aurora::gx::g_textureFilterMode > 0 && ref && (!ref->isReplacement || gameMipmapped) && !ref->hasArbitraryMips &&
       ref->mipCount > 1 && mipFilter != wgpu::MipmapFilterMode::Undefined && maxLod > 0.f &&
       magFilter == wgpu::FilterMode::Linear) {
     minFilter = wgpu::FilterMode::Linear;
@@ -2508,7 +2569,8 @@ wgpu::SamplerDescriptor aurora::gfx::TextureBind::get_descriptor() const noexcep
     maxAnisotropy = std::max<u16>(maxAnisotropy,
                                   std::min<u16>(want, std::max<u16>(aurora::webgpu::g_graphicsConfig.textureAnisotropy, 1)));
   }
-  if (maxAnisotropy > 1 && !supports_wgpu_aniso(magFilter, minFilter, mipFilter)) {
+  if (maxAnisotropy > 1 && (!supports_wgpu_aniso(magFilter, minFilter, mipFilter) ||
+                            (ref && ref->isReplacement && ref->hasArbitraryMips))) {
     maxAnisotropy = 1;
   }
   return {

@@ -1575,6 +1575,7 @@ public final class LauncherActivity extends Activity {
             chosen(data.getData());
             return;
         }
+        if (TextureImport.onResult(this, requestCode, resultCode, data)) return;
         // Settings > Save Data through the phone's own picker (without file access).
         SaveData.onResult(this, requestCode, resultCode, data, this::endGame);
     }

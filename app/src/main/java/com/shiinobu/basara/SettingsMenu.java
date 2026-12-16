@@ -74,7 +74,10 @@ final class SettingsMenu {
     SystemRows systemRows;
     /** The game's Save State rows (GameActivity.stateRows); null outside the game. */
     SystemRows stateRows;
-    /** Closes the game's menu and lets the game run (a save state is made at the game's next frame). */
+    /**
+     * Closes the game's menu and lets the game run (a save state is made at the game's next frame; Save On-Screen
+     * Textures and Reload Textures work on its next frames).
+     */
     Runnable resumeGame;
     /** The game's menu lists its categories again (Save States switched on or off). */
     Runnable sectionsChanged;
@@ -447,10 +450,44 @@ final class SettingsMenu {
     /** Everything about the game's textures: packs, dump, the key report and HD Textures. */
     private void showTextures() {
         showCustomTextures();
+        if (inGame && resumeGame != null && AppFiles.hasFileAccess(activity)) {
+            group(Tr.t("Texture Creator"));
+            showTextureCreator();
+        }
         group(Tr.t("Mod Tools"));
         showTextureTools();
         group(Tr.t("HD Textures"));
         showHdTextures();
+    }
+
+    /**
+     * In the game: what a skin maker presses most. Pause on the hero, save what is on screen, edit the PNGs
+     * into a mod, reload (TextureTools; the steps are in Textures/README.txt).
+     */
+    private void showTextureCreator() {
+        actionRow(Tr.t("Save On-Screen Textures"), Tr.t("Closes the menu and saves every texture of the "
+                        + "next frames as a PNG, with an index.txt (most used first), to Textures/Dump/Snapshot_<date>. "
+                        + "Pause on your hero first."),
+                Tr.t("Save"), () -> TextureTools.snapshot(activity, resumeGame));
+        actionRow(Tr.t("Reload Textures"), settings.customTextures()
+                        ? Tr.t("Reads the ticked mods again, ticks changed below too, so an edited PNG shows "
+                                + "without a restart.")
+                        : Tr.t("Turn Custom Textures on to choose."),
+                settings.customTextures() ? Tr.t("Reload") : null,
+                () -> TextureTools.reload(activity, settings, resumeGame));
+    }
+
+    /** Texture Size: large textures of the mods shrunk as they load. */
+    private void showTextureScale() {
+        final int[] scales = AppSettings.TEXTURE_SCALES;
+        int selected = 0;
+        for (int i = 0; i < scales.length; ++i) if (scales[i] == settings.textureScale()) selected = i;
+        restart(null);
+        choiceRow(Tr.t("Texture Size"), Tr.t("For the textures of mods: smaller ones take less GPU memory (RAM on "
+                        + "a phone) and upload faster; reading the files takes as long. 2x stays sharp, 1x is the "
+                        + "game's own size."),
+                new String[] {Tr.t("Full"), "2x", "1x"}, selected, true,
+                which -> settings.setTextureScale(scales[which]));
     }
 
     /**
@@ -561,6 +598,10 @@ final class SettingsMenu {
             rows.addView(bulk, Ui.matchWidth(dp(8)));
         }
         valueRow(Tr.t("Mods Folder"), folder, Tr.t("Rescan"), () -> TexturePacks.recount());
+        actionRow(Tr.t("Import Mod (.zip)"), Tr.t("A texture mod shared as a .zip: unpacked into its own "
+                        + "folder here, then shown above, not ticked."),
+                Tr.t("Import"), () -> TextureImport.start(activity, this::changed));
+        showTextureScale();
     }
 
     /** One line of what the ticked mods add up to, then each problem found, in the warning colour. */
@@ -789,6 +830,21 @@ final class SettingsMenu {
                                 + "storage: turn it off when done.")
                         : Tr.t("Turn Custom Textures on to choose."),
                 settings.dumpTextures(), settings.customTextures(), on -> settings.setDumpTextures(on));
+        final boolean dumping = settings.customTextures() && settings.dumpTextures();
+        restart(null);
+        toggleRow(Tr.t("Session Folders"), dumping
+                        ? Tr.t("Each start of the game dumps into its own folder, ") + folder + Tr.t("/Dump/Session_<date>: "
+                                + "it holds only what that session showed (one battle, for example).")
+                        : Tr.t("Turn Dump Textures on to choose."),
+                settings.dumpSessions(), dumping, on -> settings.setDumpSessions(on));
+        toggleRow(Tr.t("Texture Creator Mode"), settings.customTextures()
+                        ? Tr.t("While playing, a ticked mod is reloaded a moment after one of its files changes "
+                                + "(looked at every 2 s): save a PNG and see it in the game. Turn it off when done.")
+                        : Tr.t("Turn Custom Textures on to choose."),
+                settings.textureCreator(), settings.customTextures(), on -> {
+                    settings.setTextureCreator(on);
+                    if (inGame) TextureTools.setWatch(on);
+                });
         restart(null);
         toggleRow(Tr.t("Report Texture Keys"), Tr.t("Lists the name of every texture the game uses in the log (only "
                         + "the names, no pictures), so testers can check that texture packs match the game."),

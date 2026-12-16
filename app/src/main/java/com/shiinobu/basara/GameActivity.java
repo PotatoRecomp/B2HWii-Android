@@ -233,10 +233,19 @@ public final class GameActivity extends SDLActivity
             if (textures != null) Os.setenv("BASARA_TEXTURE_DIR", textures.getAbsolutePath(), true);
             // Only the mods ticked in Settings, in their order (TexturePacks).
             if (settings.customTextures() && textures != null) {
-                Os.setenv("BASARA_TEXTURE_PACKS",
-                        TexturePacks.envValue(TexturePacks.load(settings, textures), textures), true);
+                Os.setenv("BASARA_TEXTURE_PACKS", TexturePacks.gamePacks(this, settings, textures), true);
             }
+            // Dumps and Save On-Screen Textures go to Textures/Dump, Custom Textures on or not; Session Folders
+            // and Texture Creator Mode (texture_replacement.cpp).
+            final java.io.File modFolder = AppFiles.textureDir();
+            if (modFolder != null) {
+                Os.setenv("AURORA_TEXTURE_DUMP_DIR", new java.io.File(modFolder, "Dump").getAbsolutePath(), true);
+            }
+            Os.setenv("AURORA_DUMP_SESSION", settings.dumpTextures() && settings.dumpSessions() ? "1" : "0", true);
+            Os.setenv("AURORA_TEXTURE_WATCH", settings.customTextures() && settings.textureCreator() ? "1" : "0", true);
             if (hdCache != null) Os.setenv("BASARA_HD_CACHE_DIR", hdCache.getAbsolutePath(), true);
+            // Texture Size: replacements over N times their texture are halved as they load (texture_replacement.cpp).
+            Os.setenv("AURORA_REPLACEMENT_MAX_SCALE", String.valueOf(settings.textureScale()), true);
             // Sustained Performance: the system holds steady clocks, so the game thread is not pinned to
             // the fastest cores and no ADPF boost is asked for (runtime/src/cpu_boost.cpp). env.txt wins.
             appliedSustained = sustainedMode();
@@ -251,8 +260,10 @@ public final class GameActivity extends SDLActivity
                 Os.setenv("BASARA_PERF_SAMPLER", "1", false);
             }
             // Low RAM (ARMSX2 caps its texture pools on weak phones): a smaller cache for replaced textures.
+            // texture_replacement.cpp keeps 256 MB at 4.5 GB or less on its own and takes this only as a lower
+            // cap, so 512 here was 256 in effect.
             final long ram = DeviceProfile.ramMb(this);
-            if (ram > 0 && ram < 4608) Os.setenv("AURORA_REPLACEMENT_CACHE_MB", settings.hdTextures() != 0 ? "192" : "512", false);
+            if (ram > 0 && ram < 4608) Os.setenv("AURORA_REPLACEMENT_CACHE_MB", settings.hdTextures() != 0 ? "192" : "256", false);
             // Upload Memory: Auto leaves the choice to the start-up measurement (vk_webgpu.cpp).
             if (settings.uploadMemory() != 0) {
                 Os.setenv("AURORA_VK_CACHED_STAGING", settings.uploadMemory() == 2 ? "1" : "0", false);
@@ -408,6 +419,13 @@ public final class GameActivity extends SDLActivity
         if (motion != null) {
             motion.start(settings.motionTilt(), settings.motionShake());
         }
+    }
+
+    /** Settings > Textures > Import Mod picks its .zip with the system's picker (TextureImport). */
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        TextureImport.onResult(this, requestCode, resultCode, data);
     }
 
     @Override

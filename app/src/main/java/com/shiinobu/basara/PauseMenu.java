@@ -75,7 +75,9 @@ final class PauseMenu {
         menu = new SettingsMenu(game, rows, true, game::applyLiveSettings);
         menu.systemRows = game::systemRows;
         menu.stateRows = game::stateRows;
-        menu.resumeGame = this::close;  // a save state is made at the game's next frame, with the menu gone
+        // Closes the menu so the game runs: a save state is made at its next frame; Settings > Textures'
+        // Save On-Screen Textures and Reload Textures happen at its next frames.
+        menu.resumeGame = this::close;
 
         root = new FrameLayout(game);
         // Clear of a camera cutout on either short edge, and of bars a swipe brings in; the dim itself

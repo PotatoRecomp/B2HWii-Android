@@ -5,7 +5,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.regex.Pattern;
 
 /**
  * Texture mods: each folder in Textures/ is one mod (Dump/ is not), and the files left directly in
@@ -28,12 +27,9 @@ final class TexturePacks {
         }
     }
 
-    /** A replacement the game can match, as aurora's parse_replacement_filename reads it. */
-    private static final Pattern NAME = Pattern.compile(
-            "(?i)tex1_\\d+x\\d+_(m_)?([0-9a-f]{1,16}|\\$)(_([0-9a-f]{1,16}|\\$))?_\\d+\\.(png|dds)");
-
+    /** A replacement the game can match, as aurora's texture_replacement_util.hpp reads it (TextureNames). */
     static boolean isTextureName(String name) {
-        return NAME.matcher(name).matches();
+        return TextureNames.isTextureName(name);
     }
 
     private static boolean isImage(String name) {
@@ -85,6 +81,15 @@ final class TexturePacks {
             out.append(p.name.equals(LOOSE) ? LOOSE : new File(root, p.name).getAbsolutePath()).append('\n');
         }
         return out.toString();
+    }
+
+    /**
+     * BASARA_TEXTURE_PACKS, at the start and again by Reload Textures (TextureTools): the ticked mods, none
+     * while Custom Textures is off.
+     */
+    static String gamePacks(android.content.Context context, AppSettings settings, File root) {
+        if (!settings.customTextures() || root == null) return "";
+        return envValue(load(settings, root), root);
     }
 
     /** What a scan found in one mod (or in the loose files). */
@@ -188,10 +193,9 @@ final class TexturePacks {
         }, "texture-pack-count").start();
     }
 
-    /** The texture a file replaces: its name without the extension, lower case (png and dds alike). */
+    /** The texture a file replaces: TextureNames.key (lower case, no extension, no _m or _arb). */
     private static String key(String fileName) {
-        final int dot = fileName.lastIndexOf('.');
-        return (dot < 0 ? fileName : fileName.substring(0, dot)).toLowerCase(java.util.Locale.ROOT);
+        return TextureNames.key(fileName);
     }
 
     private static void collectKeys(File dir, java.util.Set<String> out) {
@@ -236,6 +240,8 @@ final class TexturePacks {
                 final int tab = line.indexOf('\t');
                 if (tab < 0 || !seenLines.add(line)) continue;
                 final String path = line.substring(tab + 1).replace('\\', '/');
+                // A file outside Textures/ (the HD cache, a mod package's pack) is written with its full path.
+                if (path.startsWith("/") || path.startsWith("../")) continue;
                 final int slash = path.indexOf('/');
                 final Used u = out.computeIfAbsent(slash < 0 ? LOOSE : path.substring(0, slash), k -> new Used());
                 if (line.startsWith("ok")) {

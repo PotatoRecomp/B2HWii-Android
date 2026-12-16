@@ -57,7 +57,7 @@ constexpr uint32_t kLookAtReturn = 0x8004FF1Cu;       // 8004FE9C's call of the 
 constexpr uint32_t kPerspectiveReturn = 0x8004FF4Cu;  // and of the perspective wrapper 802BF3F4
 // Camera fields.
 constexpr uint32_t kEvent = 0x24u, kFollowed = 0x960u, kSpecial = 0x9B4u, kProjection = 0xA2Cu, kView = 0xA7Cu,
-                   kTarget = 0xACCu, kEye = 0xAECu, kUp = 0xBF0u, kMode = 0xC3Cu;
+                   kTarget = 0xACCu, kEye = 0xAECu, kUp = 0xBF0u, kFov = 0xC30u, kMode = 0xC3Cu;
 // Where the lookAt's eye and target go: 8004FE9C's frame, whose temporaries at sp+0x10..0x67 (the rolled up vector,
 // the quaternion and its matrix) are used up before 8004FF18 and not read after it.
 constexpr uint32_t kFrameEye = 0x40u, kFrameTarget = 0x50u;
@@ -165,13 +165,26 @@ float CutHeight() {
     return s_height;
 }
 
-// The near plane of the cutaway at this blend (t, eased): it moves out with the eye, a step behind it.
-float CutNear(const Level& level, float t) {
+// The near plane of the cutaway at this blend (t, eased): it moves out with the eye, a step behind it. It stays
+// short of the ground at the bottom of the picture: on a low, far view (Custom 30 degrees, 30 m) the plane 40 above
+// the point looked at would cut into the field in front of the character. The bottom edge of the view meets the
+// character's level at a depth of eye height / sin(pitch + half fovY) x cos(half fovY), the vertical half angle
+// from +0xC30 and 802BF3F4's m11 scale 0.9333 (split screen's 1.8667 narrows it, which only leaves more room);
+// the plane stays within 90 % of that. The levels never reach it (High: 189 against 196).
+float CutNear(const Level& level, float fovY, float t) {
     const float height = CutHeight();
     if (height <= 0.0f) return 0.0f;
-    const float sinPitch = std::sin(level.pitch * 0.01745329252f);
+    constexpr float kDeg = 0.01745329252f;
+    const float sinPitch = std::sin(level.pitch * kDeg);
     if (!(sinPitch > 0.1f)) return 0.0f;
-    return std::max(0.0f, level.distance - height / sinPitch) * t * t;
+    float cut = std::max(0.0f, level.distance - height / sinPitch);
+    const float halfFov = std::atan(std::tan(0.5f * std::clamp(fovY, 10.0f, 120.0f) * kDeg) / 0.93333334f);
+    const float below = level.pitch * kDeg + halfFov;
+    if (below < 1.55f) {
+        const float eyeHeight = level.distance * sinPitch + kPlayerHeight;
+        cut = std::min(cut, 0.9f * eyeHeight / std::sin(below) * std::cos(halfFov));
+    }
+    return cut * t * t;
 }
 
 // The camera's slot: player 1's, or player 2's in split screen; -1 for any other camera.
@@ -291,13 +304,13 @@ void BasaraTopCam_BeforeLookAt(CpuContext* ctx) {
     WriteVec(sp + kFrameTarget, Lerp(gameTarget, target, t));
     ctx->gpr[4] = sp + kFrameEye;
     ctx->gpr[6] = sp + kFrameTarget;
-    s.cutNear = CutNear(s.level, t);
+    float fov = 40.0f;
+    ReadF32(cam + kFov, fov);
+    s.cutNear = CutNear(s.level, fov, t);
     static bool s_logged = false;
     if (!s_logged && s.blend >= 1.0f) {
         s_logged = true;
         const Vec d = Sub(gameTarget, gameEye);
-        float fov = 0.0f;
-        ReadF32(cam + 0xC30u, fov);
         RT_LOGF(RT_TAG_VI, "camera: top-down on (pitch %.0f, distance %.0f, cutaway near %.0f; the game's camera "
                 "%.0f from its target, fov %.1f, eye %.0f %.0f %.0f)\n", s.level.pitch, s.level.distance, s.cutNear,
                 std::sqrt(Dot(d, d)), fov, gameEye.x, gameEye.y, gameEye.z);

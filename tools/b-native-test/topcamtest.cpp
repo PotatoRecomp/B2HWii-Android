@@ -287,6 +287,29 @@ int main(int argc, char** argv) {
 
         // With the camera distance back to 1 and the widened view on when top-down is off.
         Cheats::SetCameraDistance(1.0f);
+        // A low, far Custom view: the cutaway stops short of the ground at the bottom of the picture.
+        if (!envView && !cutOff) {
+            TopCam::SetView(30, 300);
+            CpuContext l = LookAtContext(kCam);
+            BasaraTopCam_BeforeLookAt(&l);
+            const std::array<double, 12> low = RunLookAt(l);
+            CpuContext lp = p;
+            lp.fpr[8].d = 2.0;
+            BasaraTopCam_BeforePerspective(&lp);
+            // The bottom edge of the view (802BF3F4's vertical half angle: tan 20 / 0.9333), down to the
+            // character's level.
+            const double half = std::atan(std::tan(20.0 * kDeg) / 0.93333334);
+            const V dirView = Unit({0.0, -std::tan(half), -1.0});
+            const V dir = Row(low, 0) * dirView.x + Row(low, 1) * dirView.y + Row(low, 2) * dirView.z;
+            const V lowEye = RV(l.gpr[4]);
+            const V ground = lowEye + dir * ((character.y - lowEye.y) / dir.y);
+            const double groundDepth = -Transform(low, ground).z;
+            std::printf("low view: near %.1f, the ground at the bottom edge %.1f deep (the plain cutaway %.1f)\n",
+                        lp.fpr[8].d, groundDepth, 300.0 - 40.0 / std::sin(30.0 * kDeg));
+            Check(lp.fpr[8].d > 100.0 && lp.fpr[8].d < groundDepth * 0.95,
+                  "low view: the cutaway stops short of the ground");
+            TopCam::SetView(75, 230);
+        }
         if (!envView) {
             TopCam::SetView(0, 0);
             const int easing = Settle(kCam, 20);

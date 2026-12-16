@@ -22,8 +22,10 @@
 // session (Cheats::Available).
 // Roofs, gates and high walls between the eye and the character would hide the character from up there, so the
 // camera cuts them away as top-down games do: the perspective gets its near plane moved up to kCutHeight above the
-// point looked at. Nothing nearer to the eye than that is drawn (the culling reads the same matrices); the
-// character, the ground and the people on it stay. GX fog, given the game's own near and far, thins out with it.
+// point looked at (short of the ground at the bottom of the picture, CutNear). Nothing nearer to the eye than that
+// is drawn; the character, the ground and the people on it stay. GX fog, given the game's own near and far, thins
+// out with it. The game wakes soldiers by its camera's view (display_settings.cpp, Real Widescreen), so the ones
+// around the character wake instead of the ones ahead of the game's camera: one more reason it stays out of LAN play.
 // Units are about 10 cm (the target height 16, the camera 61 away): the levels are SB3Utage's (1 m = 100 units
 // there) at a tenth. The game's own culling of the map's cells (80343CE8 for the props, 80290ADC for the soldiers in
 // them) follows the game's eye and heading, not the matrices: the 34 cells of 200 units it keeps reach one cell

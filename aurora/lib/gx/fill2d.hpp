@@ -64,11 +64,17 @@ inline LayerMap layer_map(float minX, float maxX, float minY, float maxY, float 
     const float outer = std::max(-minX, maxX);
     const float near = -minX > maxX ? std::fabs(maxX) : std::fabs(minX);
     const bool halfPage = height >= 1.9f && near < 0.004f && outer >= 0.97f && outer <= 1.05f;
+    // B2H: and so is a tall panel from inside the game's frame out to one side or past it (the loot screen's board,
+    // x -0.075..1.101 and its plain backing -0.094..1.000, 1.25 to 1.5 high): mapped by its two ends it stretched 15%
+    // wider than on a 16:9 screen, its right end on the screen's edge (pgo12 shots). It keeps the squeeze and is cut
+    // at the side. Bands stay mapped: under half the frame high (a message band, a menu's sliding rows), screen high
+    // (a wipe), across to the other side, or a half from the very middle.
+    const bool sidePanel = height >= 0.5f && height < 1.9f && outer >= 0.97f && near >= 0.05f && near < 0.9f;
     const float side = halfPage ? 0.0f
                                 : ramp(outer, 0.97f, 0.99f) * (1.0f - ramp(outer, 1.05f, 1.1f)) *
                                       (1.0f - ramp(near, 0.002f, 0.004f)) * ramp(height, 0.04f, 0.08f);
     const float tall = halfPage ? 0.0f : ramp(height, 1.5f, 1.9f);
-    const float wide = std::max({ramp(width, 1.0f, 1.7f) * ramp(height, 0.04f, 0.08f), tall, side});
+    const float wide = sidePanel ? 0.0f : std::max({ramp(width, 1.0f, 1.7f) * ramp(height, 0.04f, 0.08f), tall, side});
     if (wide > 0.0f) {
       // An end past the game's side is taken at the side: the game's x = +-1 lands on the screen's edge, so what
       // the game keeps past its side stays out of view. A draw wholly past one side keeps its own ends.

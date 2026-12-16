@@ -134,6 +134,17 @@ int main() {
     check(!page_448(-1.0f, 1.0f, -1.143f, 1.143f, true), "a full-width square background centred on the frame is no page");
   }
 
+  // The loot screen's board, a tall panel from inside out past the right side: squeezed and cut there, its plain
+  // backing that ends at the side squeezed too; a thin band the same width and a band across both sides stay mapped.
+  {
+    const LayerMap board = layer_map(-0.075f, 1.101f, -0.538f, 0.968f, s, false, false, kInner, kEdge, kClip);
+    const LayerMap backing = layer_map(-0.094f, 1.0f, -0.536f, 0.714f, s, false, false, kInner, kEdge, kClip);
+    check(!board.on && board.clip && !backing.on, "the loot screen's tall side panel keeps the squeeze");
+    const LayerMap band = layer_map(-0.075f, 1.101f, 0.6f, 0.9f, s, false, false, kInner, kEdge, kClip);
+    const LayerMap across = layer_map(-1.0f, 1.0f, -0.5f, 0.5f, s, false, false, kInner, kEdge, kClip);
+    check(band.on && across.on, "a thin band past the side and a panel across both sides stay mapped");
+  }
+
   // A movie, full frame: never mapped, never cut, so it keeps the 4:3 shape between black sides.
   {
     const LayerMap movie = layer_map(-1.0f, 1.0f, -1.0f, 1.0f, s, true, false, kInner, kEdge, kClip);

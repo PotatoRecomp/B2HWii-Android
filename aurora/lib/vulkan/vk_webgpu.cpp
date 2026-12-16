@@ -1093,11 +1093,41 @@ extern std::atomic<uint64_t> g_gpuNanos;
 extern std::atomic<uint64_t> g_gpuFrames;
 } // namespace aurora
 
+// webgpu/gpu.cpp: the PowerVR float TEV guard's byte, around a build this file serialises.
+extern "C" void aurora_pipeline_driver_mark(bool inDriver);
+
 namespace {
 
 WGPUDeviceImpl* g_device = nullptr;
 WGPUInstanceImpl* g_instanceObj = nullptr;
 VkInstance g_vkInstance = VK_NULL_HANDLE;
+
+// One pipeline build in the driver at a time (aurora_vk_set_serial_pipeline_builds): shader modules, the
+// pipeline and the modules' end under g_pipelineBuildMutex. PowerVR with the float TEV forms (webgpu/gpu.cpp
+// choose_gpu_compat): a BXM-8-256 on Vulkan 1.3.303 aborted inside vkCreateGraphicsPipelines with four workers
+// building at once (SB3Utage 1.0.7.1), and Godot serialises the same calls on PowerVR (godot #123614).
+std::atomic<bool> g_serialPipelineBuilds{false};
+std::mutex g_pipelineBuildMutex;
+
+// Held for one pipeline build when builds are serialised; tells gpu.cpp's guard the build is in the driver.
+struct PipelineBuildHold {
+  std::unique_lock<std::mutex> lock;
+  PipelineBuildHold() {
+    if (g_serialPipelineBuilds.load(std::memory_order_acquire)) {
+      lock = std::unique_lock<std::mutex>(g_pipelineBuildMutex);
+      aurora_pipeline_driver_mark(true);
+    }
+  }
+  ~PipelineBuildHold() { release(); }
+  void release() {
+    if (lock.owns_lock()) {
+      aurora_pipeline_driver_mark(false);
+      lock.unlock();
+    }
+  }
+  PipelineBuildHold(const PipelineBuildHold&) = delete;
+  PipelineBuildHold& operator=(const PipelineBuildHold&) = delete;
+};
 
 void ReportError(WGPUDeviceImpl* dev, const std::string& message) {
   Log("error: %s", message.c_str());
@@ -4264,6 +4294,7 @@ WGPURenderPipeline wgpuDeviceCreateRenderPipeline(WGPUDevice dev, const WGPURend
        !CompileWgsl(dev, descriptor->fragment->module, fsEntry, descriptor->layout, fsCode))) {
     return pipeline; // VK_NULL_HANDLE pipeline: draws with it are skipped
   }
+  PipelineBuildHold buildHold;
   const VkShaderModule vs = MakeModule(dev, vsCode);
   const VkShaderModule fs = descriptor->fragment != nullptr ? MakeModule(dev, fsCode) : VK_NULL_HANDLE;
   std::array<VkPipelineShaderStageCreateInfo, 2> stages{{
@@ -4445,6 +4476,7 @@ WGPURenderPipeline wgpuDeviceCreateRenderPipeline(WGPUDevice dev, const WGPURend
   if (fs != VK_NULL_HANDLE) {
     vkDestroyShaderModule(dev->device, fs, nullptr);
   }
+  buildHold.release();
   NotePipelineCreated(dev);
   return pipeline;
 }
@@ -4462,6 +4494,7 @@ WGPUComputePipeline wgpuDeviceCreateComputePipeline(WGPUDevice dev, const WGPUCo
   if (!CompileWgsl(dev, descriptor->compute.module, entry, descriptor->layout, code)) {
     return pipeline;
   }
+  PipelineBuildHold buildHold;
   const VkShaderModule module = MakeModule(dev, code);
   const VkComputePipelineCreateInfo info{
       .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
@@ -4480,6 +4513,7 @@ WGPUComputePipeline wgpuDeviceCreateComputePipeline(WGPUDevice dev, const WGPUCo
     pipeline->pipeline = VK_NULL_HANDLE;
   }
   vkDestroyShaderModule(dev->device, module, nullptr);
+  buildHold.release();
   NotePipelineCreated(dev);
   return pipeline;
 }
@@ -5892,6 +5926,17 @@ void aurora_vk_set_next_pass_area(uint32_t x, uint32_t y, uint32_t width, uint32
   }
   t_nextPassArea = VkRect2D{{static_cast<int32_t>(x), static_cast<int32_t>(y)}, {width, height}};
   t_nextPassAreaSet = true;
+}
+
+// One pipeline build in the driver at a time from now on (webgpu/gpu.cpp: PowerVR with the float TEV forms),
+// before the first pipeline is built. AURORA_VK_SERIAL_PIPELINES=1/0 forces it on/off whatever is asked.
+void aurora_vk_set_serial_pipeline_builds(bool on) {
+  if (const char* v = std::getenv("AURORA_VK_SERIAL_PIPELINES"); v != nullptr && v[0] != '\0') {
+    on = v[0] == '1';
+  }
+  if (g_serialPipelineBuilds.exchange(on, std::memory_order_acq_rel) != on && on) {
+    Log("pipelines: one build in the driver at a time");
+  }
 }
 
 } // extern "C"

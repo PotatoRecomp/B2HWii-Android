@@ -27,9 +27,15 @@
 #include <webgpu/webgpu_cpp.h>
 
 #include "../gfx/common.hpp"
+#include "../fs_helper.hpp"
 #include "../internal.hpp"
 #include "../window.hpp"
 #include "../dolphin/vi/vi_internal.hpp"
+
+#if defined(__ANDROID__) || defined(__linux__)
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 #if defined(WEBGPU_DAWN) && !defined(__MINGW32__)
 #include "../dawn/BackendBinding.hpp"
@@ -67,6 +73,8 @@ extern "C" void aurora_vk_clear_attachments(WGPURenderPassEncoder pass, bool cle
                                             bool clearDepth, float depth, uint32_t x, uint32_t y, uint32_t width,
                                             uint32_t height);
 extern "C" void aurora_vk_set_next_pass_area(uint32_t x, uint32_t y, uint32_t width, uint32_t height);
+extern "C" void aurora_vk_set_serial_pipeline_builds(bool on);
+static void set_serial_pipeline_builds(bool on) { aurora_vk_set_serial_pipeline_builds(on); }
 bool vulkan_backend_active() noexcept { return aurora_wgpu_vk; }
 static void set_vulkan_backend(bool on) { aurora_wgpu_vk = on; }
 void vulkan_flush_buffer_range(const wgpu::Buffer& buffer, uint64_t offset, uint64_t size) noexcept {
@@ -103,6 +111,7 @@ wgpu::RenderPassEncoder begin_render_pass_in_area(const wgpu::CommandEncoder& en
   return encoder.BeginRenderPass(&descriptor);
 }
 #else
+static void set_serial_pipeline_builds(bool) {}
 bool vulkan_backend_active() noexcept { return false; }
 static void set_vulkan_backend(bool) {}
 static bool vulkan_backend_has_bc() { return true; }
@@ -163,6 +172,12 @@ uint32_t g_shaderDebug = 0;
 // GX TEV and texcoords in float math (gx/shader.cpp; see choose_gpu_compat).
 bool g_fastTev = false;
 bool g_fastTexcoords = false;
+// PowerVR B-Series on a Vulkan 1.3 driver, float TEV chosen by default (choose_gpu_compat): the file
+// pipeline_cache.db-pvrbuild, whose first byte is '1' while a pipeline build is inside the driver
+// (aurora_pipeline_driver_mark, from the Vulkan backend). -1 when the guard is not armed.
+static int g_pvrBuildGuardFd = -1;
+static std::mutex g_pvrBuildGuardMutex;
+static int g_pvrBuildsInDriver = 0;
 static std::string g_adapterName;
 // Written by Dawn's device-loss callback and consumed at ordered frame boundaries. Keep the
 // callback free of logging, allocation, teardown and renderer state mutation.
@@ -369,9 +384,73 @@ static void choose_gpu_compat() {
   // BXM-8-256 on 1.1.170), and B2H has no crash guard that would fall back on such a phone; a B-Series on
   // Vulkan 1.3 played on them there (battles ~34 ms of GPU a frame against ~76 ms). BASARA_FAST_TEV /
   // BASARA_FAST_UV =0 turn either off, =1 on anywhere (gfx flags nofasttev / nofastuv turn them off).
+  //
+  // PowerVR B-Series (or newer, not Rogue) on a Vulkan 1.3 driver through aurora's Vulkan backend gets the
+  // float forms too, as SB3Utage gives them (1.0.7.3 on): there an Infinix X6851 (BXM-8-256, 1.3.303) played
+  // 40 minutes on them, its battles ~34 ms of GPU a frame against ~76 ms, and its earlier crashes were four
+  // pipeline builds racing in the driver. B2H's BXM-8-256 (Xiaomi 2409FPCC4G, the same 1.3.303 driver) spends
+  // 87-92% of a 41-58 ms battle frame in the scene pass at 2133x960 on the integer forms ("gpu passes",
+  // 2026-12-16), where the fragment shader is the cost (a 2133x960 movie quad alone takes 4.2 ms). With them
+  // the driver builds one pipeline at a time (aurora_vk_set_serial_pipeline_builds), and a guard falls back:
+  // a build still inside the driver when the process ended (pipeline_cache.db-pvrbuild, a compiler crash, or
+  // the app closed mid-build) writes pipeline_cache.db-inttev, and from then on this phone keeps the integer
+  // forms (Clear Shader Cache removes both files). Not on Dawn, Rogue, or PowerVR drivers below Vulkan 1.3
+  // (their compilers crashed on the float forms). Either env variable or gfx flag set leaves the guard out.
+  // BASARA_PVR_FLOAT_TEV=0 keeps PowerVR on the integer forms as before.
   {
-    const auto choose = [powervr](const char* env, std::string_view off) {
-      bool want = !gfx_flag(off) && !powervr;
+    const auto given = [](const char* env) {
+      const char* v = std::getenv(env);
+      return v != nullptr && v[0] != '\0';
+    };
+    bool pvrFloat = false;
+    if (powervr && g_backendType == wgpu::BackendType::Vulkan && vulkan_backend_active() &&
+        !contains_ignore_case(text(g_adapterInfo.device), "rogue") && !powervrOldVulkan &&
+        !given("BASARA_FAST_TEV") && !given("BASARA_FAST_UV") && !gfx_flag("nofasttev") && !gfx_flag("nofastuv")) {
+      const char* v = std::getenv("BASARA_PVR_FLOAT_TEV");
+      pvrFloat = v == nullptr || v[0] != '0';
+    }
+#if defined(__ANDROID__) || defined(__linux__)
+    if (pvrFloat && g_config.pipelineCachePath != nullptr && g_config.pipelineCachePath[0] != '\0') {
+      const auto dir = fs_path_from_string(g_config.pipelineCachePath);
+      const auto intTevPath = fs_path_to_string(dir / "pipeline_cache.db-inttev");
+      const auto buildPath = fs_path_to_string(dir / "pipeline_cache.db-pvrbuild");
+      bool intTev = false;
+      if (std::FILE* f = std::fopen(intTevPath.c_str(), "r")) {
+        std::fclose(f);
+        intTev = true;
+        Log.info("GX TEV: PowerVR keeps the integer forms (pipeline_cache.db-inttev)");
+      } else if (std::FILE* f = std::fopen(buildPath.c_str(), "r")) {
+        const int c = std::fgetc(f);
+        std::fclose(f);
+        if (c == '1') {
+          if (std::FILE* marker = std::fopen(intTevPath.c_str(), "w")) {
+            std::fclose(marker);
+          }
+          intTev = true;
+          Log.warn("GX TEV: a pipeline build was inside the PowerVR driver when the app last stopped; the integer "
+                   "forms from now on (pipeline_cache.db-inttev)");
+        }
+      }
+      if (!intTev && g_pvrBuildGuardFd < 0) {  // a second backend attempt keeps the first one's file
+        const int fd = ::open(buildPath.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        if (fd >= 0) {
+          const char zero = '0';
+          if (::pwrite(fd, &zero, 1, 0) == 1) {
+            g_pvrBuildGuardFd = fd;
+          } else {
+            ::close(fd);
+          }
+        }
+      }
+      pvrFloat = !intTev && g_pvrBuildGuardFd >= 0;
+    } else {
+      pvrFloat = false;
+    }
+#else
+    pvrFloat = false;
+#endif
+    const auto choose = [powervr, pvrFloat](const char* env, std::string_view off) {
+      bool want = !gfx_flag(off) && (!powervr || pvrFloat);
       if (const char* v = std::getenv(env); v != nullptr && v[0] != '\0') {
         want = v[0] == '1';
       }
@@ -379,8 +458,13 @@ static void choose_gpu_compat() {
     };
     g_fastTev = choose("BASARA_FAST_TEV", "nofasttev");
     g_fastTexcoords = choose("BASARA_FAST_UV", "nofastuv");
-    Log.info("GX TEV: {} math, texcoords {} (BASARA_FAST_TEV, BASARA_FAST_UV)",
-             g_fastTev ? "float" : "8-bit integer", g_fastTexcoords ? "float" : "s24 fixed point");
+    // One build in the driver at a time with the float forms on PowerVR: a Xiaomi 24094RAD4G (BXM-8-256,
+    // Vulkan 1.3.303) aborted inside vkCreateGraphicsPipelines with four workers building in SB3Utage 1.0.7.1;
+    // Godot serialises the same calls on PowerVR (godot #123614). AURORA_VK_SERIAL_PIPELINES=0/1 overrides
+    // (vk_webgpu.cpp). The integer forms keep today's parallel builds.
+    set_serial_pipeline_builds(powervr && (g_fastTev || g_fastTexcoords));
+    Log.info("GX TEV: {} math, texcoords {} (BASARA_FAST_TEV, BASARA_FAST_UV{})", g_fastTev ? "float" : "8-bit integer",
+             g_fastTexcoords ? "float" : "s24 fixed point", pvrFloat ? "; PowerVR on Vulkan 1.3, guarded" : "");
   }
   if (oldAndroid && adreno5) {
     Log.warn("Unsupported GPU: Adreno 5xx on Android 10 ({}); its Vulkan driver loses the device on the "
@@ -1720,6 +1804,28 @@ void resize_swapchain(uint32_t width, uint32_t height, uint32_t native_width, ui
   });
 }
 } // namespace aurora::webgpu
+
+// The Vulkan backend, around a pipeline build it serialises (aurora_vk_set_serial_pipeline_builds): true as the
+// build goes into the driver, false when it is out again. Keeps the PowerVR float TEV guard's byte
+// (pipeline_cache.db-pvrbuild, choose_gpu_compat) at '1' meanwhile; the kernel keeps the write when the process
+// dies inside the driver. Nothing to do when the guard is not armed.
+extern "C" void aurora_pipeline_driver_mark(bool inDriver) {
+#if defined(__ANDROID__) || defined(__linux__)
+  using namespace aurora::webgpu;
+  if (g_pvrBuildGuardFd < 0) {
+    return;
+  }
+  std::lock_guard lock(g_pvrBuildGuardMutex);
+  const int before = g_pvrBuildsInDriver;
+  g_pvrBuildsInDriver = std::max(0, g_pvrBuildsInDriver + (inDriver ? 1 : -1));
+  if ((before == 0) != (g_pvrBuildsInDriver == 0)) {
+    const char c = g_pvrBuildsInDriver != 0 ? '1' : '0';
+    (void)::pwrite(g_pvrBuildGuardFd, &c, 1, 0);
+  }
+#else
+  (void)inDriver;
+#endif
+}
 
 extern "C" const char* AuroraAdapterSummary() {
   static std::string summary;

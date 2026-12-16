@@ -46,7 +46,9 @@ final class PauseMenu {
     private final View pauseView, settingsView;
     private final LinearLayout quickRows, rows;
     private final SettingsMenu quick, menu;
-    private final int[] sections = SettingsMenu.gameSections();
+    /** The categories; Save State among them while save states are on and this is no LAN game. */
+    private final int[] sections;
+    private final boolean states;
     private LinearLayout tabs;
     private ScrollView tabScroll, rowsScroll;
     private TextView title, about, note, restartCount;
@@ -58,6 +60,8 @@ final class PauseMenu {
     PauseMenu(GameActivity game, boolean inSession, boolean ring) {
         this.game = game;
         this.inSession = inSession;
+        states = game.saveStatesShown(inSession);
+        sections = SettingsMenu.gameSections(states);
         final android.util.DisplayMetrics screen = game.getResources().getDisplayMetrics();
         final int widthDp = Math.round(screen.widthPixels / screen.density);
         compact = screen.heightPixels / screen.density < 380;
@@ -70,6 +74,8 @@ final class PauseMenu {
         rows.setOrientation(LinearLayout.VERTICAL);
         menu = new SettingsMenu(game, rows, true, game::applyLiveSettings);
         menu.systemRows = game::systemRows;
+        menu.stateRows = game::stateRows;
+        menu.resumeGame = this::close;  // a save state is made at the game's next frame, with the menu gone
 
         root = new FrameLayout(game);
         // Clear of a camera cutout on either short edge, and of bars a swipe brings in; the dim itself
@@ -112,6 +118,8 @@ final class PauseMenu {
             again.openSettings(open, focused);
             again.show();
         });
+        // Save States switched on or off (Settings > System): the categories and the pause screen again.
+        menu.sectionsChanged = menu.languageChanged;
         showPause(resume, ring);
     }
 
@@ -161,6 +169,11 @@ final class PauseMenu {
         settingsButton = action(Look.Glyph.SLIDERS, Look.GOLD, false, Tr.t("Settings"), null,
                 v -> openSettings(menu.section(), false));
         addAction(actions, settingsButton);
+        if (states) {
+            // Save states (experimental): straight to the Save State category's slots.
+            addAction(actions, action(Look.Glyph.SAVE, Look.GOLD, false, Tr.t("Save State"), null,
+                    v -> openSettings(SettingsMenu.STATES, false)));
+        }
         addAction(actions, action(Look.Glyph.MOVE, Look.GOLD, false, Tr.t("Edit Controls Layout"), null, v -> {
             dialog.dismiss();
             game.startLayoutEdit();  // the editor keeps the game paused, and resumes it when it closes

@@ -28,16 +28,18 @@ final class SettingsMenu {
             TEXTURES = 6, SYSTEM = 7, DEVELOPER = 8;
     /** The in-game pause screen's Quick Settings (Pause.dc.html): not a tab, so it has no name. */
     static final int QUICK = 9;
+    /** The game's Save State category (experimental save states): only in the game's menu, while switched on. */
+    static final int STATES = 10;
     private static final String[] NAMES = {"Display", "Graphics", "Performance", "Controls", "Save Data",
         "Cheats", "Textures", "System", "Developer"};
     private static final int[] ICONS = {R.drawable.ic_display, R.drawable.ic_graphics, R.drawable.ic_performance,
         R.drawable.ic_controls, R.drawable.ic_save, R.drawable.ic_cheats, R.drawable.ic_textures,
         R.drawable.ic_system, R.drawable.ic_developer};
 
-    static String name(int section) { return Tr.t(NAMES[section]); }
-    static int icon(int section) { return ICONS[section]; }
+    static String name(int section) { return section == STATES ? Tr.t("Save State") : Tr.t(NAMES[section]); }
+    static int icon(int section) { return section == STATES ? R.drawable.ic_save : ICONS[section]; }
     /** Sections a player should know are risky (warning colour on their tab). */
-    static boolean risky(int section) { return section == CHEATS; }
+    static boolean risky(int section) { return section == CHEATS || section == STATES; }
     /** A tab shown greyed out that cannot be opened: Cheats in a build without them (-PbasaraCheats). */
     static boolean disabled(int section) { return section == CHEATS && !BuildConfig.CHEATS; }
 
@@ -46,7 +48,13 @@ final class SettingsMenu {
      * Cheats is listed in every build, greyed out without BuildConfig.CHEATS.
      */
     static int[] gameSections() {
-        return new int[] {DISPLAY, GRAPHICS, PERFORMANCE, CONTROLS, SAVE_DATA, CHEATS, TEXTURES, SYSTEM};
+        return gameSections(false);
+    }
+
+    /** As above, with Save State after Save Data while save states are on (GameActivity.saveStatesShown). */
+    static int[] gameSections(boolean states) {
+        return states ? new int[] {DISPLAY, GRAPHICS, PERFORMANCE, CONTROLS, SAVE_DATA, STATES, CHEATS, TEXTURES, SYSTEM}
+                : new int[] {DISPLAY, GRAPHICS, PERFORMANCE, CONTROLS, SAVE_DATA, CHEATS, TEXTURES, SYSTEM};
     }
 
     /** The game's own rows for System (game file, updates). */
@@ -64,6 +72,12 @@ final class SettingsMenu {
     private AppSettings settings;
     private int section = DISPLAY;
     SystemRows systemRows;
+    /** The game's Save State rows (GameActivity.stateRows); null outside the game. */
+    SystemRows stateRows;
+    /** Closes the game's menu and lets the game run (a save state is made at the game's next frame). */
+    Runnable resumeGame;
+    /** The game's menu lists its categories again (Save States switched on or off). */
+    Runnable sectionsChanged;
     /** The owner draws its own frame (tabs, title, buttons) again in the new language. */
     Runnable languageChanged;
     /** The launcher: Graphics > GPU Driver opens its GPU Driver page instead of listing the drivers here. */
@@ -133,6 +147,9 @@ final class SettingsMenu {
             case SAVE_DATA: showSaveData(); break;
             case CHEATS: showCheats(); break;
             case TEXTURES: showTextures(); break;
+            case STATES:
+                if (stateRows != null) stateRows.fill(this);
+                break;
             default:
                 if (systemRows != null) systemRows.fill(this);
                 break;
@@ -1215,6 +1232,10 @@ final class SettingsMenu {
     void restart(String text) {
         pendingRestart = true;
     }
+
+    /** A heading and a wrapped line of text, for the rows an owner fills (Save State). */
+    void heading(String title) { group(title); }
+    void noteRow(String text, int color) { note(text, color); }
 
     /** A dim heading and a line between groups in one section. */
     private void group(String title) {

@@ -484,6 +484,9 @@ final class AppSettings {
     /** Recording-friendly audio (off by default): the sound stays on the path a screen recording captures. */
     boolean recordingAudio() { return prefs.getBoolean("recording_audio", false); }
     void setRecordingAudio(boolean on) { prefs.edit().putBoolean("recording_audio", on).commit(); }
+    /** Save States (Experimental): the in-game menu's Save State category, off by default (env.txt BASARA_SAVESTATE). */
+    boolean saveStates() { return prefs.getBoolean("save_states", false); }
+    void setSaveStates(boolean on) { prefs.edit().putBoolean("save_states", on).commit(); }
     /** Upload Memory (Vulkan renderer): 0 Auto (measured at start), 1 Standard (write-combined), 2 Cached. */
     int uploadMemory() { return prefs.getInt("upload_memory", 0); }
     void setUploadMemory(int mode) { prefs.edit().putInt("upload_memory", mode).commit(); }

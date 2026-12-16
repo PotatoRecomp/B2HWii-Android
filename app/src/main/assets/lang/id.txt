@@ -1140,3 +1140,44 @@ Restart Game	Mulai Ulang Game
 Quick Settings	Atur Cepat
 Applies at once	Langsung berlaku
 Restart Now	Mulai Ulang Sekarang
+# Save states (experimental, test feature: hle/savestate, GameActivity.stateRows)
+Save State	Simpan State
+Load State	Muat State
+The whole game at a moment, kept and loaded back (experimental)	Seluruh game pada satu saat, disimpan dan dimuat lagi (eksperimental)
+Battle	Pertempuran
+Battle cutscene	Cutscene pertempuran
+Menu	Menu
+other patch	patch lain
+other app version	versi aplikasi lain
+Unreadable	Tidak terbaca
+(Experimental) A save state keeps the whole game at this moment. It is made or loaded at the game's next frame, not during a loading screen or a movie, and never in a LAN game. Your game save is backed up before every load (Basara2Heroes/States/nand_backup); loading an older state and then saving in the game replaces newer progress. A state loads only in this app version, with the same game file and patch.	(Eksperimental) Save state menyimpan seluruh game pada saat ini. State dibuat atau dimuat di frame game berikutnya, tidak saat layar loading atau video, dan tidak pernah di game LAN. Save game kamu dibackup sebelum setiap muat (Basara2Heroes/States/nand_backup); memuat state lama lalu menyimpan di game akan menimpa progres yang lebih baru. State hanya bisa dimuat di versi aplikasi ini, dengan file game dan patch yang sama.
+Slot	Slot
+Empty	Kosong
+Load	Muat
+Overwrite slot	Timpa slot
+Load slot	Muat slot
+The game goes back to that moment. Progress since then is lost unless you save in the game first.	Game kembali ke saat itu. Progres sejak saat itu hilang, kecuali kamu menyimpan di game dulu.
+Saving state to slot	Menyimpan state ke slot
+Loading state from slot	Memuat state dari slot
+Another save or load is still running.	Simpan atau muat state lain masih berjalan.
+State saved to slot	State tersimpan di slot
+State loaded from slot	State dimuat dari slot
+Can't save right now (loading, a movie or the game is saving). Try again in a moment.	Belum bisa menyimpan sekarang (loading, video, atau game sedang menyimpan). Coba lagi sebentar lagi.
+Can't load here right now. Try again in a battle, a menu or the title screen.	Belum bisa memuat di sini sekarang. Coba lagi saat pertempuran, di menu, atau di layar judul.
+Save states are off:	Save state mati:
+Save state failed:	Save state gagal:
+Save States (Experimental)	Save State (Eksperimental)
+set in env.txt	diatur di env.txt
+Save the whole game at a moment into one of three slots and load it back, from the pause menu. A test feature: not in LAN games.	Simpan seluruh game pada satu saat ke salah satu dari tiga slot dan muat lagi, dari menu jeda. Fitur uji: tidak di game LAN.
+Save states off	Save state mati
+No Save State in the menu, whatever System says.	Tidak ada Save State di menu, apa pun pilihan di Sistem.
+Save states on	Save state aktif
+Save State in the pause menu (experimental), whatever System says.	Save State di menu jeda (eksperimental), apa pun pilihan di Sistem.
+Save state requests from a file	Permintaan save state dari file
+The game saves or loads a state when this file says "save 1" or "load 1" (for testing).	Game menyimpan atau memuat state saat file ini berisi "save 1" atau "load 1" (untuk pengujian).
+Save state wait sites	Titik tunggu save state
+States are only made where every game thread waits at one of these places (for testing).	State hanya dibuat saat setiap thread game menunggu di salah satu tempat ini (untuk pengujian).
+Save states during movies	Save state saat video
+A state may be made or loaded while a movie plays (for testing).	State boleh dibuat atau dimuat saat video diputar (untuk pengujian).
+Save states from other versions	Save state dari versi lain
+A state made by another version of the app loads too (for testing; it may not work).	State dari versi aplikasi lain juga dimuat (untuk pengujian; mungkin tidak berhasil).

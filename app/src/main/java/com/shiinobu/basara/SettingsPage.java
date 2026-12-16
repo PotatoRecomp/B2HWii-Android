@@ -37,6 +37,7 @@ final class SettingsPage {
             case SettingsMenu.SAVE_DATA: return "記録";
             case SettingsMenu.CHEATS: return "秘技";
             case SettingsMenu.TEXTURES: return "絵";
+            case SettingsMenu.STATES: return "時";  // a moment kept (the fonts' subset has no 中断, a suspend save)
             default: return "系統";
         }
     }
@@ -51,6 +52,7 @@ final class SettingsPage {
             case SettingsMenu.SAVE_DATA: return Tr.t("Back up your save and bring it back");
             case SettingsMenu.CHEATS: return Tr.t("They change your save: back it up first");
             case SettingsMenu.TEXTURES: return Tr.t("Texture mods and HD textures");
+            case SettingsMenu.STATES: return Tr.t("The whole game at a moment, kept and loaded back (experimental)");
             default: return Tr.t("Game file, updates and credits");
         }
     }

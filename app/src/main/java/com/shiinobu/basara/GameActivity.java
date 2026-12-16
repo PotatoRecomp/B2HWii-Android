@@ -83,6 +83,10 @@ public final class GameActivity extends SDLActivity
     static native void nativeSetBattery(int percent, float tempC);
     /** The Back menu: pause the game while it is open (true), carry on (false). */
     static native void nativeSetMenuPause(boolean paused);
+    /** Save states (experimental): op 1 save, 2 load, slot 1-3; false while another one runs (or LAN, or off). */
+    static native boolean nativeStateRequest(int op, int slot);
+    /** "" while one runs, then "saved|slot|size|time", "loaded|slot|scene|time", "fail|slot|why"... once. */
+    static native String nativeStateResult();
 
     /** How long leaving the app waits for the backup save and the pause, before SDL's own pause. */
     private static final long SUSPEND_WAIT_MS = 1500;
@@ -220,6 +224,9 @@ public final class GameActivity extends SDLActivity
             if (logs != null) Os.setenv("BASARA_LOG_DIR", logs.getAbsolutePath(), true);
             // Named in the native crash record (crash/crash_native.txt) with libmain's build id.
             Os.setenv("BASARA_APP_VERSION", BuildConfig.VERSION_NAME, true);
+            // Save states (experimental): the slots' folder, and the patch in use (a state belongs to one).
+            Os.setenv("BASARA_STATE_DIR", stateDir().getAbsolutePath(), true);
+            Os.setenv("BASARA_STATE_PATCH", statePatch(), true);
             // HD Textures keeps its own cache folder; without Custom Textures it is the only one indexed.
             final java.io.File hdCache = settings.hdTextures() != 0 ? AppFiles.hdCacheDir() : null;
             final java.io.File textures = settings.customTextures() ? AppFiles.textureDir() : hdCache;
@@ -544,6 +551,155 @@ public final class GameActivity extends SDLActivity
         restartForSession();
     }
 
+    // --- Save states (experimental) ----------------------------------------------------------------
+
+    /**
+     * Save states are shown in this menu: switched on (Settings > System, or BASARA_SAVESTATE=1 in env.txt,
+     * which also wins with 0), the runtime there, and no LAN game (they would part the devices' games).
+     */
+    boolean saveStatesShown(boolean inSession) {
+        if (inSession || !nativeReady) return false;
+        final String env = DevTools.env("BASARA_SAVESTATE");
+        if (env != null && !env.isEmpty()) return !env.equals("0");
+        return settings.saveStates();
+    }
+
+    /** Basara2Heroes/States (the app's own folder without "All files access"). */
+    private java.io.File stateDir() {
+        final java.io.File home = AppFiles.homeSub("States");
+        return home != null ? home : new java.io.File(AppFiles.dataDir(this), "States");
+    }
+
+    /** The translation patch in use as a state records it: "<id> <version>", or "none" (a state belongs to one). */
+    private String statePatch() {
+        final String id = settings.activePatch();
+        if (id == null || id.isEmpty()) return "none";
+        final GamePatch.Info info = GamePatch.installed(this, id);
+        return id + " " + (info != null ? info.version : "?");
+    }
+
+    private static String stateScene(String scene) {
+        switch (scene) {
+            case "battle": return Tr.t("Battle");
+            case "battle-cutscene": return Tr.t("Battle cutscene");
+            default: return Tr.t("Menu");
+        }
+    }
+
+    /** A filled slot's time and scene (and a note when another patch or app version made it), or null when empty. */
+    private String stateSlotInfo(int slot) {
+        final java.io.File dir = stateDir();
+        final java.io.File json = new java.io.File(dir, "slot" + slot + ".json");
+        if (!json.isFile() || !new java.io.File(dir, "slot" + slot + ".sbs").isFile()) return null;
+        try {
+            final byte[] bytes = java.nio.file.Files.readAllBytes(json.toPath());
+            final org.json.JSONObject o = new org.json.JSONObject(new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
+            final java.util.Date when = new java.util.Date(o.optLong("time") * 1000L);
+            String text = android.text.format.DateFormat.getMediumDateFormat(this).format(when) + " "
+                    + android.text.format.DateFormat.getTimeFormat(this).format(when) + " · " + stateScene(o.optString("scene"));
+            if (!o.optString("patch").equals(statePatch())) text += " · " + Tr.t("other patch");
+            else if (!o.optString("app").equals(BuildConfig.VERSION_NAME)) text += " · " + Tr.t("other app version");
+            return text;
+        } catch (Exception e) {
+            return Tr.t("Unreadable");
+        }
+    }
+
+    /** Settings > Save State in the game: save the game at this moment into a slot, or load one back. */
+    void stateRows(SettingsMenu rows) {
+        rows.noteRow(Tr.t("(Experimental) A save state keeps the whole game at this moment. It is made or "
+                + "loaded at the game's next frame, not during a loading screen or a movie, and never in a LAN game. "
+                + "Your game save is backed up before every load (Basara2Heroes/States/nand_backup); loading an older "
+                + "state and then saving in the game replaces newer progress. A state loads only in this app "
+                + "version, with the same game file and patch."), Ui.MUTED);
+        rows.heading(Tr.t("Save State"));
+        for (int i = 1; i <= 3; ++i) {
+            final int slot = i;
+            final String info = stateSlotInfo(slot);
+            rows.valueRow(Tr.t("Slot") + " " + slot, info != null ? info : Tr.t("Empty"), Tr.t("Save"), true, () -> {
+                if (info == null) {
+                    startStateOp(1, slot, rows);
+                    return;
+                }
+                new Sheet(this, Tr.t("Overwrite slot") + " " + slot + "?", info)
+                        .action(Tr.t("Save"), null, true, false, () -> startStateOp(1, slot, rows))
+                        .action(Tr.t("Cancel"), null, false, false, null)
+                        .show();
+            });
+        }
+        rows.heading(Tr.t("Load State"));
+        for (int i = 1; i <= 3; ++i) {
+            final int slot = i;
+            final String info = stateSlotInfo(slot);
+            rows.valueRow(Tr.t("Slot") + " " + slot, info != null ? info : Tr.t("Empty"), Tr.t("Load"), info != null,
+                    () -> new Sheet(this, Tr.t("Load slot") + " " + slot + "?", info)
+                            .paragraph(Tr.t("The game goes back to that moment. Progress since then is lost unless "
+                                    + "you save in the game first."))
+                            .action(Tr.t("Load"), null, true, false, () -> startStateOp(2, slot, rows))
+                            .action(Tr.t("Cancel"), null, false, false, null)
+                            .show());
+        }
+    }
+
+    /** Asks the game for it, closes the menu (it is done at the game's next frame) and waits for the answer. */
+    private void startStateOp(int op, int slot, SettingsMenu rows) {
+        if (!nativeReady) return;
+        boolean accepted;
+        try {
+            accepted = nativeStateRequest(op, slot);
+        } catch (UnsatisfiedLinkError e) {
+            Log.e(TAG, "save state bridge missing from libmain.so", e);
+            return;
+        }
+        if (!accepted) {
+            showStateResult(nativeStateResult());
+            return;
+        }
+        if (rows.resumeGame != null) rows.resumeGame.run();
+        Toast.makeText(this, (op == 1 ? Tr.t("Saving state to slot") : Tr.t("Loading state from slot")) + " " + slot + "…",
+                Toast.LENGTH_SHORT).show();
+        pollState(0);
+    }
+
+    private void pollState(int tries) {
+        menuPoll.postDelayed(() -> {
+            String result = "";
+            try {
+                result = nativeStateResult();
+            } catch (UnsatisfiedLinkError ignored) {
+            }
+            if (result == null || result.isEmpty()) {
+                if (tries < 200) pollState(tries + 1);  // 40 s
+                return;
+            }
+            showStateResult(result);
+        }, 200);
+    }
+
+    /** The runtime's answer ("saved|slot|size|time", "loaded|slot|scene|time", "fail|slot|why"...) as a toast. */
+    private void showStateResult(String result) {
+        if (result == null || result.isEmpty()) {
+            Toast.makeText(this, Tr.t("Another save or load is still running."), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String[] part = result.split("\\|", 4);
+        final String kind = part[0];
+        final String slot = part.length > 1 ? part[1] : "";
+        final String detail = part.length > 2 ? part[2] : "";
+        String text;
+        switch (kind) {
+            case "saved": text = Tr.t("State saved to slot") + " " + slot + " (" + detail + ")"; break;
+            case "loaded": text = Tr.t("State loaded from slot") + " " + slot; break;
+            case "nosave": text = Tr.t("Can't save right now (loading, a movie or the game is saving). Try again in a moment."); break;
+            case "noload": text = Tr.t("Can't load here right now. Try again in a battle, a menu or the title screen."); break;
+            case "busy": text = Tr.t("Another save or load is still running."); break;
+            case "off": text = Tr.t("Save states are off:") + " " + detail; break;
+            default: text = Tr.t("Save state failed:") + " " + detail; break;
+        }
+        Log.i(TAG, "save state: " + result);
+        Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+    }
+
     /** Settings > System in the game: the game file, updates and the report tools. */
     void systemRows(SettingsMenu rows) {
         final boolean changed = AppFiles.discDifferences(this) != null;
@@ -579,6 +735,19 @@ public final class GameActivity extends SDLActivity
         rows.toggleRow(Tr.t("Auto Update"), BuildConfig.ONLINE_UPDATES ? Tr.t("Update on launch")
                         : Tr.t("Updates are sent by hand for now."),
                 settings.autoUpdate(), BuildConfig.ONLINE_UPDATES, on -> settings.setAutoUpdate(on));
+        // Save states (experimental): the Save State category in this menu. env.txt's BASARA_SAVESTATE wins.
+        final String envStates = DevTools.env("BASARA_SAVESTATE");
+        if (envStates != null && !envStates.isEmpty()) {
+            rows.valueRow(Tr.t("Save States (Experimental)"), (envStates.equals("0") ? Tr.t("Off") : Tr.t("On"))
+                    + " · " + Tr.t("set in env.txt"), null, null);
+        } else {
+            rows.toggleRow(Tr.t("Save States (Experimental)"), Tr.t("Save the whole game at a moment into one of three "
+                            + "slots and load it back, from the pause menu. A test feature: not in LAN games."),
+                    settings.saveStates(), on -> {
+                        settings.setSaveStates(on);
+                        if (rows.sectionsChanged != null) rows.sectionsChanged.run();
+                    });
+        }
         rows.actionRow(Tr.t("What's New"), Tr.t("What each version brought."), Tr.t("Open"),
                 () -> ReleaseNotes.showAll(this));
         rows.reportRows(true);

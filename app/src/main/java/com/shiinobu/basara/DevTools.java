@@ -182,6 +182,15 @@ final class DevTools {
         {"AURORA_VK_GPU_TIMING", "0", "GPU timing off", "The log no longer says how long the GPU works on a frame."},
         {"AURORA_VK_DRAW_TIMING", "1", "GPU timing per draw", "Times every draw in the log: slower, for finding a heavy effect."},
         {"BASARA_FRAMESKIP", "0", "Frameskip forced off", "Every frame is drawn, whatever Performance says."},
+        {"BASARA_SAVESTATE", "0", "Save states off", "No Save State in the menu, whatever System says."},
+        {"BASARA_SAVESTATE", null, "Save states on", "Save State in the pause menu (experimental), whatever System says."},
+        {"BASARA_STATE_REQ", null, "Save state requests from a file", "The game saves or loads a state when this file says "
+                + "\"save 1\" or \"load 1\" (for testing)."},
+        {"BASARA_STATE_IDLE_SITES", null, "Save state wait sites", "States are only made where every game thread waits at "
+                + "one of these places (for testing)."},
+        {"BASARA_STATE_MOVIES", "1", "Save states during movies", "A state may be made or loaded while a movie plays (for testing)."},
+        {"BASARA_STATE_ANY_BUILD", "1", "Save states from other versions", "A state made by another version of the app "
+                + "loads too (for testing; it may not work)."},
         {"BASARA_FRAMESKIP", "1", "Frameskip forced to Auto", "Frames are skipped when the phone falls behind."},
         {"BASARA_FRAMESKIP", "2", "Locked to 30 FPS", "Every other frame is drawn."},
         {"BASARA_DYNRES", "2", "Dynamic resolution test", "The resolution steps down and back up every two seconds."},

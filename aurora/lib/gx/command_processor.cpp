@@ -2538,11 +2538,24 @@ static float fill2d_clip() noexcept {
 // 512x448, the PS2's full frame, and 128x96; the runtime notes those that fill the screen. Known by the converter's
 // size rather than a fixed one, as Utage knows Mobiclip's 640x352: B2H's texture size was never seen in a log.
 std::array<std::atomic<u32>, 2> g_movieSizes{};
+// When the player last converted one (steady clock, ns). A texture of a movie's size is the movie's only while the
+// player is converting: B2H draws 512x448 textures of its own in battle (banners with 3 TEV stages that grow past
+// the game's sides), and taken for the movie for the rest of the session they stayed in the middle; a vivo's pgo8
+// shot had a purple screen effect over the middle 1.244 only (2026-12-16), likely one of them.
+std::atomic<s64> g_movieNoteNanos{0};
+
+static s64 fill2d_now_nanos() noexcept {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
 
 static bool fill2d_movie_texture(u32 width, u32 height) noexcept {
   const u32 key = width << 16 | height;
-  return key != 0 && (g_movieSizes[0].load(std::memory_order_relaxed) == key ||
-                      g_movieSizes[1].load(std::memory_order_relaxed) == key);
+  if (key == 0 || (g_movieSizes[0].load(std::memory_order_relaxed) != key &&
+                   g_movieSizes[1].load(std::memory_order_relaxed) != key)) {
+    return false;
+  }
+  return fill2d_now_nanos() - g_movieNoteNanos.load(std::memory_order_relaxed) < 1'000'000'000;
 }
 
 // An orthographic draw's extent in the game's own clip space (its projection, before any Fill 2D map), or false
@@ -2649,6 +2662,16 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
   }
   Ortho2DBounds bounds;
   if (!ortho_2d_bounds(fmt, vertices, vtxCount, vtxSize, bounds)) {
+    // Stays squeezed, and was never logged: once, so a screen-wide one kept in the middle shows in the log.
+    static bool s_unread = false;
+    if (!s_unread) UNLIKELY {
+      s_unread = true;
+      Log.info("Fill 2D: kept in the middle, positions unread: {} vertices, position {} type {}, texture {}x{}, {} TEV "
+               "stage(s)",
+               vtxCount, static_cast<u32>(g_gxState.vtxDesc[GX_VA_POS]),
+               static_cast<u32>(g_gxState.vtxFmts[fmt].attrs[GX_VA_POS].type), texW, texH,
+               static_cast<u32>(g_gxState.numTevStages));
+    }
     return {};
   }
   const float minX = bounds.minX;
@@ -2690,9 +2713,10 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
   map.clip = lm.clip;
   map.layer = true;
   // Each new kind of draw across most of the width, or near the game's side (the pieces of a band), is logged
-  // once, 256 kinds at most: what a phone's screens draw, for the next tuning.
+  // once, 512 kinds at most: what a phone's screens draw, for the next tuning. 256 were all taken within six
+  // minutes of a pgo8 session (2026-12-16), a growing banner alone some 25.
   static absl::flat_hash_set<u64> s_logged;
-  constexpr size_t kMaxLogged = 256;
+  constexpr size_t kMaxLogged = 512;
   const float width = maxX - minX;
   const float height = maxY - minY;
   if (s_logged.size() < kMaxLogged && (width >= 1.8f || std::max(-minX, maxX) >= 0.9f) && height >= 0.04f) UNLIKELY {
@@ -3359,6 +3383,7 @@ extern "C" void AuroraSetFill2DAspect(float screenAspect, float shapeAspect) {
 
 extern "C" void AuroraNoteMovieFrame(uint32_t width, uint32_t height) {
   namespace fx = aurora::gx::fifo;
+  fx::g_movieNoteNanos.store(fx::fill2d_now_nanos(), std::memory_order_relaxed);
   const uint32_t key = width << 16 | height;
   if (key == 0 || fx::g_movieSizes[0].load(std::memory_order_relaxed) == key ||
       fx::g_movieSizes[1].load(std::memory_order_relaxed) == key) {

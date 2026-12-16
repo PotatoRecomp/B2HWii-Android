@@ -2544,7 +2544,19 @@ static bool ortho_2d_bounds(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 
 // widens its cameras at the source (the runtime writes the game's own aspect constant), so the game sizes such
 // quads to the wide view itself, and aurora never widens a B2H camera (g_widePerspectiveAspect equals its aspect).
 static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCount, u32 vtxSize) noexcept {
-  if (!g_fill2DSqueezed || g_gxState.projType != GX_ORTHOGRAPHIC || vtxCount < 3 || vtxCount > 1024) LIKELY {
+  if (!g_fill2DSqueezed || g_gxState.projType != GX_ORTHOGRAPHIC || vtxCount < 3) LIKELY {
+    return {};
+  }
+  if (vtxCount > 1024) UNLIKELY {
+    // Stays squeezed unread, as a screen effect's grid would; logged per kind, 16 at most (a Poco's pgo9b battle had
+    // an ultimate's glow over the middle 1.244 only, 2026-12-16, and no log line said which draw it was).
+    static absl::flat_hash_set<u32> s_big;
+    const u32 key = std::min<u32>(vtxCount, 0xFFFFu) | static_cast<u32>(g_gxState.numTevStages) << 16 |
+                    (static_cast<u32>(g_gxState.blendMode) & 3u) << 20;
+    if (s_big.size() < 16 && s_big.insert(key).second) {
+      Log.info("Fill 2D: kept in the middle, {} vertices (over 1024, unread), {} TEV stage(s), blend {}", vtxCount,
+               static_cast<u32>(g_gxState.numTevStages), static_cast<u32>(g_gxState.blendMode));
+    }
     return {};
   }
   static const bool off = [] {
@@ -2633,6 +2645,7 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
   // once, 512 kinds at most: what a phone's screens draw, for the next tuning. 256 were all taken within six
   // minutes of a pgo8 session (2026-12-16), a growing banner alone some 25.
   static absl::flat_hash_set<u64> s_logged;
+  static absl::flat_hash_map<u64, u8> s_places;
   constexpr size_t kMaxLogged = 512;
   const float width = maxX - minX;
   const float height = maxY - minY;
@@ -2642,7 +2655,11 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
                     u64{std::min(texW, 1023u)} << 9 | u64{std::min(texH, 1023u)} << 19 | u64{usesTexture} << 29 |
                     u64{efbCopy} << 30 | bucket(minX) << 31 | bucket(maxX) << 39 | bucket(height) << 47 |
                     u64{static_cast<u32>(g_gxState.blendMode) & 3u} << 55 | u64{movie} << 57;
-    if (s_logged.insert(key).second) {
+    // A draw that slides or grows is a new kind at every step: three places each, or the menus' sliding bands
+    // take all 512 before a battle starts (a Poco's pgo9b log, 2026-12-16).
+    u8& places = s_places[key & ~(u64{0xFFFF} << 31)];
+    if (places < 3 && s_logged.insert(key).second) {
+      ++places;
       const auto& raw = g_gxState.xfProjection;
       const auto& vp = g_gxState.renderViewport;
       Log.info("Fill 2D: {} {} vertices, texture {}x{} ({}{}), x {:.3f}..{:.3f}, y {:.3f}..{:.3f}, map x{:.3f}{:+.3f}, "

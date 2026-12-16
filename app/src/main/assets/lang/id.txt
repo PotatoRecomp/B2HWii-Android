@@ -576,6 +576,8 @@ Every other frame is drawn.	Hanya satu dari dua frame yang digambar.
 Dynamic resolution test	Uji resolusi dinamis
 The resolution steps down and back up every two seconds.	Resolusi turun lalu naik tiap dua detik.
 Frame timing log	Log waktu frame
+Vertex loader forced	Vertex loader dipaksa
+Vertices decoded on the CPU and fed as vertex inputs (1) or pulled by the shaders (0), whatever the GPU gets by default.	Vertex didekode di CPU dan dikirim sebagai vertex input (1) atau diambil sendiri oleh shader (0), apa pun bawaan GPU-nya.
 Writes the frame times to the log.	Mencatat waktu tiap frame ke log.
 Texture statistics	Statistik tekstur
 Writes how many textures load and how long it takes to the log.	Mencatat jumlah tekstur yang dimuat dan lamanya ke log.

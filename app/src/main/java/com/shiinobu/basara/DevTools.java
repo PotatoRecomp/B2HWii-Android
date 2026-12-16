@@ -193,6 +193,8 @@ final class DevTools {
         {"BASARA_PROFILE", null, "CPU profile", "Records where the game spends its time, into the log folder."},
         {"BASARA_THERMAL", null, "Thermal control forced", "Thermal Control on (1) or off (0), whatever Performance says."},
         {"BASARA_NO_DVD_PRELOAD", null, "Disc preload off", "Reads the game file only when needed."},
+        {"AURORA_VERTEX_LOADER", null, "Vertex loader forced", "Vertices decoded on the CPU and fed as vertex inputs (1) "
+                + "or pulled by the shaders (0), whatever the GPU gets by default."},
         {"TU_DEBUG", null, "Turnip driver debug", "A debug switch for the Turnip GPU driver."},
     };
 

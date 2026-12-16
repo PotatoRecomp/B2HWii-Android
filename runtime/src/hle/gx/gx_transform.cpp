@@ -176,7 +176,7 @@ extern "C" void GX__SetProjection_8017301c(uint32_t ma, uint32_t pt) {
         const bool world = pt == GX_ORTHOGRAPHIC && cpu != nullptr && cpu->lr == 0x80053EFCu;
         if (world != s_world) {
             s_world = world;
-            GXSetFill2DWorld(world);
+            GXSetFill2DWorld(world ? 1 : 0);
         }
     }
     GXSetProjection(m, (GXProjectionType)pt);

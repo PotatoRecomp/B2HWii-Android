@@ -466,8 +466,10 @@ std::atomic<float> g_fill2DScreen{0.0f};
 std::atomic<float> g_fill2DShape{4.0f / 3.0f};
 // The current projection is squeezed by Fill 2D (see fill2d_screen_layer), by this factor.
 static bool g_fill2DSqueezed = false;
-// The 2D drawn now is anchored to the 3D world (GX_LOAD_AURORA_FILL2D_WORLD): squeezed, never mapped nor cut.
+// The 2D drawn now is in the world's view, and a cockpit part whose anchor the runtime moved
+// (GX_LOAD_AURORA_FILL2D_WORLD). See fill2d_screen_layer.
 static bool g_fill2DWorld = false;
+static bool g_fill2DAnchored = false;
 static float g_fill2DSqueeze = 1.0f;
 // BASARA_LOG_ORTHO, read at the first projection rather than when the library loads: the runtime applies env.txt
 // after that (main.cpp), and set there it was never seen (a Poco's pgo9b log, 2026-12-16).
@@ -2647,14 +2649,24 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
   map.offset = lm.offset;
   map.clip = lm.clip;
   map.layer = true;
-  // B2H: a draw anchored to the 3D world (an enemy's gauge over its head, a general's plate) keeps its size squeezed
-  // and is never mapped nor cut: the runtime moves its anchor out of the squeeze (hle/basara_cockpit.cpp), so for an
-  // enemy in the wide picture's side it lies past the game's side, where the cut would hide it.
-  if (g_fill2DWorld) {
-    map.on = false;
+  // B2H: the world's view (the camera's rect, 80053DC4 mode 1), whose 2D the game places from the wide camera. A
+  // cockpit part (an enemy's gauge over its head, a general's plate) keeps its size squeezed and is never mapped nor
+  // cut: the runtime moves its anchor out of the squeeze (hle/basara_cockpit.cpp), so for an enemy in the wide
+  // picture's side it lies past the game's side, where the cut would hide it. Any other small draw there is an effect
+  // at a projected point (an item's glow, a spark): centred at its unsqueezed point at its squeezed size, it sits on
+  // its character, round (it stayed toward the middle, a Poco's pgo12 recording, 2026-12-16). A wide one keeps its map.
+  if (g_fill2DWorld && !(efbCopy && s_copies)) {
+    if (g_fill2DAnchored) {
+      map.on = false;
+      map.scale = 1.0f;
+      map.offset = 0.0f;
+    } else if (!map.on) {
+      const float middle = 0.5f * (minX + maxX);
+      map.on = true;
+      map.scale = g_fill2DSqueeze;
+      map.offset = middle * (1.0f - g_fill2DSqueeze);
+    }
     map.clip = false;
-    map.scale = 1.0f;
-    map.offset = 0.0f;
   }
   // Each new kind of draw across most of the width, or near the game's side (the pieces of a band), is logged
   // once, 512 kinds at most: what a phone's screens draw, for the next tuning. 256 were all taken within six
@@ -3325,7 +3337,13 @@ bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
     invalidate_static_texture_cache();
   } else if (subCmd == GX_LOAD_AURORA_FILL2D_WORLD) {
     CHECK(pos + 1 <= size, "GX_LOAD_AURORA_FILL2D_WORLD read overrun");
-    g_fill2DWorld = data[pos] != 0;
+    switch (data[pos]) {
+    case 0: g_fill2DWorld = false; break;
+    case 1: g_fill2DWorld = true; break;
+    case 2: g_fill2DAnchored = true; break;
+    case 3: g_fill2DAnchored = false; break;
+    default: break;
+    }
     pos += 1;
   } else if (subCmd == GX_LOAD_AURORA_DEBUG_GROUP_PUSH) {
     auto label = read_string(data, pos, size, bigEndian);

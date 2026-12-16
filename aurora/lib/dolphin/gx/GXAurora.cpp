@@ -114,9 +114,9 @@ void GXSetScissorRender(u32 left, u32 top, u32 wd, u32 ht) {
   GX_WRITE_U32(ht);
 }
 
-void GXSetFill2DWorld(bool on) {
+void GXSetFill2DWorld(u8 state) {
   GX_WRITE_AURORA(GX_LOAD_AURORA_FILL2D_WORLD);
-  GX_WRITE_U8(on ? 1 : 0);
+  GX_WRITE_U8(state);
 }
 
 namespace {

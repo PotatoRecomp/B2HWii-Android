@@ -87,10 +87,17 @@ inline void ApplyRuntimeCallOptions(uint32_t target, CpuContext* ctx) {
         BasaraCheats_BeforePerspective(ctx);
         BasaraTopCam_BeforePerspective(ctx);
     }
-    // Proportional HUD: a HUD part shown, the static show and the parts' "show" vtable entries (by bctrl): a gauge's
-    // or plate's anchor moves out of the squeeze (hle/basara_cockpit.cpp).
-    if (target == 0x8015D858u || target == 0x8015D7B4u || target == 0x80161280u) {
-        BasaraCockpit_BeforePartShow(ctx);
+    // Proportional HUD (hle/basara_cockpit.cpp): a HUD part's anchor about to be added to its quad moves out of the
+    // squeeze; a part drawn tells aurora whether it is such an anchored one, and the effects' view setter that the
+    // sprites after it are not.
+    if (target == 0x8015EE78u || target == 0x8015F210u) {
+        BasaraCockpit_BeforeAnchorApply(ctx);
+    }
+    if (target == 0x8015DF70u || target == 0x8015E434u) {
+        BasaraCockpit_BeforePartDraw(ctx);
+    }
+    if (target == 0x800A0C58u) {
+        BasaraCockpit_BeforeEffectView(ctx);
     }
 #endif
 }

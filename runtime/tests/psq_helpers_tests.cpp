@@ -177,10 +177,11 @@ template <uint32_t W, uint32_t I> static void Check() {
 
 // The lane rules the float psq paths apply, against the per-lane forms they replace on AArch64:
 // the SWAR word forms against PpcLoadPsqFloatBitsInline / PpcStorePsqFloatBitsInline (both lanes,
-// with differing partners so a carry between lanes would show), under the host's flush-to-zero mode
-// both off and on (FPCR.FZ / MXCSR FTZ+DAZ). PSQ_TEST_EXHAUSTIVE=1 walks all 2^32 lane values; the
-// default walks every exponent and sign with the low and high 4096 fractions of each, plus a stride
-// of the rest.
+// with differing partners so a carry between lanes would show), and psq_st w=1's word against the
+// FCVT widening plus FTZ narrowing it replaces, under the host's flush-to-zero mode both off and on
+// (FPCR.FZ / MXCSR FTZ+DAZ: the widening's input flush). PSQ_TEST_EXHAUSTIVE=1 walks all 2^32
+// lane values; the default walks every exponent and sign with the low and high 4096 fractions of
+// each, plus a stride of the rest.
 static uint32_t Partner(uint32_t v) { return (v * 0x9E3779B1u) ^ (v >> 7); }
 static void CheckLaneValue(uint32_t v) {
     const uint32_t w = Partner(v);
@@ -195,6 +196,12 @@ static void CheckLaneValue(uint32_t v) {
                 ((uint64_t(PpcLoadPsqFloatBitsInline(v)) << 32) | PpcLoadPsqFloatBitsInline(w)), "packed load pair");
     Require(PpcStorePairPsqFloatBitsPackedInline(pair) ==
                 ((uint64_t(PpcStorePsqFloatBitsInline(v)) << 32) | PpcStorePsqFloatBitsInline(w)), "packed store pair");
+    // ps0 is the high word of the packed double.
+    const double packed = PpcBitCastToDoubleInline(pair);
+    const uint32_t reference = PpcConvertToSingleFTZInline(
+        PpcBitCastToU64Inline(static_cast<double>(PpcBitCastToFloatInline(v))));
+    Require(PpcStoreSinglePsqFloatBitsInline(packed) == reference, "single store word");
+    Require(reference == PpcStorePsqFloatBitsInline(v), "single store word is the lane rule");
 }
 
 static void CheckLaneRules() {
@@ -235,8 +242,8 @@ static void CheckWritableWindow() {
 
 // The stack forms through the flat window (no checked access) against the same entry points on the
 // checked stack accessors: the same bits and bytes, and no Memory::* access, for every type, at a
-// low address the shim's flat base covers. The shim's stack accessors answer directly in both
-// passes, so the pass without checked access differs only where a stack form takes the flat window.
+// low address the shim's flat base covers. Without checked access the shim's stack accessors are
+// not direct (they record an access), so equal routes mean every stack form took the flat window.
 template <uint32_t W, uint32_t I> static void CheckFlatStack() {
     constexpr uint32_t edges[] = {0, 0x80000000u, 1, 0x807FFFFFu, 0x3F800000u, 0xBF000000u,
                                   0x7F800000u, 0x7F800001u, 0xFFC01234u, 0x477FFF00u, 0xC7000000u};
@@ -253,7 +260,7 @@ template <uint32_t W, uint32_t I> static void CheckFlatStack() {
         unsigned routes[2];
         for (int flat = 0; flat < 2; ++flat) {
             PsqTestMemory::checkedAccess = flat == 0;
-            PsqTestMemory::directStack = true;
+            PsqTestMemory::directStack = flat == 0;
             PsqTestMemory::accesses = 0;
             reservedRoutes = 0;
             PsqTestMemory::bytes.fill(0xCD);

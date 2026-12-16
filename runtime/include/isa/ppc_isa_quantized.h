@@ -38,7 +38,7 @@ inline uint32_t PpcStorePsqFloatBitsInline(uint32_t value)
 
 // PpcLoadPsqFloatBitsInline / PpcStorePsqFloatBitsInline on every 32-bit lane of a 32- or 64-bit
 // word at once, with adds and masks instead of a compare and select per lane (SWAR). The AArch64
-// packed store form below uses the store rule; per lane, with m = lane & 0x7FFFFFFF:
+// packed forms below use them; per lane, with m = lane & 0x7FFFFFFF:
 //   NaN   (m >  0x7F800000) <=> bit 31 of m + 0x007FFFFF is set
 //   tiny  (m <  0x00800000) <=> bit 31 of m + 0x7F800000 is clear   (zero or subnormal)
 // Neither sum carries out of its lane (at most 0x807FFFFE and 0xFF7FFFFF). A NaN lane's bit 31
@@ -47,16 +47,17 @@ inline uint32_t PpcStorePsqFloatBitsInline(uint32_t value)
 // may be quieted first. The per-lane compare/select form compiled to about 20 general-register
 // instructions for the two lanes of a paired store on AArch64; this is 11, two of whose constants are
 // single-instruction bitmask immediates. llvm-mca, one paired float store with its GQR and address
-// checks: Cortex-A53 37 -> 23 cycles, A55 31 -> 17, A75 13.6 -> 8.6. (Doing the same in NEON registers
-// was faster on A75 but slower on the in-order A53, whose 3- to 5-cycle ASIMD latencies sit on the
-// dependency chain.) The merged PGO profile of 2026-12-16 counts 21.5e9 + 12.6e9 paired float stores
-// (PpcStorePairPsqFloatFastInline / ...StackInline), about 51,000 a game frame.
+// checks: Cortex-A53 37 -> 23 cycles, A55 31 -> 17, A75 13.6 -> 8.6; paired load A53 33 -> 24,
+// A55 28 -> 20, A75 13.2 -> 5.3. (Doing the same in NEON registers was faster on A75 but slower on the
+// in-order A53, whose 3- to 5-cycle ASIMD latencies sit on the dependency chain.) The merged PGO
+// profile of 2026-12-16 counts 21.5e9 + 12.6e9 paired float stores (PpcStorePairPsqFloatFastInline /
+// ...StackInline), about 51,000 a game frame.
 //
-// Only the store form changes here: both store helpers are still separate functions where PGO
-// instruments and matches translated code, so their bodies may change without touching the CFG
-// (and so the profile hash) of the translated functions that call them. The load form is inlined
-// into those functions by then; making it branch-free too drops the 2026-12-16 profile of every
-// translated function with a float psq_l, so it waits for the next profile.
+// The load form, the psq_st w=1 word, the force-inlined fast forms with their out-of-line fallbacks
+// and the flat stack loads below change code that PGO sees inlined into translated functions: the
+// first profile-use build with a profile taken before them drops the profile of every translated
+// function with a float psq access (55% of the translated code's block counts in the 2026-12-16
+// profile, the skinning loops func_801657C4/8016574C among them). Build them with a fresh profile.
 template <typename Word>
 MKW_PPC_FORCE_INLINE Word PpcPsqFloatLaneConstant(uint32_t lane)
 {
@@ -98,9 +99,7 @@ inline uint64_t PpcLoadPairPsqFloatBitsPackedInline(uint64_t value)
     // Equivalent to applying PpcLoadPsqFloatBitsInline to each 32-bit lane: the
     // x86 body above only ever acts on these same two lanes (the upper 64 bits
     // _mm_cvtsi64_si128 zero-fills never survive the final truncating extract).
-    const uint32_t lo = PpcLoadPsqFloatBitsInline(static_cast<uint32_t>(value));
-    const uint32_t hi = PpcLoadPsqFloatBitsInline(static_cast<uint32_t>(value >> 32));
-    return (static_cast<uint64_t>(hi) << 32) | lo;
+    return PpcLoadPsqFloatLanesSwarInline<uint64_t>(value);
 #endif
 }
 
@@ -163,7 +162,7 @@ inline __m128i PpcStorePairPsqFloatBitsLanesInline(__m128i lanes)
 #endif // defined(__x86_64__)
 
 // host -> packed FPR double, guard already proven by the caller.
-inline double PpcLoadPairPsqFloatFromHostInline(const uint8_t* host)
+MKW_PPC_FORCE_INLINE double PpcLoadPairPsqFloatFromHostInline(const uint8_t* host)
 {
 #if defined(__x86_64__)
     const __m128i raw = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(host));
@@ -183,7 +182,7 @@ inline double PpcLoadPairPsqFloatFromHostInline(const uint8_t* host)
 }
 
 // packed FPR double -> host, guard already proven by the caller.
-inline void PpcStorePairPsqFloatToHostInline(uint8_t* host, double value)
+MKW_PPC_FORCE_INLINE void PpcStorePairPsqFloatToHostInline(uint8_t* host, double value)
 {
 #if defined(__x86_64__)
     const __m128i lanes = PpcStorePairPsqFloatBitsLanesInline(
@@ -195,6 +194,26 @@ inline void PpcStorePairPsqFloatToHostInline(uint8_t* host, double value)
     const uint64_t quieted = PpcStorePairPsqFloatBitsPackedInline(PpcBitCastToU64Inline(value));
     const uint64_t swapped = __builtin_bswap64(quieted);
     std::memcpy(host, &swapped, sizeof(swapped));
+#endif
+}
+
+// The 32-bit word psq_st w=1 with the float type writes for ps0 (host order; the caller stores it
+// big-endian). The portable form widens ps0 to double and narrows it back with the FTZ rule, which
+// together are PpcStorePsqFloatBitsInline: a normal or infinite single comes back bit for bit, a
+// zero or subnormal one as its sign (a subnormal single is a double with exponent 874..896, which
+// the narrowing flushes, and FPCR.FZ/MXCSR.DAZ, when set, flush it to a signed zero before that),
+// and the widening quiets a signalling NaN exactly as the rule does (fraction bit 22 set, the rest
+// of the payload kept; the runtime never sets FPCR.DN, the only mode that would replace it). On
+// AArch64 that was an FCVT, an FCMP against zero with a branch, an FMOV and the narrowing's
+// compare/select (shard disassembly, 2026-12-16 build); the lane rule on ps0's bits is a lane move
+// and the 32-bit form of the SWAR sequence above.
+MKW_PPC_FORCE_INLINE uint32_t PpcStoreSinglePsqFloatBitsInline(double value)
+{
+#if defined(__aarch64__)
+    return PpcStorePsqFloatLanesSwarInline<uint32_t>(PpcBitCastToU32Inline(PpcGetPs0Inline(value)));
+#else
+    return PpcConvertToSingleFTZInline(
+        PpcBitCastToU64Inline(static_cast<double>(PpcGetPs0Inline(value))));
 #endif
 }
 
@@ -219,8 +238,12 @@ MKW_PPC_FORCE_INLINE uint8_t* PpcTryGetPsqWritableHostInline(uint32_t addr)
         return nullptr;
     if (addr > UINT32_MAX - 7u) [[unlikely]]
         return nullptr;
-    if (MemoryInline::FlatWriteNeedsPolicy(addr) ||
-        MemoryInline::FlatWriteNeedsPolicy(addr + 7u)) [[unlikely]]
+    // FlatWriteNeedsPolicy(addr) || FlatWriteNeedsPolicy(addr + 7) in one compare. The policy
+    // window is 0xCC000000..0xCDFFFFFF; an 8-byte span that does not wrap (checked above) touches
+    // it exactly when its last byte lies in 0xCC000000..0xCE000006, and since the span is far
+    // shorter than the window, touching it is the same as one of the two ends lying in it. Two
+    // mask/compare/branch triples become a subtract, a compare and a branch at every psq store.
+    if ((addr + 7u) - 0xCC000000u < 0x02000007u) [[unlikely]]
         return nullptr;
     return MKW_FLAT_GUEST_BASE + addr;
 }
@@ -316,16 +339,15 @@ inline std::pair<T, T> PpcReadPairPsqInline(uint32_t addr)
     }
 }
 
+// The checked Memory::Write* call for an unpaired psq store the flat window refused (checked-access
+// hosts, MMIO, a wrapping address). Out of line and cold: Memory::Write* is itself inline (page-bias
+// tables, the sparse tier, the executable-write guard), and with that body attached the -O2
+// inliner left PpcWriteUnpairedPsqInline<uint32_t> out of line at 55 psq_st w=1 sites of one shard
+// (shard_865de51b..., 2026-12-16 build): a call, with the caller's live FP values spilled around
+// it, on every float stored that way (8.4e9 calls in the merged PGO profile of 2026-12-16).
 template <typename T>
-inline void PpcWriteUnpairedPsqInline(uint32_t addr, T value)
+MKW_PPC_NO_INLINE MKW_PPC_COLD void PpcWriteUnpairedPsqSlow(uint32_t addr, T value)
 {
-    if (uint8_t* host = PpcTryGetPsqWritableHostInline(addr)) [[likely]]
-    {
-        if constexpr (sizeof(T) == 1) host[0] = static_cast<uint8_t>(value);
-        else if constexpr (sizeof(T) == 2) BigEndian::Write16(host, static_cast<uint16_t>(value));
-        else BigEndian::Write32(host, static_cast<uint32_t>(value));
-        return;
-    }
     if constexpr (sizeof(T) == 1)
     {
         Memory::Write8(addr, static_cast<uint8_t>(value));
@@ -338,6 +360,19 @@ inline void PpcWriteUnpairedPsqInline(uint32_t addr, T value)
     {
         Memory::Write32(addr, static_cast<uint32_t>(value));
     }
+}
+
+template <typename T>
+MKW_PPC_FORCE_INLINE void PpcWriteUnpairedPsqInline(uint32_t addr, T value)
+{
+    if (uint8_t* host = PpcTryGetPsqWritableHostInline(addr)) [[likely]]
+    {
+        if constexpr (sizeof(T) == 1) host[0] = static_cast<uint8_t>(value);
+        else if constexpr (sizeof(T) == 2) BigEndian::Write16(host, static_cast<uint16_t>(value));
+        else BigEndian::Write32(host, static_cast<uint32_t>(value));
+        return;
+    }
+    PpcWriteUnpairedPsqSlow<T>(addr, value);
 }
 
 template <typename T>
@@ -379,15 +414,28 @@ inline void PpcWritePairPsqInline(uint32_t addr, T first, T second)
     }
 }
 
-inline double PpcLoadPairPsqFloatFastInline(uint32_t addr)
+// Checked fallbacks of the paired float forms, out of line for the reason given at
+// PpcWriteUnpairedPsqSlow (both Fast forms were emitted out of line in that shard as well).
+MKW_PPC_NO_INLINE MKW_PPC_COLD inline double PpcLoadPairPsqFloatSlow(uint32_t addr)
+{
+    return PpcBitCastToDoubleInline(
+        PpcLoadPairPsqFloatBitsPackedInline(Memory::Read64(addr)));
+}
+
+MKW_PPC_NO_INLINE MKW_PPC_COLD inline void PpcStorePairPsqFloatSlow(uint32_t addr, double value)
+{
+    Memory::Write64(
+        addr, PpcStorePairPsqFloatBitsPackedInline(PpcBitCastToU64Inline(value)));
+}
+
+MKW_PPC_FORCE_INLINE double PpcLoadPairPsqFloatFastInline(uint32_t addr)
 {
     const uint8_t* host = PpcTryGetPsqReadableHostInline(addr);
     if (host != nullptr) [[likely]]
     {
         return PpcLoadPairPsqFloatFromHostInline(host);
     }
-    return PpcBitCastToDoubleInline(
-        PpcLoadPairPsqFloatBitsPackedInline(Memory::Read64(addr)));
+    return PpcLoadPairPsqFloatSlow(addr);
 }
 
 inline double PpcLoadSinglePsqFloatFastInline(uint32_t addr)
@@ -418,7 +466,7 @@ inline double PpcLoadSinglePsqQuantizedFastInline(uint32_t addr, uint32_t scale)
         1.0f).d;
 }
 
-inline void PpcStorePairPsqFloatFastInline(uint32_t addr, double value)
+MKW_PPC_FORCE_INLINE void PpcStorePairPsqFloatFastInline(uint32_t addr, double value)
 {
     uint8_t* host = PpcTryGetPsqWritableHostInline(addr);
     if (host != nullptr) [[likely]]
@@ -426,8 +474,7 @@ inline void PpcStorePairPsqFloatFastInline(uint32_t addr, double value)
         PpcStorePairPsqFloatToHostInline(host, value);
         return;
     }
-    Memory::Write64(
-        addr, PpcStorePairPsqFloatBitsPackedInline(PpcBitCastToU64Inline(value)));
+    PpcStorePairPsqFloatSlow(addr, value);
 }
 
 inline uint8_t PpcQuantizePsqU8Scale61Inline(float value)
@@ -548,11 +595,9 @@ inline void PpcStorePairPsqQuantizedFastInline(uint32_t addr, double value, uint
     }
 }
 
-inline void PpcStoreSinglePsqFloatFastInline(uint32_t addr, double value)
+MKW_PPC_FORCE_INLINE void PpcStoreSinglePsqFloatFastInline(uint32_t addr, double value)
 {
-    const uint32_t first = PpcConvertToSingleFTZInline(
-        PpcBitCastToU64Inline(static_cast<double>(PpcGetPs0Inline(value))));
-    PpcWriteUnpairedPsqInline(addr, first);
+    PpcWriteUnpairedPsqInline(addr, PpcStoreSinglePsqFloatBitsInline(value));
 }
 
 template <typename QuantizedType>
@@ -663,7 +708,7 @@ inline void PpcStorePairPsqQuantizedResolvedInline(uint8_t* resolvedHost, uint32
 
 inline void PpcStoreSinglePsqFloatResolvedInline(uint8_t* resolvedHost, uint32_t offset, uint32_t addr, double value)
 {
-    const uint32_t first = PpcConvertToSingleFTZInline(PpcBitCastToU64Inline(static_cast<double>(PpcGetPs0Inline(value))));
+    const uint32_t first = PpcStoreSinglePsqFloatBitsInline(value);
     MemoryInline::WriteResolved32(resolvedHost, offset, addr, first);
 }
 
@@ -678,20 +723,78 @@ inline void PpcStoreSinglePsqQuantizedResolvedInline(uint8_t* resolvedHost, uint
     else MemoryInline::WriteResolved32(resolvedHost, offset, addr, first);
 }
 
+// The stack forms' slot accessors. A stack-form psq site is one the translator proved to be r1 plus
+// a constant (StackAddressFacts), the same proof that sends every other stack store to
+// MemoryInline::FlatWriteRam* and every stack load to MemoryInline::FlatRead*: a guest stack slot is
+// ordinary MEM1/MEM2 RAM, which the flat reservation maps at MKW_FLAT_GUEST_BASE + address in the
+// same backing the page table's host view uses. So where the flat window is in use these are a
+// plain byteswapped access, as those helpers are, instead of the MemoryInline::ReadStack*/WriteStack*
+// page-bias lookup (a GOT load, the table entry, a test and an add per access; the PGO profile of
+// 2026-12-16 counts 12.6e9 paired float stack stores and 2.5e9 WriteStack32 calls). Hosts that need
+// checked access (a page larger than 4 KiB) keep that lookup and its Memory::* fallback unchanged,
+// out of line so it is not repeated at each of the ~12,000 stack psq sites next to the flat access.
+template <typename T>
+MKW_PPC_NO_INLINE MKW_PPC_COLD T PpcReadPsqStackChecked(uint32_t addr)
+{
+    if constexpr (sizeof(T) == 1) return static_cast<T>(MemoryInline::ReadStack8(addr));
+    else if constexpr (sizeof(T) == 2) return static_cast<T>(MemoryInline::ReadStack16(addr));
+    else if constexpr (sizeof(T) == 4) return static_cast<T>(MemoryInline::ReadStack32(addr));
+    else return static_cast<T>(MemoryInline::ReadStack64(addr));
+}
+
+template <typename T>
+MKW_PPC_NO_INLINE MKW_PPC_COLD void PpcWritePsqStackChecked(uint32_t addr, T value)
+{
+    if constexpr (sizeof(T) == 1) MemoryInline::WriteStack8(addr, static_cast<uint8_t>(value));
+    else if constexpr (sizeof(T) == 2) MemoryInline::WriteStack16(addr, static_cast<uint16_t>(value));
+    else if constexpr (sizeof(T) == 4) MemoryInline::WriteStack32(addr, static_cast<uint32_t>(value));
+    else MemoryInline::WriteStack64(addr, static_cast<uint64_t>(value));
+}
+
+template <typename T>
+MKW_PPC_FORCE_INLINE T PpcReadPsqStackScalarInline(uint32_t addr)
+{
+    if (!GuestFlat::RequiresCheckedAccess()) [[likely]]
+    {
+        T raw{};
+        std::memcpy(&raw, MKW_FLAT_GUEST_BASE + addr, sizeof(T));
+        if constexpr (sizeof(T) == 1) return raw;
+        else if constexpr (sizeof(T) == 2) return static_cast<T>(__builtin_bswap16(raw));
+        else if constexpr (sizeof(T) == 4) return static_cast<T>(__builtin_bswap32(raw));
+        else return static_cast<T>(__builtin_bswap64(raw));
+    }
+    return PpcReadPsqStackChecked<T>(addr);
+}
+
+template <typename T>
+MKW_PPC_FORCE_INLINE void PpcWritePsqStackScalarInline(uint32_t addr, T value)
+{
+    if (!GuestFlat::RequiresCheckedAccess()) [[likely]]
+    {
+        T swapped = value;
+        if constexpr (sizeof(T) == 2) swapped = static_cast<T>(__builtin_bswap16(value));
+        else if constexpr (sizeof(T) == 4) swapped = static_cast<T>(__builtin_bswap32(value));
+        else if constexpr (sizeof(T) == 8) swapped = static_cast<T>(__builtin_bswap64(value));
+        std::memcpy(MKW_FLAT_GUEST_BASE + addr, &swapped, sizeof(T));
+        return;
+    }
+    PpcWritePsqStackChecked<T>(addr, value);
+}
+
 template <typename T>
 inline T PpcReadUnpairedPsqStackInline(uint32_t addr)
 {
     if constexpr (sizeof(T) == 1)
     {
-        return static_cast<T>(MemoryInline::ReadStack8(addr));
+        return static_cast<T>(PpcReadPsqStackScalarInline<uint8_t>(addr));
     }
     else if constexpr (sizeof(T) == 2)
     {
-        return static_cast<T>(MemoryInline::ReadStack16(addr));
+        return static_cast<T>(PpcReadPsqStackScalarInline<uint16_t>(addr));
     }
     else
     {
-        return static_cast<T>(MemoryInline::ReadStack32(addr));
+        return static_cast<T>(PpcReadPsqStackScalarInline<uint32_t>(addr));
     }
 }
 
@@ -700,15 +803,15 @@ MKW_PPC_FORCE_INLINE void PpcWriteUnpairedPsqStackInline(uint32_t addr, T value)
 {
     if constexpr (sizeof(T) == 1)
     {
-        MemoryInline::WriteStack8(addr, static_cast<uint8_t>(value));
+        PpcWritePsqStackScalarInline<uint8_t>(addr, static_cast<uint8_t>(value));
     }
     else if constexpr (sizeof(T) == 2)
     {
-        MemoryInline::WriteStack16(addr, static_cast<uint16_t>(value));
+        PpcWritePsqStackScalarInline<uint16_t>(addr, static_cast<uint16_t>(value));
     }
     else
     {
-        MemoryInline::WriteStack32(addr, static_cast<uint32_t>(value));
+        PpcWritePsqStackScalarInline<uint32_t>(addr, static_cast<uint32_t>(value));
     }
 }
 
@@ -718,28 +821,36 @@ inline void PpcWritePairPsqStackInline(uint32_t addr, T first, T second)
     if constexpr (sizeof(T) == 1)
     {
         const uint16_t packed = (static_cast<uint16_t>(first) << 8) | static_cast<uint16_t>(second);
-        MemoryInline::WriteStack16(addr, packed);
+        PpcWritePsqStackScalarInline<uint16_t>(addr, packed);
     }
     else if constexpr (sizeof(T) == 2)
     {
         const uint32_t packed = (static_cast<uint32_t>(first) << 16) | static_cast<uint32_t>(second);
-        MemoryInline::WriteStack32(addr, packed);
+        PpcWritePsqStackScalarInline<uint32_t>(addr, packed);
     }
     else
     {
         const uint64_t packed = (static_cast<uint64_t>(first) << 32) | static_cast<uint64_t>(second);
-        MemoryInline::WriteStack64(addr, packed);
+        PpcWritePsqStackScalarInline<uint64_t>(addr, packed);
     }
 }
 
-inline double PpcLoadPairPsqFloatStackInline(uint32_t addr)
+// The checked-access stack slot: MemoryInline::ReadStack64's exact proof
+// (TryGetPointerFast), then the same Memory::Read64 fallback it uses on a miss.
+MKW_PPC_NO_INLINE MKW_PPC_COLD inline double PpcLoadPairPsqFloatStackChecked(uint32_t addr)
 {
-    // MemoryInline::ReadStack64's exact proof (TryGetPointerFast), then the
-    // same Memory::Read64 fallback it uses on a miss.
     uint8_t* host = nullptr;
     if (MemoryInline::TryGetPointerFast(addr, sizeof(uint64_t), host)) [[likely]]
         return PpcLoadPairPsqFloatFromHostInline(host);
-    return PpcBitCastToDoubleInline(PpcLoadPairPsqFloatBitsPackedInline(Memory::Read64(addr)));
+    return PpcLoadPairPsqFloatSlow(addr);
+}
+
+MKW_PPC_FORCE_INLINE double PpcLoadPairPsqFloatStackInline(uint32_t addr)
+{
+    // The flat slot (see PpcReadPsqStackScalarInline).
+    if (!GuestFlat::RequiresCheckedAccess()) [[likely]]
+        return PpcLoadPairPsqFloatFromHostInline(MKW_FLAT_GUEST_BASE + addr);
+    return PpcLoadPairPsqFloatStackChecked(addr);
 }
 
 inline double PpcLoadSinglePsqFloatStackInline(uint32_t addr)
@@ -753,21 +864,21 @@ inline double PpcLoadPairPsqIntegerStackInline(uint32_t addr, uint32_t scale = 0
 {
     if constexpr (sizeof(ValueType) == 1)
     {
-        const uint16_t packed = MemoryInline::ReadStack16(addr);
+        const uint16_t packed = PpcReadPsqStackScalarInline<uint16_t>(addr);
         return PpcMakePairedResultInline(
             PpcDequantizePsqInline(static_cast<ValueType>(packed >> 8), scale),
             PpcDequantizePsqInline(static_cast<ValueType>(packed), scale)).d;
     }
     else if constexpr (sizeof(ValueType) == 2)
     {
-        const uint32_t packed = MemoryInline::ReadStack32(addr);
+        const uint32_t packed = PpcReadPsqStackScalarInline<uint32_t>(addr);
         return PpcMakePairedResultInline(
             PpcDequantizePsqInline(static_cast<ValueType>(packed >> 16), scale),
             PpcDequantizePsqInline(static_cast<ValueType>(packed), scale)).d;
     }
     else
     {
-        const uint64_t packed = MemoryInline::ReadStack64(addr);
+        const uint64_t packed = PpcReadPsqStackScalarInline<uint64_t>(addr);
         return PpcMakePairedResultInline(
             PpcDequantizePsqInline(static_cast<ValueType>(packed >> 32), scale),
             PpcDequantizePsqInline(static_cast<ValueType>(packed), scale)).d;
@@ -784,30 +895,29 @@ inline double PpcLoadSinglePsqQuantizedStackInline(uint32_t addr, uint32_t scale
         1.0f).d;
 }
 
-inline void PpcStorePairPsqFloatStackInline(uint32_t addr, double value)
+// The checked-access stack slot: MemoryInline::WriteStack64's exact proof
+// (WriteStackScalarFast -> TryGetPointerFast), then the same Memory::Write64
+// fallback on a miss.
+MKW_PPC_NO_INLINE MKW_PPC_COLD inline void PpcStorePairPsqFloatStackChecked(uint32_t addr, double value)
 {
-    // A stack-form psq site is one the translator proved to be r1 plus a constant
-    // (StackAddressFacts), the proof that already sends every ordinary stack store to
-    // MemoryInline::FlatWriteRam*: a guest stack slot is MEM1/MEM2 RAM, which the flat
-    // reservation maps at MKW_FLAT_GUEST_BASE + address over the same backing as the page
-    // table's host view. Where the flat window is in use that replaces the page-bias lookup
-    // (a GOT load, the table entry, a test and an add); checked-access hosts keep it. The
-    // checked path stays inline after it, so this helper only grows and the PGO pre-inliner
-    // keeps it a separate function, as the profile of 2026-12-16 has it.
-    if (!GuestFlat::RequiresCheckedAccess()) [[likely]]
-    {
-        PpcStorePairPsqFloatToHostInline(MKW_FLAT_GUEST_BASE + addr, value);
-        return;
-    }
-    // MemoryInline::WriteStack64's exact proof (WriteStackScalarFast ->
-    // TryGetPointerFast), then the same Memory::Write64 fallback on a miss.
     uint8_t* host = nullptr;
     if (MemoryInline::TryGetPointerFast(addr, sizeof(uint64_t), host)) [[likely]]
     {
         PpcStorePairPsqFloatToHostInline(host, value);
         return;
     }
-    Memory::Write64(addr, PpcStorePairPsqFloatBitsPackedInline(PpcBitCastToU64Inline(value)));
+    PpcStorePairPsqFloatSlow(addr, value);
+}
+
+MKW_PPC_FORCE_INLINE void PpcStorePairPsqFloatStackInline(uint32_t addr, double value)
+{
+    // The flat slot (see PpcReadPsqStackScalarInline).
+    if (!GuestFlat::RequiresCheckedAccess()) [[likely]]
+    {
+        PpcStorePairPsqFloatToHostInline(MKW_FLAT_GUEST_BASE + addr, value);
+        return;
+    }
+    PpcStorePairPsqFloatStackChecked(addr, value);
 }
 
 template <typename QuantizedType>
@@ -820,7 +930,7 @@ inline void PpcStorePairPsqQuantizedStackInline(uint32_t addr, double value, uin
         if (scale == 61u)
         {
             const uint16_t packed = PpcQuantizePairPsqU8Scale61PackedInline(value);
-            MemoryInline::WriteStack16(addr, packed);
+            PpcWritePsqStackScalarInline<uint16_t>(addr, packed);
             return;
         }
     }
@@ -841,11 +951,9 @@ inline void PpcStorePairPsqQuantizedStackInline(uint32_t addr, double value, uin
     }
 }
 
-inline void PpcStoreSinglePsqFloatStackInline(uint32_t addr, double value)
+MKW_PPC_FORCE_INLINE void PpcStoreSinglePsqFloatStackInline(uint32_t addr, double value)
 {
-    const uint32_t first = PpcConvertToSingleFTZInline(
-        PpcBitCastToU64Inline(static_cast<double>(PpcGetPs0Inline(value))));
-    PpcWriteUnpairedPsqStackInline(addr, first);
+    PpcWriteUnpairedPsqStackInline(addr, PpcStoreSinglePsqFloatBitsInline(value));
 }
 
 template <typename QuantizedType>

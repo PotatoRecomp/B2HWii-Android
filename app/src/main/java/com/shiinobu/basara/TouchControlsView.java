@@ -394,8 +394,11 @@ final class TouchControlsView extends View {
             place(ZR, rightEdge - 0.01f * u - 3 * shoulderR - shoulderGap, shoulderY, shoulderR);
         }
 
-        // -, the gear, Home and + in one row at the bottom centre; the camera zoom one step right of +.
-        final float centreY = 0.925f * u, centreR = 0.042f * u, centreGap = 0.125f * u;
+        // -, the gear, Home and + in one row at the top centre, under the performance bar (0.053 of the height
+        // on a 2400x1080 Poco shot); the camera zoom one step right of +. At the bottom centre the row sat on the
+        // battle gauge's bars once Proportional HUD drew them in the middle of the screen, and on the menus'
+        // button hints (pgo7 screenshots, 2026-12-16); the top centre is free in battles and menus alike.
+        final float centreY = 0.105f * u, centreR = 0.042f * u, centreGap = 0.125f * u;
         place(MINUS, w / 2f - 1.5f * centreGap, centreY, centreR);
         place(MENU, w / 2f - 0.5f * centreGap, centreY, centreR);
         place(HOME, w / 2f + 0.5f * centreGap, centreY, centreR);

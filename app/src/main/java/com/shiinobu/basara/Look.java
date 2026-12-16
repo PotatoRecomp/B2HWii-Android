@@ -296,10 +296,13 @@ final class Look {
         chip.setGravity(Gravity.CENTER);
         chip.setSingleLine(true);
         chip.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        chip.setPadding(dp(context, 14), 0, dp(context, 14), 0);
         chip.setMinHeight(dp(context, TOUCH));
         chip.setMinWidth(dp(context, 56));
         chip.setBackground(touchInset(context, chosen ? CRIMSON : PANEL, chosen ? GOLD : BORDER, 4));
+        // After the background: its inset reports a top and bottom padding, and a background with padding
+        // replaces the view's own, so set before it the sides came out 0 and a long name ("Performance")
+        // touched both edges of its box.
+        chip.setPadding(dp(context, 14), 0, dp(context, 14), 0);
         if (!enabled) return chip;  // the row it sits in is dimmed
         return focusable(chip, onClick);
     }

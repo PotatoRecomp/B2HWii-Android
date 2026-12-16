@@ -100,24 +100,40 @@ final class SettingsPage {
     }
 
     private void build() {
+        // The page has no side padding of its own, so the tab row can run from screen edge to screen edge;
+        // the header and `body` take the 20 dp sides. (The row used to reach the edge with a negative
+        // margin, but a layout clips its children to its padding: the row's last 20 dp never drew, so even
+        // scrolled to the end the last tab stayed cut, "Syste".)
+        final int side = dp(20);
         final LinearLayout page = new LinearLayout(a);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(20), dp(16), dp(20), dp(12));
+        page.setPadding(0, dp(16), 0, dp(12));
 
+        final LinearLayout.LayoutParams headerParams = Ui.matchWidth(0);
+        headerParams.leftMargin = side;
+        headerParams.rightMargin = side;
         page.addView(Look.header(a, help ? Tr.t("Help and Log") : Tr.t("Settings"), help ? "助" : "設定",
-                v -> back.run()));
+                v -> back.run()), headerParams);
 
         if (!help) {
             tabs = new LinearLayout(a);
             tabs.setGravity(Gravity.CENTER_VERTICAL);
+            // A tab cut at the screen's edge shows there are more; the row's own padding starts the first
+            // tab and ends the last one in line with the page's text.
+            tabs.setPadding(side, 0, side, 0);
             tabScroll = new HorizontalScrollView(a);
             tabScroll.setHorizontalScrollBarEnabled(false);
+            // The side with more tabs fades out, which reads as "more" even when no tab happens to be cut.
+            tabScroll.setHorizontalFadingEdgeEnabled(true);
+            tabScroll.setFadingEdgeLength(dp(32));
             tabScroll.addView(tabs);
-            // The row runs to the screen's edge, so a cut tab shows there are more.
-            final LinearLayout.LayoutParams tabParams = Ui.matchWidth(dp(12));
-            tabParams.rightMargin = -dp(20);
-            page.addView(tabScroll, tabParams);
+            page.addView(tabScroll, Ui.matchWidth(dp(12)));
         }
+
+        final LinearLayout body = new LinearLayout(a);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(side, 0, side, 0);
+        page.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         final LinearLayout heading = new LinearLayout(a);
         heading.setGravity(Gravity.CENTER_VERTICAL);
@@ -132,10 +148,10 @@ final class SettingsPage {
         final LinearLayout.LayoutParams namesParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         namesParams.leftMargin = dp(10);
         heading.addView(names, namesParams);
-        page.addView(heading, Ui.matchWidth(dp(16)));
+        body.addView(heading, Ui.matchWidth(dp(16)));
         final View rule = Look.rule(a, Look.BORDER);
         ((LinearLayout.LayoutParams) rule.getLayoutParams()).topMargin = dp(10);
-        page.addView(rule);
+        body.addView(rule);
 
         rowsScroll = new ScrollView(a);
         rowsScroll.setVerticalScrollBarEnabled(false);
@@ -148,7 +164,7 @@ final class SettingsPage {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         scrollParams.leftMargin = -dp(8);
         scrollParams.rightMargin = -dp(8);
-        page.addView(rowsScroll, scrollParams);
+        body.addView(rowsScroll, scrollParams);
 
         final LinearLayout footer = new LinearLayout(a);
         footer.setGravity(Gravity.CENTER_VERTICAL);
@@ -161,7 +177,7 @@ final class SettingsPage {
         final TextView restartNote = Look.text(a, restart, 12, Look.MUTED);
         footer.addView(restartNote, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         if (!help && Look.controllerConnected()) footer.addView(Look.padHint(a, "L / R", Tr.t("Category")));
-        page.addView(footer, Ui.matchWidth(dp(10)));
+        body.addView(footer, Ui.matchWidth(dp(10)));
         view = page;
     }
 
@@ -187,8 +203,20 @@ final class SettingsPage {
         }
         if (chosen != null) {
             final View lit = chosen;
+            final HorizontalScrollView row = tabScroll;
+            // A row not drawn yet (the page opening on the category it was left on, a new language) starts
+            // on the chosen tab; a tap or L / R glides there.
+            final boolean jump = !row.isLaidOut();
             if (onTabs) lit.requestFocus();
-            tabScroll.post(() -> tabScroll.smoothScrollTo(Math.max(0, lit.getLeft() - dp(40)), 0));
+            // Posted: the new tabs have no place until the next layout. The chosen one goes to the middle,
+            // so a neighbour shows on each side; at either end the row stops at its padding, so the first
+            // and last tabs show whole.
+            row.post(() -> {
+                if (lit.getParent() == null) return;  // a quicker L / R drew the tabs again; its post scrolls
+                final int x = lit.getLeft() + lit.getWidth() / 2 - row.getWidth() / 2;
+                if (jump) row.scrollTo(x, 0);
+                else row.smoothScrollTo(x, 0);
+            });
         }
     }
 

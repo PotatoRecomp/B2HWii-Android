@@ -252,10 +252,12 @@ public final class GameActivity extends SDLActivity
                 Os.setenv("BASARA_TEXTURE_PACKS", TexturePacks.gamePacks(this, settings, textures), true);
             }
             // Dumps and Save On-Screen Textures go to Textures/Dump, Custom Textures on or not; Session Folders
-            // and Texture Creator Mode (texture_replacement.cpp).
-            final java.io.File modFolder = AppFiles.textureDir();
-            if (modFolder != null) {
-                Os.setenv("AURORA_TEXTURE_DUMP_DIR", new java.io.File(modFolder, "Dump").getAbsolutePath(), true);
+            // and Texture Creator Mode (texture_replacement.cpp). Named, not made: texture_replacement.cpp makes the
+            // folder at its first dump, so a player who never dumps gets no Textures folder from this.
+            final java.io.File home = AppFiles.homeDir();
+            if (home != null) {
+                Os.setenv("AURORA_TEXTURE_DUMP_DIR",
+                        new java.io.File(new java.io.File(home, "Textures"), "Dump").getAbsolutePath(), true);
             }
             Os.setenv("AURORA_DUMP_SESSION", settings.dumpTextures() && settings.dumpSessions() ? "1" : "0", true);
             Os.setenv("AURORA_TEXTURE_WATCH", settings.customTextures() && settings.textureCreator() ? "1" : "0", true);

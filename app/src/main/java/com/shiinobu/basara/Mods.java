@@ -87,12 +87,24 @@ final class Mods {
     /** <home>/Mods once found: AppFiles.modsDir lists the storage's top folder, and Config.toml asks often. */
     private static volatile File knownHome;
 
-    /** <home>/Mods (AppFiles.modsDir), or null without file access. */
+    /** <home>/Mods (AppFiles.modsDir, made when missing: an install), or null without file access. */
     static File home() {
+        final File known = existing();
+        return known != null ? known : (knownHome = AppFiles.modsDir());
+    }
+
+    /**
+     * <home>/Mods when it is there, else null: everything that only reads the mods (the lists, Config.toml, the
+     * texture packs) asks this, so a player who never installs one gets no new folder.
+     */
+    static File existing() {
         final File known = knownHome;
         final boolean access = android.os.Build.VERSION.SDK_INT < 30 || android.os.Environment.isExternalStorageManager();
-        if (known != null && access && known.isDirectory()) return known;
-        return knownHome = AppFiles.modsDir();
+        if (!access) return null;
+        if (known != null && known.isDirectory()) return known;
+        final File home = AppFiles.homeDir();
+        final File dir = home != null ? new File(home, "Mods") : null;
+        return dir != null && dir.isDirectory() ? (knownHome = dir) : null;
     }
 
     /** The app's mod-layers folder (AppFiles.modLayerDir). */
@@ -108,7 +120,7 @@ final class Mods {
     /** Every installed mod (folders under <home>/Mods with their package and installed.json), by id. */
     static List<Installed> installedAll() {
         final List<Installed> all = new ArrayList<>();
-        final File home = home();
+        final File home = existing();
         final File[] dirs = home != null ? home.listFiles(f -> f.isDirectory() && !f.getName().startsWith(".")) : null;
         if (dirs == null) return all;
         java.util.Arrays.sort(dirs);
@@ -120,7 +132,7 @@ final class Mods {
     }
 
     static Installed installed(String id) {
-        final File home = home();
+        final File home = existing();
         return home != null && id.matches(ModPackage.ID) ? installed(new File(home, id)) : null;
     }
 
@@ -224,14 +236,14 @@ final class Mods {
 
     /** Whether the game needs a layer it doesn't have yet: ticked mods, and none built for them. */
     static boolean needsBuild(Context context, AppSettings settings) {
-        if (home() == null) return false;
+        if (existing() == null) return false;
         final Plan plan = plan(context, settings);
         return plan.key != null && readyLayer(context, plan) == null;
     }
 
     /** Config.toml's first overlay root: the layer's files/, when it is ready and changes a file; else null. */
     static File overlayRoot(Context context, AppSettings settings) {
-        if (home() == null) return null;
+        if (existing() == null) return null;
         final File dir = readyLayer(context, plan(context, settings));
         final ModLayer.Result info = ModLayer.readInfo(dir);
         return info != null && !info.files.isEmpty() ? new File(dir, ModLayer.ROOT) : null;
@@ -240,7 +252,7 @@ final class Mods {
     /** The mods' texture packs the game plays, top mod first: only of the mods the layer took. */
     static List<File> texturePacks(Context context, AppSettings settings) {
         final List<File> packs = new ArrayList<>();
-        if (home() == null) return packs;
+        if (existing() == null) return packs;
         final ModLayer.Result info = layerInfo(context, plan(context, settings));
         if (info == null) return packs;
         for (int i = info.kept.size() - 1; i >= 0; --i) {
@@ -253,7 +265,7 @@ final class Mods {
 
     /** For the log: the ticked mods and the layer, or "none". */
     static String logLine(Context context, AppSettings settings) {
-        if (home() == null) return "none (no file access)";
+        if (existing() == null) return "none";
         final Plan plan = plan(context, settings);
         if (plan.key == null) return "none";
         final StringBuilder s = new StringBuilder();
@@ -293,7 +305,7 @@ final class Mods {
      */
     static ModLayer.Result build(Context context, AppSettings settings, ModLayer.Progress progress, AtomicBoolean cancel)
             throws IOException {
-        if (home() == null) throw new IOException(Tr.t("Allow file access first."));
+        if (existing() == null) throw new IOException(Tr.t("Allow file access first."));
         final File layers = layerDir(context);
         final Plan plan = plan(context, settings);
         if (plan.key == null) return null;
@@ -352,7 +364,7 @@ final class Mods {
     /** .b2hmod files in Download and <home>/Mods (not their subfolders). */
     static List<File> packageFiles() {
         final List<File> files = new ArrayList<>();
-        for (File dir : new File[] {FileBrowser.downloads(), home()}) {
+        for (File dir : new File[] {FileBrowser.downloads(), existing()}) {
             final File[] found = dir != null ? dir.listFiles((d, n) -> n.toLowerCase(Locale.ROOT).endsWith(EXTENSION)) : null;
             if (found != null) for (File f : found) if (f.isFile()) files.add(f);
         }
@@ -426,7 +438,7 @@ final class Mods {
     static void remove(AppSettings settings, String id) {
         final List<Entry> entries = load(settings);
         entries.removeIf(e -> e.mod.id.equals(id));
-        final File home = home();
+        final File home = existing();
         if (home != null && id.matches(ModPackage.ID)) ModLayer.deleteRecursively(new File(home, id));
         save(settings, entries);
     }

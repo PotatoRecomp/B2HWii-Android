@@ -2723,8 +2723,12 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
     return v == nullptr || *v != '0';
   }();
   movie = movie && s_movies;
-  const fill2d::LayerMap lm = fill2d::layer_map(minX, maxX, minY, maxY, g_fill2DSqueeze, movie, efbCopy && s_copies,
-                                                fill2d_inner(), fill2d_edge(), fill2d_clip());
+  fill2d::LayerMap lm = fill2d::layer_map(minX, maxX, minY, maxY, g_fill2DSqueeze, movie, efbCopy && s_copies,
+                                          fill2d_inner(), fill2d_edge(), fill2d_clip());
+  if (!movie && !(efbCopy && s_copies) && fill2d::page_448(minY, maxY, usesTexture)) {
+    lm = {};
+    lm.clip = minX < -fill2d_clip() || maxX > fill2d_clip();
+  }
   Fill2DMap map;
   map.on = lm.on;
   map.scale = lm.scale;

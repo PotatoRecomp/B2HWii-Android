@@ -120,6 +120,14 @@ int main() {
     check(wipe.on, "a screen-high panel past the middle is still mapped");
   }
 
+  // The character select's 448x448 pages (y -1.286..1): a textured one keeps the squeeze (command_processor.cpp
+  // drops its map and cuts it at the side), a plain fill of that size and a full frame are no pages.
+  {
+    check(page_448(-1.2857f, 1.0f, true) && page_448(-1.286f, 1.0f, true), "a textured 448x448 page is a page");
+    check(!page_448(-1.2857f, 1.0f, false), "a plain 448x448 fill is no page");
+    check(!page_448(-1.0f, 1.0f, true) && !page_448(-1.143f, 1.143f, true), "a full-frame picture is no page");
+  }
+
   // A movie, full frame: never mapped, never cut, so it keeps the 4:3 shape between black sides.
   {
     const LayerMap movie = layer_map(-1.0f, 1.0f, -1.0f, 1.0f, s, true, false, kInner, kEdge, kClip);

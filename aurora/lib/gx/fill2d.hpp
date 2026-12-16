@@ -90,4 +90,13 @@ inline LayerMap layer_map(float minX, float maxX, float minY, float maxY, float 
   return map;
 }
 
+// B2H: the character select (Cerita and Duel) lays its screen out on 448x448 pages drawn from the frame's top, the
+// last 56 lines below it (y -1.286..1): the lattice over the portraits, its edges, the panels sliding in. Mapped to
+// the edges as a full-frame background is, the lattice stretched 1.8x off the squeezed portraits under it, two to a
+// cell and its last columns empty (a Poco's pgo11 dump, 2026-12-16). A textured page keeps the squeeze with them and
+// is cut at the game's side (command_processor.cpp); a plain fill of that size, a fade, still reaches the edges.
+inline bool page_448(float minY, float maxY, bool textured) noexcept {
+  return textured && std::fabs(minY + 1.2857f) < 0.01f && std::fabs(maxY - 1.0f) < 0.01f;
+}
+
 } // namespace aurora::gx::fill2d

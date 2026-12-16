@@ -1406,7 +1406,8 @@ final class SettingsMenu {
         final LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.VERTICAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(8), dp(6), dp(8), dp(6));
+        // Quick Settings sits beside the pause screen's actions: four rows fit a 393 dp tall phone.
+        row.setPadding(dp(8), dp(section == QUICK ? 4 : 6), dp(8), dp(section == QUICK ? 4 : 6));
         row.setMinimumHeight(dp(section == QUICK ? 44 : 54));
         row.addView(body, Ui.matchWidth(0));
         if (waiting) row.setBackgroundColor(WAITING_TINT);
@@ -1604,7 +1605,7 @@ final class SettingsMenu {
             final int next = selected + side;
             final boolean can = enabled && next >= 0 && next < options.length;
             final android.widget.FrameLayout arrow = new android.widget.FrameLayout(activity);
-            arrow.setBackground(Look.touchInset(activity, Look.PANEL_HI, Look.BORDER, 6));
+            arrow.setBackground(Look.touchInset(activity, Look.PANEL_HI, Look.BORDER, 2));
             arrow.addView(new Look.Glyph(activity, side < 0 ? Look.Glyph.BACK : Look.Glyph.FORWARD, Look.TEXT2, 2.5f),
                     new android.widget.FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER));
             arrow.setContentDescription(side < 0 ? Tr.t("Less") : Tr.t("More"));
@@ -1618,9 +1619,9 @@ final class SettingsMenu {
                 value.setMinWidth(dp(112));
                 value.setPadding(dp(6), 0, dp(6), 0);
                 control.addView(value, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
-                        dp(Look.TOUCH)));
+                        dp(40)));
             }
-            control.addView(arrow, new LinearLayout.LayoutParams(dp(36), dp(Look.TOUCH)));
+            control.addView(arrow, new LinearLayout.LayoutParams(dp(36), dp(40)));
         }
         if (enabled) {
             control.setContentDescription(title + ", " + options[selected]);

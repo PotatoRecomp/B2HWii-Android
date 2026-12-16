@@ -131,7 +131,7 @@ final class PauseMenu {
         final GameActivity a = game;
         final int side = compact ? 20 : 32;
         final Column page = new Column(a, dp(MAX_WIDTH_DP));
-        page.setPadding(dp(side), dp(compact ? 12 : 28), dp(side), dp(compact ? 12 : 28));
+        page.setPadding(dp(side), dp(compact ? 12 : 24), dp(side), dp(compact ? 12 : 24));
 
         final LinearLayout header = new LinearLayout(a);
         header.setGravity(Gravity.BOTTOM);
@@ -151,7 +151,7 @@ final class PauseMenu {
         final LinearLayout body = new LinearLayout(a);
         final LinearLayout.LayoutParams bodyParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        bodyParams.topMargin = dp(compact ? 10 : 16);
+        bodyParams.topMargin = dp(compact ? 10 : 14);
         page.addView(body, bodyParams);
 
         final LinearLayout actions = new LinearLayout(a);
@@ -195,7 +195,7 @@ final class PauseMenu {
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackground(Look.box(a, 0xEB16110F, Look.BORDER));
         final int inner = compact ? 14 : 20;
-        panel.setPadding(dp(inner), dp(compact ? 8 : 14), dp(inner), dp(compact ? 6 : 10));
+        panel.setPadding(dp(inner), dp(compact ? 8 : 12), dp(inner), dp(compact ? 6 : 8));
         final LinearLayout panelHead = new LinearLayout(a);
         panelHead.setGravity(Gravity.CENTER_VERTICAL);
         panelHead.addView(Look.bold(a, Tr.t("Quick Settings"), 15, Look.WASHI),
@@ -391,7 +391,8 @@ final class PauseMenu {
         final LinearLayout tab = new LinearLayout(game);
         tab.setGravity(Gravity.CENTER_VERTICAL);
         tab.setPadding(dp(10), dp(2), dp(10), dp(2));
-        tab.setMinimumHeight(dp(compact ? 36 : 38));
+        // Eight fit a 2400 x 1080 phone's 393 dp (and 1600 x 720's 360) without scrolling.
+        tab.setMinimumHeight(dp(compact ? 34 : 36));
         tab.setBackground(Look.touch(game, open ? Look.CRIMSON : Color.TRANSPARENT, open ? Look.GOLD : 0));
         tab.addView(Look.kanji(game, SettingsPage.kanji(section), 12, open ? Look.GOLD_LIGHT : Look.GOLD_DIM, false),
                 new LinearLayout.LayoutParams(dp(28), ViewGroup.LayoutParams.WRAP_CONTENT));

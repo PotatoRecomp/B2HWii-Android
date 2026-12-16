@@ -62,9 +62,15 @@ final class AppSettings {
     void setCheatInfiniteBasara(boolean on) { prefs.edit().putBoolean("cheat_infinite_basara", on).commit(); }
     boolean cheatUnlockAll() { return BuildConfig.CHEATS && prefs.getBoolean("cheat_unlock_all", false); }
     void setCheatUnlockAll(boolean on) { prefs.edit().putBoolean("cheat_unlock_all", on).commit(); }
+    /** Gecko Codes (runtime/src/gecko.cpp): the master switch, and the codes as a Dolphin game INI (GeckoCodes). */
+    boolean cheatGecko() { return BuildConfig.CHEATS && prefs.getBoolean("cheat_gecko", false); }
+    void setCheatGecko(boolean on) { prefs.edit().putBoolean("cheat_gecko", on).commit(); }
+    String geckoIni() { return prefs.getString("gecko_ini", ""); }
+    void setGeckoIni(String ini) { prefs.edit().putString("gecko_ini", ini).commit(); }
     /** Any cheat on (the launcher's IN USE panel). */
     boolean anyCheat() {
-        return cheatMoney() == MONEY_INFINITE || cheatInfiniteHp() || cheatInfiniteBasara() || cheatUnlockAll();
+        return cheatMoney() == MONEY_INFINITE || cheatInfiniteHp() || cheatInfiniteBasara() || cheatUnlockAll()
+                || cheatGecko();
     }
 
     /** GX Thread was on by default for slower phones and flickers: turn it off once on every install. */

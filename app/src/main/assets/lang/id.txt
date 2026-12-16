@@ -1231,3 +1231,32 @@ Record	Rekam
 Recording Quality	Kualitas Rekaman
 Record (on the pause screen) saves the game's own picture and sound to Movies/	Rekam (di layar jeda) menyimpan gambar dan suara game itu sendiri ke Movies/
 , without the touch buttons. 60 FPS and 1080p make bigger files.	, tanpa tombol sentuh. 60 FPS dan 1080p membuat file lebih besar.
+Gecko Codes (Experimental)	Kode Gecko (Eksperimental)
+Gecko Codes	Kode Gecko
+(no name)	(tanpa nama)
+Add Codes	Tambah Kode
+Paste	Tempel
+Import File	Impor File
+Remove Codes	Hapus Kode
+Changes the game's data: can run here.	Mengubah data game: bisa jalan di sini.
+Can't run in this port: 	Tidak bisa jalan di port ini: 
+Turned off while running: 	Dimatikan saat berjalan: 
+Invalid: 	Tidak valid: 
+Add Gecko Codes	Tambah Kode Gecko
+Code	Kode
+Choose a Gecko code file	Pilih file kode Gecko
+No folders, .ini, .txt or .gct files here.	Tidak ada folder, file .ini, .txt, atau .gct di sini.
+Could not read that file.	File itu tidak bisa dibaca.
+No Gecko codes found there.	Tidak ada kode Gecko di situ.
+%d codes added; %d of them can run here.	%d kode ditambahkan; %d di antaranya bisa jalan di sini.
+Tap a code to remove it.	Ketuk kode untuk menghapusnya.
+ lines	 baris
+Remove All	Hapus Semua
+Every code in the list.	Semua kode di daftar.
+Wii cheat codes for 	Kode cheat Wii untuk 
+, as Dolphin runs them. Only codes that change the game's data work: codes that change the game's code (04 lines into it, C2 ASM) can't run in this port.	, seperti yang dijalankan Dolphin. Hanya kode yang mengubah data game yang jalan: kode yang mengubah kode game (baris 04 ke kodenya, ASM C2) tidak bisa jalan di port ini.
+Paste a code list: each code's name on a line, then its lines (XXXXXXXX YYYYYYYY). A Dolphin game INI works too.	Tempel daftar kode: nama tiap kode di satu baris, lalu baris-barisnya (XXXXXXXX YYYYYYYY). INI game dari Dolphin juga bisa.
+A Dolphin game INI (	INI game dari Dolphin (
+.ini), a .txt code list or a .gct file.	.ini), daftar kode .txt, atau file .gct.
+Codes for 	Kode untuk 
+, Japan). Long-press the box to paste.	, Jepang). Tekan lama kotaknya untuk menempel.

@@ -12,6 +12,7 @@
 #include "abi_bridge.h"
 #include "ppc_runtime.h"
 #include "memory.h"
+#include "gecko.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
 #include "thermal.h"
@@ -160,6 +161,7 @@ extern "C" void BasaraMainLoop_HLE_802be4f4(CpuContext* ctx) {
     uint64_t prevGxFrameMark = 0;
     for (;;) {
         Cheats::Apply();
+        Gecko::RunFrame();  // Settings > Cheats > Gecko Codes, once a frame (nothing while none is on)
         const int mode = Mode();
         if (mode != 2 && ++loopFrames % kThermalCheckFrames == 0) {
             const Clock::time_point t = Clock::now();

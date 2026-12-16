@@ -38,6 +38,13 @@ public final class GameActivity extends SDLActivity
     /** Settings > Cheats (runtime/src/cheats.cpp); a new onceSeq sets the money once at the next frame. */
     static native void nativeApplyCheats(int money, int amount, int onceSeq, boolean infiniteHp,
             boolean infiniteBasara, boolean unlockAll);
+    /**
+     * Settings > Cheats > Gecko Codes (runtime/src/gecko.cpp): the codes as a Dolphin game INI, run when `on`.
+     * Returns each code's state, one "state TAB detail" line per code (GeckoCodes.applyStates).
+     */
+    static native String nativeSetGeckoCodes(boolean on, String ini);
+    /** The codes' states now: O for a code the game turned off while it ran. */
+    static native String nativeGeckoStates();
 
     /** Settings > Controls > Camera > Camera Distance, the zoom button and L3 (1 = the game's camera). */
     static native void nativeSetCameraDistance(float distance);
@@ -988,6 +995,11 @@ public final class GameActivity extends SDLActivity
                 settings.thermalControl(), settings.textureFilter());
         nativeApplyCheats(settings.cheatMoney(), settings.cheatMoneyAmount(), settings.cheatMoneySeq(),
                 settings.cheatInfiniteHp(), settings.cheatInfiniteBasara(), settings.cheatUnlockAll());
+        try {
+            nativeSetGeckoCodes(settings.cheatGecko(), settings.geckoIni());
+        } catch (UnsatisfiedLinkError e) {
+            Log.e(TAG, "Gecko bridge missing from libmain.so", e);
+        }
         try {
             nativeSetCameraDistance(settings.cameraDistanceFactor());
         } catch (UnsatisfiedLinkError e) {

@@ -129,3 +129,9 @@ void BasaraCockpit_BeforeEffectView(CpuContext*) {
         GXSetFill2DWorld(3);
     }
 }
+
+// Save states (hle/savestate/savestate_b2h.cpp): after a load the anchor nodes are the loaded session's, so the
+// table of x values last written per node starts over (a node holding the bits written before would be skipped).
+void BasaraCockpit_SaveStateReset() {
+    g_moved.fill(Moved{});
+}

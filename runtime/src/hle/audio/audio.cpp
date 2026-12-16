@@ -8,6 +8,7 @@
 #include "ax_dsp.h"
 #include "music_attenuation.h"
 #include "runtime_log.h"
+#include "hle/savestate/savestate_hooks.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -692,6 +693,33 @@ void Audio_HLE_Tick(CpuContext* ctx, uint32_t deltaMicros)
         g_ai.tickActive = false;
         activeTickReset.armed = false;
     }
+}
+
+// Save states (hle/savestate): 8 words in, or out with restore: the AI DMA registers (not in guest RAM);
+// the elapsed-time accumulator starts over. SB3Utage's feature/savestate, the same words.
+bool Audio_SaveStateWords(bool restore, uint32_t* w, size_t n) {
+    if (n != 8) return false;
+    std::lock_guard<std::mutex> lock(g_ai.mutex);
+    if (!restore) {
+        w[0] = g_ai.startAddr;
+        w[1] = g_ai.registerStartAddr;
+        w[2] = g_ai.length;
+        w[3] = g_ai.callback;
+        w[4] = g_ai.enabled ? 1u : 0u;
+        w[5] = g_ai.sampleRate;
+        w[6] = g_ai.bytesLeft;
+        w[7] = 0;
+        return true;
+    }
+    g_ai.startAddr = w[0];
+    g_ai.registerStartAddr = w[1];
+    g_ai.length = w[2];
+    g_ai.callback = w[3];
+    g_ai.enabled = w[4] != 0;
+    if (w[5] != 0) g_ai.sampleRate = w[5];
+    g_ai.bytesLeft = w[6];
+    g_ai.accumulatorSeconds = 0.0;
+    return true;
 }
 
 namespace {

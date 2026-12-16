@@ -11,6 +11,7 @@
 #include "fiber_manager.h"
 #include "runtime_log.h"
 #include "os_internal.h"
+#include "hle/savestate/savestate_hooks.h"
 
 namespace OsHleInternal {
 void RemoveThreadFromList(uint32_t threadPtr)
@@ -485,6 +486,7 @@ extern "C" void OSJoinThread_HLE_801aa3ac(CpuContext* ctx)
 
         if ((attributes & 1u) == 0 && state != kThreadStateMoribund && joinHead == 0) {
             cpu->gpr[3] = threadPtr + kThreadJoinQueueOffset;
+            SaveStateMarkWaitUsesR4();  // save states: outExitValue (r4) is written after the wake
             OSSleepThread_HLE_801aa9b8(cpu);
             state = ::Memory::Read16(threadPtr + kThreadStateOffset);
 
@@ -599,6 +601,13 @@ extern "C" void OSSuspendThread_HLE_801aa6a8(CpuContext* ctx)
                     InsertThreadIntoQueueByPriority(queuePtr, threadPtr, kSuspendedWaitPriority);
                 }
                 PropagateMutexOwnerPriority(::Memory::Read32(threadPtr + kThreadMutexOffset));
+            }
+
+            // Save states (hle/savestate): a thread suspending itself parks here until another resumes it
+            // (Basara: CRI's ADX server after every pass, the call returning to 804074A4). Its host code
+            // after waking holds the interrupt level and a suspend count of 0, nothing else.
+            if (threadPtr == ::Memory::Read32(kOSRunningContextAddr)) {
+                SaveStateNoteWait(threadPtr, kSaveStateWaitSuspend, 0u, cpu->lr, cpu->gpr[1], 0u, irqState);
             }
 
             if (Fiber::GuestFiberManager::IsInitialized()) {

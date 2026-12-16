@@ -28,6 +28,7 @@
 #include "audio_backend.h"
 #include "audio/ax_dsp.h"
 #include "system_stats.h"
+#include "hle/savestate/savestate_hooks.h"
 
 #include <dolphin/gx/GXAurora.h>
 #include <dolphin/vi.h>
@@ -1714,6 +1715,40 @@ void VI_HLE_SetXfbReady(uint32_t xfbAddr) {
         g_vi.nextFrameBuffer = xfbAddr;
         g_vi.pendingNextFrameBuffer = xfbAddr;
     }
+}
+
+// Save states (hle/savestate): kSaveStateViWords words in, or out with restore: the VI state a state carries
+// (retrace count, framebuffers, black, callbacks, sizes and the pending values); the retrace clock starts over
+// from now. SB3Utage's feature/savestate, the same fields (V-Sync's locked interval and the deterministic
+// retrace tick are host pacing, not kept).
+constexpr size_t kSaveStateViWords = 32;
+bool VI_SaveStateWords(bool restore, uint32_t* w, size_t n) {
+    if (n != kSaveStateViWords) return false;
+    std::lock_guard<std::mutex> lock(g_viMutex);
+    ViState& v = g_vi;
+    uint32_t* const fields[] = {&v.tvFormat, &v.nextFrameBuffer, &v.currentFrameBuffer, &v.retraceCount,
+                                &v.preRetraceCallback, &v.postRetraceCallback, &v.renderWidth, &v.renderHeight,
+                                &v.viXOrigin, &v.viYOrigin, &v.xfbWidth, &v.xfbHeight, &v.readyXfb,
+                                &v.pendingNextFrameBuffer, &v.pendingTvFormat, &v.pendingRenderWidth,
+                                &v.pendingRenderHeight, &v.pendingViXOrigin, &v.pendingViYOrigin,
+                                &v.pendingXfbWidth, &v.pendingXfbHeight};
+    constexpr size_t kFields = sizeof(fields) / sizeof(fields[0]);
+    static_assert(kFields + 8 <= kSaveStateViWords);
+    bool* const bools[] = {&v.initialized, &v.black, &v.fieldOdd, &v.hasValidXfb, &v.pendingBlack, &v.flushArmed};
+    if (!restore) {
+        for (size_t i = 0; i < kSaveStateViWords; ++i) w[i] = 0;
+        for (size_t i = 0; i < kFields; ++i) w[i] = *fields[i];
+        for (size_t i = 0; i < 6; ++i) w[kFields + i] = *bools[i] ? 1u : 0u;
+        w[kFields + 6] = static_cast<uint32_t>(v.retraceInterval.count());
+        w[kFields + 7] = static_cast<uint32_t>(v.pendingRetraceInterval.count());
+        return true;
+    }
+    for (size_t i = 0; i < kFields; ++i) *fields[i] = w[i];
+    for (size_t i = 0; i < 6; ++i) *bools[i] = w[kFields + i] != 0;
+    if (w[kFields + 6] != 0) v.retraceInterval = std::chrono::microseconds(w[kFields + 6]);
+    if (w[kFields + 7] != 0) v.pendingRetraceInterval = std::chrono::microseconds(w[kFields + 7]);
+    v.lastRetrace = Clock::now();
+    return true;
 }
 
 // VIInit (0x801BC7A0) and its lower-level helper __VIInit (0x801BC5A0) both

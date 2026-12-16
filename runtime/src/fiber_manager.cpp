@@ -346,6 +346,7 @@ void GuestFiberManager::SwitchToThread(uint32_t guestThreadAddr, CpuContext* cpu
     uint32_t previousThread = 0;
     CpuContext callerContext{};
     const bool haveCallerContext = (cpu != nullptr);
+    const uint32_t loadEpochAtSwitch = g_saveStateLoadEpoch;  // save states
     CpuContext targetContext{};
     bool haveTargetContext = false;
 
@@ -447,7 +448,12 @@ void GuestFiberManager::SwitchToThread(uint32_t guestThreadAddr, CpuContext* cpu
             }
             s_currentGuestThread = previousThread;
         } else {
-            if (cpu && haveCallerContext) {
+            if (cpu && haveCallerContext && loadEpochAtSwitch != g_saveStateLoadEpoch && previousThread != 0) {
+                // A save state was loaded while this fiber was away: callerContext is the old session's.
+                const auto loaded = s_fibers.find(previousThread);
+                *cpu = loaded != s_fibers.end() ? loaded->second.cpuContext : callerContext;
+                MkwApplyHostNiMode(cpu->fpscr);
+            } else if (cpu && haveCallerContext) {
                 *cpu = callerContext;
                 MkwApplyHostNiMode(cpu->fpscr);
             }
@@ -502,6 +508,11 @@ void GuestFiberManager::DumpGuestThreads(std::ostream& os) {
         SystemBridge::DumpCpuState(os, &fiber.cpuContext);
         SystemBridge::DumpGuestStack(os, &fiber.cpuContext);
     }
+}
+
+void GuestFiberManager::ForEachFiberForSaveState(void (*fn)(void*, uint32_t, GuestFiber&), void* user) {
+    std::lock_guard<std::mutex> lock(s_mutex);
+    for (auto& [thread, fiber] : s_fibers) fn(user, thread, fiber);
 }
 
 bool GuestFiberManager::IsTerminated(uint32_t guestThreadAddr) {
@@ -586,6 +597,7 @@ void GuestFiberManager::FiberProc(void* param)
         fiber = &it->second;
         entryPoint = fiber->entryPoint;
         entryArg = fiber->entryArg;
+        fiber->started = true;  // save states: from here on it has host frames
     }
     
     // Get the CPU context

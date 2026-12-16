@@ -24,6 +24,7 @@
 #include "timebase_contract.h"
 #include "runtime_log.h"
 #include "os_internal.h"
+#include "hle/savestate/savestate_hooks.h"
 
 namespace {
 // Sleep deadlines live on the virtual timeline in deterministic mode (see det_clock.h), so a
@@ -377,6 +378,8 @@ extern "C" void OS__SleepTicks_HLE_801aaca8(CpuContext* ctx)
             return;
         }
 
+        SaveStateNoteWait(currentThread, kSaveStateWaitTicks, static_cast<uint32_t>(ticks), cpu->lr, cpu->gpr[1], 0u,
+                          irqState);  // save states
         ScheduleSleepTimer(currentThread, ticks);
         MarkParkOutstanding(currentThread);
         cpu->gpr[3] = currentThread;
@@ -488,6 +491,9 @@ extern "C" void OSSleepThread_HLE_801aa9b8(CpuContext* ctx)
 {
     CpuContext* cpu = ctx ? ctx : &GetPersistentCpuContext();
     const uint32_t queuePtr = cpu->gpr[3];
+    // Save states: whether the wait built on this one reads r4 after waking (savestate_hooks.h); taken
+    // here so a return without a park never leaves the mark for another thread's wait.
+    const bool waitUsesR4 = SaveStateTakeWaitUsesR4();
     
     if (queuePtr == 0) {
         RT_LOG(RT_TAG_OS) << "OSSleepThread: null queue pointer!" << std::endl;
@@ -530,6 +536,10 @@ extern "C" void OSSleepThread_HLE_801aa9b8(CpuContext* ctx)
             return;
         }
 
+        // Save states (hle/savestate): where this thread parks, so a save knows its wait site and a load
+        // can match it. The return address is the guest call of the outermost wait HLE (natives leave lr).
+        SaveStateNoteWait(currentThread, kSaveStateWaitQueue, queuePtr, cpu->lr, cpu->gpr[1],
+                          waitUsesR4 ? cpu->gpr[4] : 0u, irqState);
         // Mark thread as WAITING
         ::Memory::Write16(currentThread + 0x2C8u, 4);
 

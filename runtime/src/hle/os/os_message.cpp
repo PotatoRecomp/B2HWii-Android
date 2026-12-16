@@ -9,6 +9,7 @@
 #include "ppc_runtime.h"
 #include "runtime_log.h"
 #include "os_internal.h"
+#include "hle/savestate/savestate_hooks.h"
 
 // ============================================================================
 // OSMessageQueue HLE
@@ -139,6 +140,8 @@ int32_t MsgQueueOp(CpuContext* cpu, const char* who, uint32_t queuePtr, bool blo
         }
 
         cpu->gpr[3] = queuePtr + blockOffset;
+        // Save states: the message (send) or the out pointer (receive), r4, is used after the wake.
+        SaveStateMarkWaitUsesR4();
         OSSleepThread_HLE_801aa9b8(cpu);
     }
 }

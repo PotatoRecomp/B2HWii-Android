@@ -12,6 +12,8 @@
 #include <dolphin/gx/GXAurora.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 
@@ -116,9 +118,24 @@ void ConvertDefault(uint32_t src, uint32_t dst) {
     }
 }
 
+// When the last picture was converted (steady_clock nanoseconds): save states wait while a movie plays.
+std::atomic<int64_t> g_lastPictureNs{0};
+
 } // namespace
 
+// Save states (hle/savestate_b2h.cpp): a movie is playing when a picture was converted within the last half
+// second (the player converts each of its 30 a second here; a paused or finished one stops).
+bool BasaraMovie_Playing() {
+    const int64_t last = g_lastPictureNs.load(std::memory_order_relaxed);
+    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                            std::chrono::steady_clock::now().time_since_epoch()).count();
+    return last != 0 && now - last < 500000000;
+}
+
 extern "C" void BasaraMovieToRgba8_HLE_80407c38(CpuContext* ctx) {
+    g_lastPictureNs.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                              std::chrono::steady_clock::now().time_since_epoch()).count(),
+                          std::memory_order_relaxed);
     const uint32_t src = ctx->gpr[3];
     const uint32_t dst = ctx->gpr[4];
     const uint32_t customTables = Memory::Read32(ctx->gpr[5]);

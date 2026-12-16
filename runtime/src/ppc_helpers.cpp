@@ -9,6 +9,7 @@
 #include "timebase_contract.h"
 
 #include <array>
+#include <atomic>
 #include <bitset>
 #include <chrono>
 #include <cmath>
@@ -45,6 +46,8 @@ std::array<uint32_t, 2048> g_sprShadow{};
 uint32_t g_reservationAddr = 0;
 bool g_hasReservation = false;
 const auto g_timeBaseStart = std::chrono::steady_clock::now();
+// Save states: added to the time base so a loaded state's time goes on from where it was saved.
+std::atomic<int64_t> g_timeBaseOffsetTicks{0};
 
 uint64_t GetTimeBase() {
     if (DetClock::Enabled()) {
@@ -54,8 +57,22 @@ uint64_t GetTimeBase() {
     const auto nanoseconds =
         std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
     // NSMBW: time spent paused in the background never happened, as far as the game is concerned.
-    return TimeBaseContract::NanosecondsToTicks(static_cast<uint64_t>(nanoseconds) - HostSuspend::PausedNanoseconds());
+    return TimeBaseContract::NanosecondsToTicks(static_cast<uint64_t>(nanoseconds) - HostSuspend::PausedNanoseconds()) +
+           static_cast<uint64_t>(g_timeBaseOffsetTicks.load(std::memory_order_relaxed));  // save states
 }
+} // namespace
+
+// Save states (hle/savestate): the time base now, and a load setting it to the saved value. Guest alarms
+// hold absolute time-base fire times, so the time base must go on from a state's own value (SB3Utage's
+// research: a battle state's periodic alarm would have waited 160 s in a fresh process). Never with the
+// deterministic clock: save states are off in LAN play.
+uint64_t SaveStateTimeBase() { return GetTimeBase(); }
+void SaveStateSetTimeBase(uint64_t value) {
+    const uint64_t now = GetTimeBase();
+    g_timeBaseOffsetTicks.fetch_add(static_cast<int64_t>(value - now), std::memory_order_relaxed);
+}
+
+namespace {
 
 constexpr uint32_t kFpscrFx = 1u << 31;
 constexpr uint32_t kFpscrFex = 1u << 30;

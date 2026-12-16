@@ -15,6 +15,7 @@ extern "C" void GxNotifyGuestRamDmaWrite(uint32_t addr, uint32_t size);
 #include "runtime_config.h"
 #include "runtime_log.h"
 #include "runtime_product.h"
+#include "hle/savestate/savestate_hooks.h"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -1194,6 +1195,27 @@ static void CompleteDvdCancelState()
     // The actual drive work is HLE'd, so complete pending cancel/reset waits.
     // (MKW also set CancelAllSyncComplete; NSMBW does not link DVDCancelAll, so it has no such flag.)
     Memory::Write32(0x80662AA8, 0); // executing (Basara)
+}
+
+// Save states (hle/savestate): the disc as the game sees it, for a state's header. The entry order is the
+// guest's entry numbers, and the sizes and disc offsets are what the DVDFileInfo blocks in guest RAM hold, so a
+// state is only loaded over the same published table: the same game files laid out the same way, with the same
+// translation patch over them (an overlay's files get offsets of their own). Read on the game thread after
+// DVDInit built the table, which never changes after that; 0 before.
+uint64_t DVD_SaveStateFingerprint() {
+    if (!g_dvdInitialized) return 0;
+    uint64_t h = 1469598103934665603ull;
+    const auto mix = [&h](const void* p, size_t n) {
+        const auto* b = static_cast<const uint8_t*>(p);
+        for (size_t i = 0; i < n; ++i) h = (h ^ b[i]) * 1099511628211ull;
+    };
+    for (const DVDFileEntry& e : g_fileEntries) {
+        const std::string path = DvdFstContract::NormalizeLookupPath(e.dvdPath);
+        mix(path.data(), path.size());
+        const uint32_t words[3] = {e.size, e.discOffsetWords, e.isDirectory ? 1u : 0u};
+        mix(words, sizeof(words));
+    }
+    return h;
 }
 
 // 0x801CAD30 -> DVDInit

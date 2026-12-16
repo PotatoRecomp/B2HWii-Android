@@ -8,6 +8,10 @@
 // thread and the worker-safe paths with addresses outside MEM1/MEM2.
 // Build and run (Linux or WSL):  ./run.sh [reference revision=133a886] [trials=400] [seed=1]
 //   ./run.sh <rev> bench  times both builds on one battle-like frame list.
+//   ./run.sh <rev> savestate [trials=200] [seed=1]  the working tree's AX state save and load (hle/savestate):
+//   after a few frames the guest images and SaveStateBytes are kept, the next frames recorded, other frames
+//   played over them (another session), then the images and LoadStateBytes put back and the same frames
+//   played again: every mail, speaker block and guest byte must match the recording.
 #include "abi_bridge.h"
 #include "hle/audio/ax_internal.h"
 #include "memory.h"
@@ -30,6 +34,9 @@ uint64_t TestFrame(uint32_t cmdAddr, uint32_t words, bool onWorkerThread, bool* 
 int TestPbLayout();
 const uint8_t* TestSpeaker(uint32_t addr, uint32_t bytes);
 void TestEnd();
+// Save states (ax_mix.cpp, the working tree only).
+void SaveStateBytes(std::vector<uint8_t>& out);
+bool LoadStateBytes(const uint8_t* p, size_t n);
 }
 namespace AxDspHleRef {
 void TestBegin(bool worker, int pbLayout, int commandLayout, uint32_t crc);
@@ -458,6 +465,129 @@ int RunTrials(int trials) {
     return failures;
 }
 
+// Save states: one scene on the working tree's build only. Frames after the save point are made from the
+// random stream as it stood there, so a replay gets the very same command lists and PB edits.
+struct Played {
+    uint64_t mails = 0;
+    std::vector<uint8_t> speaker;
+    uint64_t image = 0;
+    bool violation = false;
+};
+
+uint64_t ImageHash() {
+    uint64_t h = 1469598103934665603ull;
+    for (const auto* v : {&g_new.mem1, &g_new.mem2}) {
+        const uint64_t* w = reinterpret_cast<const uint64_t*>(v->data());
+        for (size_t i = 0; i < v->size() / 8; ++i) h = (h ^ w[i]) * 1099511628211ull;
+    }
+    return h;
+}
+
+Played PlayFrame(const Scene& sc, bool battle, uint32_t& words, bool workerPaths, bool edit) {
+    if (edit) {
+        if (R(4) == 0) words = MakeCommandList(sc, battle);
+        TouchPbs(sc);
+    }
+    Played p;
+    p.mails = AxDspHle::TestFrame(kCmd, words, workerPaths, &p.violation);
+    const uint8_t* sp = AxDspHle::TestSpeaker(kOut, 384);
+    if (sp != nullptr) p.speaker.assign(sp, sp + 384);
+    p.image = ImageHash();
+    return p;
+}
+
+int RunSaveStateTrials(int trials) {
+    int failures = 0, compared = 0, skipped = 0;
+    for (int trial = 0; trial < trials && failures < 5; ++trial) {
+        const bool battle = Chance(30);
+        const Mode mode{Chance(40), Chance(50)};
+        g_ref.Use();
+        const Scene sc = MakeScene(battle, false);
+        {
+            const uint32_t stride = (sc.pbBytes + 31) & ~31u;
+            std::vector<bool> isNext(sc.pbCount, false);
+            for (uint32_t i = 0; i < sc.pbCount; ++i) {
+                const uint32_t next = Memory::Read32(kPbs + i * stride);
+                if (next >= kPbs && next < kPbs + sc.pbCount * stride && (next - kPbs) % stride == 0) {
+                    isNext[(next - kPbs) / stride] = true;
+                }
+            }
+            g_head = kPbs;
+            for (uint32_t i = 0; i < sc.pbCount; ++i) {
+                if (!isNext[i]) { g_head = kPbs + i * stride; break; }
+            }
+        }
+        MusicAttenuation::g_music = MusicAttenuation::g_effects = 1.0f;
+        uint32_t words = MakeCommandList(sc, battle);
+        std::memcpy(g_new.mem1.data(), g_ref.mem1.data(), kMem1);
+        std::memcpy(g_new.mem2.data(), g_ref.mem2.data(), kMem2);
+        g_new.Use();
+        AxDspHle::TestBegin(mode.worker, sc.pbLayout, sc.commandLayout, sc.crc);
+        const bool workerPaths = !mode.worker && mode.workerPaths;
+        bool violated = false;
+        const int before = 1 + static_cast<int>(R(6));
+        for (int f = 0; f < before && !violated; ++f) violated = PlayFrame(sc, battle, words, workerPaths, f > 0).violation;
+        if (violated) { ++skipped; continue; }  // a guest access violation leaves the mails mid-list
+        // The save point.
+        Image saved = g_new;
+        std::vector<uint8_t> ax;
+        AxDspHle::SaveStateBytes(ax);
+        const int after = 2 + static_cast<int>(R(6));
+        const std::mt19937 rngAtSave = g_rng;  // after every draw the save point itself makes
+        const uint32_t wordsAtSave = words;
+        std::vector<Played> recorded;
+        Image firstFrame;  // the image after the first recorded frame, to name the first differing byte
+        for (int f = 0; f < after; ++f) {
+            recorded.push_back(PlayFrame(sc, battle, words, workerPaths, true));
+            if (f == 0) firstFrame = g_new;
+        }
+        // Another session: other frames move the mail state, the carried volumes and the guest images on.
+        for (int f = 0, n = 1 + static_cast<int>(R(5)); f < n; ++f) PlayFrame(sc, battle, words, workerPaths, true);
+        // The load: images and AX state back, the random stream and the command list as they were.
+        std::memcpy(g_new.mem1.data(), saved.mem1.data(), kMem1);
+        std::memcpy(g_new.mem2.data(), saved.mem2.data(), kMem2);
+        if (!AxDspHle::LoadStateBytes(ax.data(), ax.size())) {
+            std::printf("trial %d: LoadStateBytes refused its own %zu bytes\n", trial, ax.size());
+            ++failures;
+            continue;
+        }
+        g_rng = rngAtSave;
+        words = wordsAtSave;
+        bool ok = true;
+        for (int f = 0; f < after && ok; ++f) {
+            const Played p = PlayFrame(sc, battle, words, workerPaths, true);
+            const Played& r = recorded[static_cast<size_t>(f)];
+            if (p.violation != r.violation) { std::printf("trial %d frame %d: violation differs after the load\n", trial, f); ok = false; }
+            if (p.mails != r.mails) { std::printf("trial %d frame %d: DSP mails differ after the load\n", trial, f); ok = false; }
+            if (p.speaker != r.speaker) { std::printf("trial %d frame %d: speaker block differs after the load\n", trial, f); ok = false; }
+            if (p.image != r.image) {
+                std::printf("trial %d frame %d: guest memory differs after the load\n", trial, f);
+                if (f == 0) {
+                    const size_t d1 = FirstDiff(firstFrame.mem1, g_new.mem1), d2 = FirstDiff(firstFrame.mem2, g_new.mem2);
+                    if (d1 != SIZE_MAX) std::printf("  first at MEM1 0x%08zX: recorded %02X, replayed %02X\n", d1 + 0x80000000u, firstFrame.mem1[d1], g_new.mem1[d1]);
+                    if (d2 != SIZE_MAX) std::printf("  first at MEM2 0x%08zX\n", d2 + 0x90000000u);
+                }
+                ok = false;
+            }
+            if (r.violation) break;
+            ++compared;
+        }
+        // A cut or padded state is refused and changes nothing that the next good load would not set.
+        if (ok && (AxDspHle::LoadStateBytes(ax.data(), ax.size() - 1) || AxDspHle::LoadStateBytes(ax.data(), 8))) {
+            std::printf("trial %d: a damaged AX state was taken\n", trial);
+            ok = false;
+        }
+        if (!ok) {
+            std::printf("  scene: pb layout %d, command layout %d, crc %08X, %u PBs, worker %d, worker paths %d\n", sc.pbLayout,
+                        sc.commandLayout, sc.crc, sc.pbCount, mode.worker, mode.workerPaths);
+            ++failures;
+        }
+    }
+    std::printf("save states: %d frames replayed after a load over %d trials (%d skipped on a guest access violation), %d failed\n",
+                compared, trials, skipped, failures);
+    return failures;
+}
+
 // A battle-like frame list: 96 PBs, about 10 voices running, the usual command list.
 int Bench() {
     g_ref.Use();
@@ -526,6 +656,13 @@ int main(int argc, char** argv) {
         AxDspHleRef::TestEnd();
         AxDspHle::TestEnd();
         return r;
+    }
+    if (argc > 1 && std::string(argv[1]) == "savestate") {
+        g_rng.seed(argc > 3 ? std::atoi(argv[3]) : 1);
+        const int r = RunSaveStateTrials(argc > 2 ? std::atoi(argv[2]) : 200);
+        AxDspHleRef::TestEnd();
+        AxDspHle::TestEnd();
+        return r ? 1 : 0;
     }
     const int trials = argc > 1 ? std::atoi(argv[1]) : 400;
     g_rng.seed(argc > 2 ? std::atoi(argv[2]) : 1);

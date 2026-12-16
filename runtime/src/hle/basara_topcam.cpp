@@ -94,6 +94,9 @@ struct CamState {
     std::chrono::steady_clock::time_point last{};
 };
 CamState g_state[2];
+// The battle camera's own update was last seen then, in the view of play or not (save states' scene label).
+std::chrono::steady_clock::time_point g_sceneSeen{};
+bool g_sceneBattleView = false;
 
 struct Vec {
     float x, y, z;
@@ -275,6 +278,8 @@ void BasaraTopCam_BeforeLookAt(CpuContext* ctx) {
     if (slot < 0) return;
     CamState& s = g_state[slot];
     const auto now = std::chrono::steady_clock::now();
+    g_sceneSeen = now;
+    g_sceneBattleView = BattleView(cam);
     if (s.cam != cam) {
         s = CamState{};
         s.cam = cam;
@@ -332,4 +337,24 @@ void BasaraTopCam_BeforePerspective(CpuContext* ctx) {
         }
         return;
     }
+}
+
+// Save states (hle/savestate/savestate_b2h.cpp): the scene for the slot list, from the battle camera's own
+// update, 8004FE9C, which runs once a frame in a battle and calls the lookAt wrapper from 8004FF18 (seen above
+// with lr 8004FF1C, whether or not the top-down camera is on). 0: none in the last quarter second (a menu, the
+// map, a loading screen); 1: the battle view of play; 2: a battle event (a script event, the stage intro or a
+// special move's shot).
+int BasaraTopCam_SceneHint() {
+    if (g_sceneSeen == std::chrono::steady_clock::time_point{} ||
+        std::chrono::steady_clock::now() - g_sceneSeen > std::chrono::milliseconds(250)) {
+        return 0;
+    }
+    return g_sceneBattleView ? 1 : 2;
+}
+
+// ...and after a load every camera starts over: the cameras are heap objects of the loaded session, and the
+// top-down view eases back in from the game's own (kBlendSeconds).
+void BasaraTopCam_SaveStateReset() {
+    for (CamState& s : g_state) s = CamState{};
+    g_sceneSeen = {};
 }

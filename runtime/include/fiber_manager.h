@@ -47,6 +47,9 @@ struct GuestFiber {
     ThreadState state = ThreadState::READY;
     bool isSchedulerFiber = false;      // True for the main scheduler fiber
     bool terminated = false;            // Thread has exited
+    // Save states (hle/savestate): set when FiberProc first runs. A fiber that never ran has no host frames,
+    // so it starts from its entry and the guest OSThread wherever a state was loaded.
+    bool started = false;
 };
 
 class GuestFiberManager {
@@ -99,6 +102,8 @@ public:
     // a watchdog can call it while guest code holds the fiber mutex without deadlocking.
     static void DumpGuestThreads(std::ostream& os);
     static bool IsTerminated(uint32_t guestThreadAddr);
+    // Save states (hle/savestate): visit every fiber with the table lock held.
+    static void ForEachFiberForSaveState(void (*fn)(void* user, uint32_t thread, GuestFiber& fiber), void* user);
 
 private:
     // The fiber entry point wrapper

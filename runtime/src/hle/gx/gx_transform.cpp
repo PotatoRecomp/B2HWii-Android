@@ -1,6 +1,7 @@
 // gx_transform.cpp - Viewport, Projection, and Matrix Functions
 #include "isa/big_endian.h"
 #include "gx_internal.h"
+#include "hle/savestate/savestate_hooks.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -40,6 +41,14 @@ namespace {
 // ============================================================================
 // Viewport
 // ============================================================================
+
+// Save states (hle/savestate): SB3Utage keeps the depth scale its GXSetZScaleOffset HLE applies to the
+// viewport (set, multiplier, offset). Basara does not link GXSetZScaleOffset (its override below is compiled
+// out; the C-API one only forwards to aurora, whose zScale/zOffset are in aurora's own save-state blob), so
+// there is nothing to keep: zeros out, nothing back.
+void GxSaveStateZScale(bool restore, float* v) {
+    if (!restore) v[0] = v[1] = v[2] = 0.0f;
+}
 
 // Viewport and scissor go to aurora in guest EFB coordinates, mapped to the active render target
 // exactly once inside gx::map_logical_viewport/map_logical_scissor. A prior VI origin/scale

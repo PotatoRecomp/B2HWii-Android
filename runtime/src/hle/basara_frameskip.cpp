@@ -16,6 +16,7 @@
 #include "runtime_log.h"
 #include "thermal.h"
 #include "cheats.h"
+#include "hle/savestate/savestate_hooks.h"
 
 extern "C" bool AuroraGxThreadEnabled();
 extern "C" uint64_t AuroraGxThreadMark();
@@ -203,6 +204,17 @@ extern "C" void BasaraMainLoop_HLE_802be4f4(CpuContext* ctx) {
         VI_HLE_NoteMainRetraceWait(true);
         Call(ctx, 0x804070ECu, frame);  // wait for the retrace
         VI_HLE_NoteMainRetraceWait(false);
+
+        // Save states (hle/savestate, savestate_b2h.cpp): a queued save or load is served here, at the top of
+        // a frame right after the retrace wait. Every other guest thread had the CPU while this one waited, so
+        // each is parked in an HLE wait: the tasks in their frame wait (802BF9D4; a lower-priority one that the
+        // dispatcher's semaphore let go reaches it during this wait), CRI's V-sync threads in VIWaitForRetrace,
+        // its ADX server suspended. The frame's logic has not started and the last frame's GX work is issued.
+        // After one, the pacing below starts over, so the time it took is no skip burst.
+        if (SaveState_FrameHead(ctx)) {
+            last = Clock::time_point{};
+            debtMs = 0.0;
+        }
 
         // How far behind 60 steps a second the game is, measured retrace wait to retrace wait.
         const Clock::time_point now = Clock::now();

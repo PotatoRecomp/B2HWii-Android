@@ -2,6 +2,7 @@
 #include "gx_stream_common.h"
 #include "gx_cp_decode.h"
 #include "isa/big_endian.h"
+#include "hle/savestate/savestate_hooks.h"
 
 #include <chrono>
 #include <cmath>
@@ -1203,6 +1204,23 @@ static void InvalidateAppliedAuroraState() {
         array.valid = false;
     }
 }
+
+} // namespace
+
+// Save states (hle/savestate): after a load, what was last sent to aurora and the display-list scans start
+// over (a RAM copy bumps no write generation the caches could see; the whole-RAM DMA notice covers the
+// granules, this the rest). SB3Utage's has the same job over its slot table; here the scan cache is the map.
+void GxSaveStateResetCaches() {
+    InvalidateAppliedAuroraState();
+    auto& cache = DlScanCache();
+    cache.entries.clear();
+    cache.storedCommandBytes = 0;
+    std::fill(cache.registerOnly.begin(), cache.registerOnly.end(), DlRegisterOnlyEntry{});
+    std::fill(cache.registerOnlyDigests.begin(), cache.registerOnlyDigests.end(), 0);
+    cache.registerOnlyCount = 0;
+}
+
+namespace {
 
 static void SyncAppliedVtxStateFromHleReal() {
     // skip the republish only when the mirror is already an exact copy of

@@ -41,6 +41,7 @@ final class DeviceProfile {
         if (!first && !settings.needsLowEndProfile()) {
             settings.resetGxThreadOnce();
             settings.gxThreadOffAgainOnce();
+            settings.gxThreadOnLittleCoresOnce(littleCoresOnly());
             settings.resetThermalOnce();
             return false;
         }
@@ -61,6 +62,7 @@ final class DeviceProfile {
             settings.gxThreadOffAgainOnce();
             settings.resetThermalOnce();
         }
+        settings.gxThreadOnLittleCoresOnce(littleCoresOnly());
         settings.markLowEndProfile();
         if (!lowEnd(context, gpu, ramMb)) return false;
         // Only what the player never changed: a key never written, or still holding the first
@@ -259,6 +261,32 @@ final class DeviceProfile {
             }
         }
         return best;
+    }
+
+    /**
+     * Every core is a little one (Cortex-A35/A53/A55/A510/A520 by /proc/cpuinfo's "CPU part"): the Helio
+     * P35/G35 kind, eight A53s. GX Thread was turned off for everyone after it made battles less even on
+     * phones with big cores (Adreno 618, 2026-11-08), where the game thread holds the one fast core and
+     * the GX thread lands on a slow one. With no fast core to lose it is the other way round: the game
+     * thread was 50-90 ms a frame on a Helio P35 / PowerVR GE8320 (pgogen6, 2026-12-16), whose GPU needs
+     * the CPU vertex loader, and GX Thread takes the draw work (the vertex decode among it) to another
+     * core, a 13% saving of the game thread even on a Redmi with big cores (the Ultra Low bench).
+     */
+    static boolean littleCoresOnly() {
+        try {
+            final String text = new String(Files.readAllBytes(new File("/proc/cpuinfo").toPath()),
+                    StandardCharsets.US_ASCII);
+            final Matcher m = Pattern.compile("CPU part\\s*:\\s*0x([0-9a-fA-F]+)").matcher(text);
+            int parts = 0;
+            while (m.find()) {
+                final int part = Integer.parseInt(m.group(1), 16);
+                if (part != 0xd04 && part != 0xd03 && part != 0xd05 && part != 0xd46 && part != 0xd80) return false;
+                ++parts;
+            }
+            return parts > 0;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     static long ramMb(Context context) {

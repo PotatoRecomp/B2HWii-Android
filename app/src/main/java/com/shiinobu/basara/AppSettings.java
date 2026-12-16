@@ -83,6 +83,21 @@ final class AppSettings {
         prefs.edit().putBoolean("gx_thread_off_2", true).putBoolean("gx_thread", false).commit();
     }
 
+    /**
+     * GX Thread on, once, on a phone whose cores are all little ones (DeviceProfile.littleCoresOnly), unless
+     * the player chose it in the menu (gx_thread_user). The two resets above wrote it off on every install,
+     * so off alone says nothing about the player.
+     */
+    void gxThreadOnLittleCoresOnce(boolean littleCoresOnly) {
+        if (prefs.getBoolean("gx_thread_little_1", false)) return;
+        final SharedPreferences.Editor e = prefs.edit().putBoolean("gx_thread_little_1", true);
+        if (littleCoresOnly && !prefs.getBoolean("gx_thread_user", false)) {
+            e.putBoolean("gx_thread", true);
+            android.util.Log.i("Basara", "device profile: every core is a little one -> GX Thread on");
+        }
+        e.commit();
+    }
+
     /** The device profile's picks, for the settings the player never set; runs once. */
     void applyDeviceProfile(float scale, boolean frameskip, boolean gxThread) {
         final SharedPreferences.Editor e = prefs.edit().putBoolean("device_profile_1", true)
@@ -459,7 +474,7 @@ final class AppSettings {
      */
     boolean proportionalHud() { return prefs.getBoolean("proportional_hud", false); }
     void setProportionalHud(boolean on) { prefs.edit().putBoolean("proportional_hud", on).commit(); }
-    void setGxThread(boolean on) { prefs.edit().putBoolean("gx_thread", on).commit(); }
+    void setGxThread(boolean on) { prefs.edit().putBoolean("gx_thread", on).putBoolean("gx_thread_user", true).commit(); }
     /** Thermal Control (off by default). */
     boolean thermalControl() { return prefs.getBoolean("thermal_control", false); }
     void setThermalControl(boolean on) { prefs.edit().putBoolean("thermal_control", on).commit(); }

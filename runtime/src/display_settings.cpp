@@ -434,16 +434,18 @@ void ApplyGuestCameraAspect(float pictureAspect) {
 }
 
 // Proportional HUD: the shape B2H drew its 2D for, the whole 448x392 frame on a 4:3 TV (aurora's
-// apply_xf_projection has the evidence: its cameras and its 608x456 2D view are 4:3). The TV showed
-// that frame's 448 lines among 480 (VI mode 0x8049F4E8: 640x448 at line 16), which makes it 10/7 on
-// paper, but the game's own pictures are drawn for 4:3 and the 4:3 aspect shows them so.
-// BASARA_FILL2D_ASPECT (1.0 to 2.5) puts another shape in to compare, e.g. 1.4286 for 10/7.
+// apply_xf_projection has the evidence: its cameras and its 608x456 2D view are 4:3), less the line
+// correction the cameras carry too (448/480, kCameraHeightScale): the TV showed that frame's 448 lines
+// among 480 (VI mode 0x8049F4E8: 640x448 at line 16), the pictures drawn to be round there. At a plain
+// 4:3 the battle gauge's disc came out 112x105 on a 20:9 phone (pgo7, 2026-12-16), 1.07 wide, which is
+// 480/448; 4:3 x 448/480 = 1.244 draws it round.
+// BASARA_FILL2D_ASPECT (1.0 to 2.5) puts another shape in to compare, e.g. 1.3333 for the plain 4:3.
 float Fill2DShape() {
     static const float shape = [] {
         const char* v = std::getenv("BASARA_FILL2D_ASPECT");
         const float f = v != nullptr ? static_cast<float>(std::atof(v)) : 0.0f;
         const bool overridden = f >= 1.0f && f <= 2.5f;
-        const float value = overridden ? f : 4.0f / 3.0f;
+        const float value = overridden ? f : 4.0f / 3.0f * kCameraHeightScale;
         RT_LOGF(RT_TAG_VI, "display: proportional HUD %s, 2D shape %.4f%s\n", RuntimeConfigFile::Fill2D() ? "on" : "off",
                 value, overridden ? " (BASARA_FILL2D_ASPECT)" : "");
         return value;

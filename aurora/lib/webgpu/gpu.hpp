@@ -59,6 +59,8 @@ extern wgpu::RenderPipeline g_CopyPipeline;
 int surface_rotation();
 // The copy pipeline for that rotation (g_CopyPipeline for 0).
 wgpu::RenderPipeline surface_copy_pipeline(int rotation);
+// The same copy, blending a premultiplied-alpha image (ImGui's overlay) over what is there.
+wgpu::RenderPipeline surface_overlay_pipeline(int rotation);
 extern wgpu::BindGroupLayout g_CopyBindGroupLayout;
 extern wgpu::BindGroup g_CopyBindGroup;
 extern wgpu::Instance g_instance;

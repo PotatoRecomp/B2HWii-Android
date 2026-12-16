@@ -133,6 +133,8 @@ TextureWithSampler g_depthBuffer;
 wgpu::BindGroupLayout g_CopyBindGroupLayout;
 wgpu::RenderPipeline g_CopyPipeline;
 std::array<wgpu::RenderPipeline, 3> g_CopyPipelineRotated;
+// The ImGui overlay blended over the picture (AURORA_PRESENT_LITE), at 0/90/180/270 degrees.
+static std::array<wgpu::RenderPipeline, 4> g_OverlayPipelines;
 wgpu::BindGroup g_CopyBindGroup;
 // The display copy GXCopyDisp presents. Set by the GX thread (GXCopyDisp, forwarded) and cleared by the
 // frame worker's begin_frame, which it may run at the same time: GXCopyDisp waits for the prepared frame
@@ -758,6 +760,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let color = textureSample(efb_texture, efb_sampler, in.uv);
     return vec4(color.rgb, 1.0);
 }
+
+// ImGui's pixels drawn over transparent black (AURORA_PRESENT_LITE): colour already multiplied by
+// alpha, laid over the picture as they are.
+@fragment
+fn fs_overlay(in: VertexOutput) -> @location(0) vec4<f32> {
+    return textureSample(efb_texture, efb_sampler, in.uv);
+}
 )""";
   const wgpu::ShaderModuleDescriptor moduleDescriptor{
       .nextInChain = &sourceDescriptor,
@@ -822,12 +831,38 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
       .fragment = &fragmentState,
   };
   g_CopyPipeline = g_device.CreateRenderPipeline(&pipelineDescriptor);
+  // The ImGui overlay of a lite presentation (aurora.cpp, AURORA_PRESENT_LITE), blended the way
+  // ImGui's own pipeline leaves it over transparent black: drawing it with One/OneMinusSrcAlpha gives
+  // the colours ImGui drawn straight onto the picture would.
+  constexpr wgpu::BlendComponent premultiplied{
+      .operation = wgpu::BlendOperation::Add,
+      .srcFactor = wgpu::BlendFactor::One,
+      .dstFactor = wgpu::BlendFactor::OneMinusSrcAlpha,
+  };
+  const wgpu::BlendState overlayBlend{.color = premultiplied, .alpha = premultiplied};
+  const std::array overlayTargets{wgpu::ColorTargetState{
+      .format = g_graphicsConfig.surfaceConfiguration.format,
+      .blend = &overlayBlend,
+      .writeMask = wgpu::ColorWriteMask::All,
+  }};
+  const wgpu::FragmentState overlayFragment{
+      .module = module,
+      .entryPoint = "fs_overlay",
+      .targetCount = overlayTargets.size(),
+      .targets = overlayTargets.data(),
+  };
+  auto overlayDescriptor = pipelineDescriptor;
+  overlayDescriptor.fragment = &overlayFragment;
+  g_OverlayPipelines[0] = g_device.CreateRenderPipeline(&overlayDescriptor);
   if (vulkan_backend_active()) {
     constexpr std::array<const char*, 3> rotatedEntries{"vs_rot90", "vs_rot180", "vs_rot270"};
     for (size_t i = 0; i < rotatedEntries.size(); ++i) {
       auto rotated = pipelineDescriptor;
       rotated.vertex.entryPoint = rotatedEntries[i];
       g_CopyPipelineRotated[i] = g_device.CreateRenderPipeline(&rotated);
+      auto rotatedOverlay = overlayDescriptor;
+      rotatedOverlay.vertex.entryPoint = rotatedEntries[i];
+      g_OverlayPipelines[i + 1] = g_device.CreateRenderPipeline(&rotatedOverlay);
     }
   }
 }
@@ -846,6 +881,14 @@ wgpu::RenderPipeline surface_copy_pipeline(int rotation) {
     return g_CopyPipelineRotated[index - 1];
   }
   return g_CopyPipeline;
+}
+
+wgpu::RenderPipeline surface_overlay_pipeline(int rotation) {
+  const size_t index = static_cast<size_t>(rotation / 90);
+  if (index >= 1 && index < g_OverlayPipelines.size() && g_OverlayPipelines[index]) {
+    return g_OverlayPipelines[index];
+  }
+  return g_OverlayPipelines[0];
 }
 
 wgpu::BindGroup create_copy_bind_group(wgpu::TextureView sourceView, wgpu::Sampler sampler) {
@@ -1497,6 +1540,7 @@ void shutdown() {
   g_CopyBindGroupLayout = {};
   g_CopyPipeline = {};
   g_CopyPipelineRotated = {};
+  g_OverlayPipelines = {};
   g_CopyBindGroup = {};
   g_frameBuffer = {};
   g_frameBufferResolved = {};

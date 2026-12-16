@@ -3,6 +3,8 @@
 
 #include <imgui_internal.h>
 
+#include <algorithm>
+#include <cfloat>
 #include <cstddef>
 #include <cmath>
 #include <filesystem>
@@ -243,6 +245,133 @@ void render(const wgpu::RenderPassEncoder& pass) noexcept {
     ImGui_ImplWGPU_RenderDrawData(data, pass.Get());
     pass.PopDebugGroup();
   }
+}
+
+bool frame_draw_bounds(uint32_t width, uint32_t height, PixelRect& out) noexcept {
+  out = {};
+  if (g_useSdlRenderer) {
+    return false;
+  }
+  render_frame_data();
+  const ImDrawData* data = ImGui::GetDrawData();
+  if (data == nullptr || data->CmdListsCount == 0) {
+    return true;
+  }
+  const ImVec2 scale = data->FramebufferScale;
+  if (!(scale.x > 0.f) || !(scale.y > 0.f)) {
+    return false;
+  }
+  // ImGui_ImplWGPU_RenderDrawData clips to its own framebuffer (display size times scale) too.
+  const double fbWidth = std::min<double>(width, std::floor(static_cast<double>(data->DisplaySize.x) * scale.x));
+  const double fbHeight = std::min<double>(height, std::floor(static_cast<double>(data->DisplaySize.y) * scale.y));
+  if (!(fbWidth > 0.0) || !(fbHeight > 0.0)) {
+    return true;
+  }
+  double x0 = fbWidth;
+  double y0 = fbHeight;
+  double x1 = 0.0;
+  double y1 = 0.0;
+  for (int n = 0; n < data->CmdListsCount; ++n) {
+    const ImDrawList* list = data->CmdLists[n];
+    if (list == nullptr || list->VtxBuffer.Size == 0) {
+      continue;
+    }
+    ImVec4 clip{FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX};
+    bool drawn = false;
+    for (const ImDrawCmd& cmd : list->CmdBuffer) {
+      if (cmd.UserCallback != nullptr) {
+        if (cmd.UserCallback == ImDrawCallback_ResetRenderState) {
+          continue;
+        }
+        return false;  // a callback may draw anything
+      }
+      if (cmd.ElemCount == 0) {
+        continue;
+      }
+      clip.x = std::min(clip.x, cmd.ClipRect.x);
+      clip.y = std::min(clip.y, cmd.ClipRect.y);
+      clip.z = std::max(clip.z, cmd.ClipRect.z);
+      clip.w = std::max(clip.w, cmd.ClipRect.w);
+      drawn = true;
+    }
+    if (!drawn) {
+      continue;
+    }
+    ImVec2 vmin{FLT_MAX, FLT_MAX};
+    ImVec2 vmax{-FLT_MAX, -FLT_MAX};
+    for (const ImDrawVert& v : list->VtxBuffer) {
+      vmin.x = std::min(vmin.x, v.pos.x);
+      vmin.y = std::min(vmin.y, v.pos.y);
+      vmax.x = std::max(vmax.x, v.pos.x);
+      vmax.y = std::max(vmax.y, v.pos.y);
+    }
+    const double left = (static_cast<double>(std::max(vmin.x, clip.x)) - data->DisplayPos.x) * scale.x;
+    const double top = (static_cast<double>(std::max(vmin.y, clip.y)) - data->DisplayPos.y) * scale.y;
+    const double right = (static_cast<double>(std::min(vmax.x, clip.z)) - data->DisplayPos.x) * scale.x;
+    const double bottom = (static_cast<double>(std::min(vmax.y, clip.w)) - data->DisplayPos.y) * scale.y;
+    if (!std::isfinite(left) || !std::isfinite(top) || !std::isfinite(right) || !std::isfinite(bottom)) {
+      return false;
+    }
+    if (!(right > left) || !(bottom > top)) {
+      continue;
+    }
+    x0 = std::min(x0, std::floor(left) - 1.0);
+    y0 = std::min(y0, std::floor(top) - 1.0);
+    x1 = std::max(x1, std::ceil(right) + 1.0);
+    y1 = std::max(y1, std::ceil(bottom) + 1.0);
+  }
+  x0 = std::clamp(x0, 0.0, fbWidth);
+  y0 = std::clamp(y0, 0.0, fbHeight);
+  x1 = std::clamp(x1, x0, fbWidth);
+  y1 = std::clamp(y1, y0, fbHeight);
+  if (!(x1 > x0) || !(y1 > y0)) {
+    return true;
+  }
+  out = PixelRect{
+      .x = static_cast<uint32_t>(x0),
+      .y = static_cast<uint32_t>(y0),
+      .width = static_cast<uint32_t>(x1 - x0),
+      .height = static_cast<uint32_t>(y1 - y0),
+  };
+  return true;
+}
+
+void render_region(const wgpu::RenderPassEncoder& pass, const PixelRect& rect) noexcept {
+  ZoneScoped;
+  if (g_useSdlRenderer || rect.width == 0 || rect.height == 0) {
+    return;
+  }
+  render_frame_data();
+  ImDrawData* data = ImGui::GetDrawData();
+  if (data == nullptr) {
+    return;
+  }
+  const ImVec2 scale = data->FramebufferScale;
+  if (!(scale.x > 0.f) || !(scale.y > 0.f)) {
+    return;
+  }
+  // The backend maps DisplayPos to the target's corner and sets a viewport of DisplaySize times the
+  // scale: with DisplayPos moved by the rectangle's origin, every vertex and clip rectangle lands on
+  // the pixel it has in the whole framebuffer, less that origin. The viewport stays inside the target
+  // (WebGPU), so the size is rounded down where the division rounded it up.
+  const ImVec2 savedPos = data->DisplayPos;
+  const ImVec2 savedSize = data->DisplaySize;
+  float displayWidth = static_cast<float>(rect.width) / scale.x;
+  while (displayWidth > 0.f && displayWidth * scale.x > static_cast<float>(rect.width)) {
+    displayWidth = std::nextafter(displayWidth, 0.f);
+  }
+  float displayHeight = static_cast<float>(rect.height) / scale.y;
+  while (displayHeight > 0.f && displayHeight * scale.y > static_cast<float>(rect.height)) {
+    displayHeight = std::nextafter(displayHeight, 0.f);
+  }
+  data->DisplayPos = ImVec2(savedPos.x + static_cast<float>(rect.x) / scale.x,
+                            savedPos.y + static_cast<float>(rect.y) / scale.y);
+  data->DisplaySize = ImVec2(displayWidth, displayHeight);
+  pass.PushDebugGroup("Aurora: Dear Imgui overlay");
+  ImGui_ImplWGPU_RenderDrawData(data, pass.Get());
+  pass.PopDebugGroup();
+  data->DisplayPos = savedPos;
+  data->DisplaySize = savedSize;
 }
 
 ImTextureID add_texture(uint32_t width, uint32_t height, const uint8_t* data) noexcept {

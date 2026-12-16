@@ -932,14 +932,27 @@ struct PresentationJob {
   bool duplicated = false;
   // Whole display periods the group slid forward at encode time (late group).
   uint32_t slidPeriods = 0;
+  // AURORA_PRESENT_LITE (encode_presentation_lite): `image` holds the game picture at its source size,
+  // not the whole surface, and the presentation pass draws it into `pictureRect` itself, then
+  // `overlay` (ImGui's pixels, alpha premultiplied) into `overlayRect`. Both rectangles are in pixels
+  // of the liteWidth x liteHeight surface the job was encoded for, the size the full-size snapshot
+  // would have had.
+  bool lite = false;
+  float liteWidth = 0.f;
+  float liteHeight = 0.f;
+  std::array<float, 4> pictureRect{};
+  std::shared_ptr<PresentationImage> overlay;
+  std::array<float, 4> overlayRect{};
 };
 
 std::array<std::vector<std::shared_ptr<PresentationImage>>, gx::MaxInterpolatedFrames + 1>
     g_presentationImagePools;
+// AURORA_PRESENT_LITE: source-size pictures and ImGui overlays of lite presentation jobs.
+std::vector<std::shared_ptr<PresentationImage>> g_litePictureImages;
+std::vector<std::shared_ptr<PresentationImage>> g_liteOverlayImages;
 
-std::shared_ptr<PresentationImage> acquire_presentation_image(size_t slot, uint32_t width,
-                                                              uint32_t height) {
-  auto& pool = g_presentationImagePools.at(slot);
+std::shared_ptr<PresentationImage> acquire_pooled_image(std::vector<std::shared_ptr<PresentationImage>>& pool,
+                                                        uint32_t width, uint32_t height) {
   // A use count of one means only the pool holds the image, so no job can be reading it. Idle
   // images from an older surface size are dropped here instead of leaking for the run.
   for (auto it = pool.begin(); it != pool.end();) {
@@ -963,6 +976,20 @@ std::shared_ptr<PresentationImage> acquire_presentation_image(size_t slot, uint3
   image->bindGroup = webgpu::create_copy_bind_group(image->texture);
   pool.emplace_back(image);
   return image;
+}
+
+std::shared_ptr<PresentationImage> acquire_presentation_image(size_t slot, uint32_t width,
+                                                              uint32_t height) {
+  return acquire_pooled_image(g_presentationImagePools.at(slot), width, height);
+}
+
+// AURORA_PRESENT_LITE (encode_presentation_lite): =0 always draws the full-size snapshot.
+bool present_lite_enabled() noexcept {
+  static const bool enabled = [] {
+    const char* v = std::getenv("AURORA_PRESENT_LITE");
+    return v == nullptr || v[0] != '0';
+  }();
+  return enabled;
 }
 
 // NSMBW V-Sync: how long the last presentation waited to acquire a swapchain image. A long wait
@@ -1038,6 +1065,9 @@ bool present_presentation_job(const PresentationJob& job) {
                 .view = acquired->view,
                 .loadOp = wgpu::LoadOp::Clear,
                 .storeOp = wgpu::StoreOp::Store,
+                // A lite job draws only its picture and overlay: the bars around them are this clear,
+                // opaque black as the full-size snapshot's copy left them.
+                .clearValue = job.lite ? wgpu::Color{0.0, 0.0, 0.0, 1.0} : wgpu::Color{},
             },
         };
         const wgpu::RenderPassDescriptor renderPassDescriptor{
@@ -1050,16 +1080,74 @@ bool present_presentation_job(const PresentationJob& job) {
         const int rotation = webgpu::surface_rotation();
         const bool swapAxes = rotation == 90 || rotation == 270;
         const auto& surfaceConfig = webgpu::g_graphicsConfig.surfaceConfiguration;
-        pass.SetPipeline(webgpu::surface_copy_pipeline(rotation));
-        pass.SetBindGroup(0, job.image->bindGroup, 0, nullptr);
         // The swapchain image's own size: on PowerVR it is narrower than the surface (width rounded
         // down to 32, webgpu/gpu.cpp), and a viewport wider than the attachment is invalid.
         const uint32_t imageWidth = acquired->texture ? acquired->texture.GetWidth()
                                                       : (swapAxes ? surfaceConfig.height : surfaceConfig.width);
         const uint32_t imageHeight = acquired->texture ? acquired->texture.GetHeight()
                                                        : (swapAxes ? surfaceConfig.width : surfaceConfig.height);
-        pass.SetViewport(0.f, 0.f, static_cast<float>(imageWidth), static_cast<float>(imageHeight), 0.f, 1.f);
-        pass.Draw(3);
+        if (job.lite) {
+          // AURORA_PRESENT_LITE: the picture (source size) and ImGui's overlay each drawn into their
+          // place, scaled and rotated the way the whole full-size snapshot would have been: a rectangle
+          // of the liteWidth x liteHeight surface maps onto the image as that surface does at this
+          // rotation (vs_rot90 etc. in webgpu/gpu.cpp turn the image's uvs back into the picture's).
+          const float surfaceW = job.liteWidth;
+          const float surfaceH = job.liteHeight;
+          const float imageW = static_cast<float>(imageWidth);
+          const float imageH = static_cast<float>(imageHeight);
+          const auto drawRect = [&](const wgpu::RenderPipeline& pipeline, const wgpu::BindGroup& bindGroup,
+                                    const std::array<float, 4>& r) {
+            const float x = r[0], y = r[1], w = r[2], h = r[3];
+            float vx = 0.f, vy = 0.f, vw = 0.f, vh = 0.f;
+            switch (rotation) {
+            case 90:
+              vx = (surfaceH - y - h) * (imageW / surfaceH);
+              vy = x * (imageH / surfaceW);
+              vw = h * (imageW / surfaceH);
+              vh = w * (imageH / surfaceW);
+              break;
+            case 180:
+              vx = (surfaceW - x - w) * (imageW / surfaceW);
+              vy = (surfaceH - y - h) * (imageH / surfaceH);
+              vw = w * (imageW / surfaceW);
+              vh = h * (imageH / surfaceH);
+              break;
+            case 270:
+              vx = y * (imageW / surfaceH);
+              vy = (surfaceW - x - w) * (imageH / surfaceW);
+              vw = h * (imageW / surfaceH);
+              vh = w * (imageH / surfaceW);
+              break;
+            default:
+              vx = x * (imageW / surfaceW);
+              vy = y * (imageH / surfaceH);
+              vw = w * (imageW / surfaceW);
+              vh = h * (imageH / surfaceH);
+              break;
+            }
+            // Inside the attachment (rounding at a resized surface's edge).
+            vx = std::clamp(vx, 0.f, imageW);
+            vy = std::clamp(vy, 0.f, imageH);
+            vw = std::min(vw, imageW - vx);
+            vh = std::min(vh, imageH - vy);
+            if (!(vw > 0.f) || !(vh > 0.f)) {
+              return;
+            }
+            pass.SetPipeline(pipeline);
+            pass.SetBindGroup(0, bindGroup, 0, nullptr);
+            pass.SetViewport(vx, vy, vw, vh, 0.f, 1.f);
+            pass.Draw(3);
+          };
+          drawRect(webgpu::surface_copy_pipeline(rotation), job.image->bindGroup, job.pictureRect);
+          if (job.overlay) {
+            drawRect(webgpu::surface_overlay_pipeline(rotation), job.overlay->bindGroup, job.overlayRect);
+          }
+        } else {
+          pass.SetPipeline(webgpu::surface_copy_pipeline(rotation));
+          pass.SetBindGroup(0, job.image->bindGroup, 0, nullptr);
+          pass.SetViewport(0.f, 0.f, static_cast<float>(imageWidth), static_cast<float>(imageHeight), 0.f, 1.f);
+          pass.Draw(3);
+        }
         pass.End();
         const auto encodeFinished = PresentClock::now();
         encodeDuration = std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -1509,6 +1597,116 @@ wgpu::BindGroup encode_presentation_snapshot(wgpu::CommandEncoder& encoder,
   }
   return newMetalFXOutput;
 }
+
+// AURORA_PRESENT_LITE: the frame's only presentation (no interpolation slots) without the full-size
+// snapshot. Every frame drew the game picture (bilinear) and ImGui into a surface-sized image here,
+// and the presenter copied that into the swapchain, pre-rotated: two full-surface passes, on a
+// Mali-G52 MC2 at 2408x1080 the snapshot 2.5-6 ms and the copy 5 ms of a 16.7 ms frame ("gpu passes"
+// log lines), with frame interpolation off for almost every player. Now the picture is copied at its
+// own size (1070x480 there, a fifth of the pixels) and ImGui's pixels into a small overlay of their
+// own, and the presentation pass, which writes every swapchain pixel anyway, scales and rotates the
+// picture into its rectangle and lays the overlay over it. ImGui keeps the surface's pixel grid: the
+// overlay is drawn at surface resolution and placed on whole pixels. Copies are still needed, since
+// the presenter runs behind the frame worker, which overwrites the display copy and rebuilds ImGui's
+// draw data for the next frame meanwhile. False leaves the frame to the full-size snapshot: FSR or
+// SGSR on (their output pass is the snapshot), a picture no smaller than its place on the screen,
+// ImGui covering more than a quarter of the screen (PC's settings overlay) or drawn through callbacks.
+bool encode_presentation_lite(wgpu::CommandEncoder& encoder, const webgpu::PresentSource& presentSource,
+                              uint32_t surfaceWidth, uint32_t surfaceHeight, PresentationJob& job) {
+  ZoneScoped;
+  if (!present_lite_enabled() || !presentSource.bindGroup || webgpu::fsr::mode() != webgpu::fsr::ModeOff) {
+    return false;
+  }
+  const uint32_t sourceWidth = presentSource.size.width;
+  const uint32_t sourceHeight = presentSource.size.height;
+  if (sourceWidth == 0 || sourceHeight == 0 || surfaceWidth == 0 || surfaceHeight == 0) {
+    return false;
+  }
+  auto viewport = webgpu::calculate_present_viewport(surfaceWidth, surfaceHeight, sourceWidth, sourceHeight);
+  float presentAspect = 0.f;
+  if (window::get_present_aspect_ratio(presentAspect)) {
+    viewport = webgpu::calculate_present_viewport_for_aspect(surfaceWidth, surfaceHeight, presentAspect);
+  }
+  if (!(viewport.width >= 1.f) || !(viewport.height >= 1.f)) {
+    return false;
+  }
+  // The copy at the picture's size has to cost less than the snapshot it replaces: a picture as large
+  // as its place on screen (internal resolution at the screen's) gains nothing.
+  if (static_cast<double>(sourceWidth) * sourceHeight >= static_cast<double>(viewport.width) * viewport.height) {
+    return false;
+  }
+  imgui::PixelRect overlay;
+  if (!imgui::frame_draw_bounds(surfaceWidth, surfaceHeight, overlay)) {
+    return false;
+  }
+  if (overlay.width != 0) {
+    // Rounded up to 64x32 so the overlay keeps its size while the FPS text changes width, kept
+    // inside the surface.
+    const uint32_t width = std::min((overlay.width + 63u) & ~63u, surfaceWidth);
+    const uint32_t height = std::min((overlay.height + 31u) & ~31u, surfaceHeight);
+    overlay.x = std::min(overlay.x, surfaceWidth - width);
+    overlay.y = std::min(overlay.y, surfaceHeight - height);
+    overlay.width = width;
+    overlay.height = height;
+    if (static_cast<uint64_t>(width) * height * 4 > static_cast<uint64_t>(surfaceWidth) * surfaceHeight) {
+      return false;
+    }
+  }
+  // MetalFX left as the snapshot leaves it when it is off.
+  upscale_presentation(encoder, presentSource, viewport, false);
+
+  auto picture = acquire_pooled_image(g_litePictureImages, sourceWidth, sourceHeight);
+  {
+    const wgpu::RenderPassColorAttachment attachment{
+        .view = picture->texture.view,
+        .loadOp = wgpu::LoadOp::Clear,
+        .storeOp = wgpu::StoreOp::Store,
+    };
+    const wgpu::RenderPassDescriptor descriptor{
+        .label = "Source snapshot pass",
+        .colorAttachmentCount = 1,
+        .colorAttachments = &attachment,
+    };
+    const auto pass = encoder.BeginRenderPass(&descriptor);
+    pass.SetPipeline(webgpu::g_CopyPipeline);
+    pass.SetBindGroup(0, presentSource.bindGroup, 0, nullptr);
+    pass.Draw(3);
+    pass.End();
+  }
+  std::shared_ptr<PresentationImage> overlayImage;
+  if (overlay.width != 0) {
+    overlayImage = acquire_pooled_image(g_liteOverlayImages, overlay.width, overlay.height);
+    const wgpu::RenderPassColorAttachment attachment{
+        .view = overlayImage->texture.view,
+        .loadOp = wgpu::LoadOp::Clear,
+        .storeOp = wgpu::StoreOp::Store,
+        .clearValue = wgpu::Color{0.0, 0.0, 0.0, 0.0},
+    };
+    const wgpu::RenderPassDescriptor descriptor{
+        .label = "ImGui overlay pass",
+        .colorAttachmentCount = 1,
+        .colorAttachments = &attachment,
+    };
+    const auto pass = encoder.BeginRenderPass(&descriptor);
+    imgui::render_region(pass, overlay);
+    pass.End();
+  }
+  static std::atomic<bool> s_logged{false};
+  if (!s_logged.exchange(true, std::memory_order_relaxed)) {
+    Log.info("Presentation: the {}x{} picture is scaled into the {}x{} surface by the presentation pass, no "
+             "full-size snapshot (AURORA_PRESENT_LITE=0 draws one)",
+             sourceWidth, sourceHeight, surfaceWidth, surfaceHeight);
+  }
+  job.image = std::move(picture);
+  job.lite = true;
+  job.liteWidth = static_cast<float>(surfaceWidth);
+  job.liteHeight = static_cast<float>(surfaceHeight);
+  job.pictureRect = {viewport.left, viewport.top, viewport.width, viewport.height};
+  job.overlay = std::move(overlayImage);
+  job.overlayRect = {static_cast<float>(overlay.x), static_cast<float>(overlay.y), static_cast<float>(overlay.width),
+                     static_cast<float>(overlay.height)};
+  return true;
+}
 #endif
 
 void shutdown() noexcept {
@@ -1516,6 +1714,8 @@ void shutdown() noexcept {
 #ifdef AURORA_ENABLE_GX
   stop_presenter();
   g_presentationImagePools = {};
+  g_litePictureImages = {};
+  g_liteOverlayImages = {};
   g_metalfxSlots = {};
   g_metalfxPendingOutput = nullptr;
   g_metalfxNextSlot = 0;
@@ -1776,17 +1976,26 @@ std::vector<PresentationJob> encode_sealed_frame(gfx::SealedFrame& sealedFrame, 
       encoder = g_device.CreateCommandEncoder(&encoderDescriptor);
     }
   }
-  auto finalImage =
-      acquire_presentation_image(ctx.interpolatedFrameCount, ctx.snapshotWidth, ctx.snapshotHeight);
-  encode_presentation_snapshot(encoder, ctx.presentSource, *finalImage, true, ctx.metalfxEnabled,
-                               duplicatedMetalFXOutput ? &duplicatedMetalFXOutput : nullptr);
-  auto pendingFrameCapture = encode_frame_capture(encoder, ctx.presentSource);
-  presentationJobs.push_back({
-      .image = std::move(finalImage),
+  PresentationJob finalJob{
       .logicalFrame = ctx.logicalFrame,
       .presentAt = slotPresentDeadline(ctx.interpolatedFrameCount),
       .interpolated = false,
-  });
+  };
+  // With frame interpolation on (or MetalFX) every slot keeps the full-size snapshot, as before, even
+  // in a frame that inserts none.
+  const bool lite = ctx.interpolatedFrameCount == 0 && aurora_get_frame_interpolation_fps() == 0 &&
+                    !ctx.metalfxEnabled &&
+                    encode_presentation_lite(encoder, ctx.presentSource, ctx.snapshotWidth, ctx.snapshotHeight,
+                                             finalJob);
+  if (!lite) {
+    auto finalImage =
+        acquire_presentation_image(ctx.interpolatedFrameCount, ctx.snapshotWidth, ctx.snapshotHeight);
+    encode_presentation_snapshot(encoder, ctx.presentSource, *finalImage, true, ctx.metalfxEnabled,
+                                 duplicatedMetalFXOutput ? &duplicatedMetalFXOutput : nullptr);
+    finalJob.image = std::move(finalImage);
+  }
+  auto pendingFrameCapture = encode_frame_capture(encoder, ctx.presentSource);
+  presentationJobs.push_back(std::move(finalJob));
   submitEncodedSlot(encoder);
 
   // A group that finished encoding past its anchor slides forward by whole display periods, never

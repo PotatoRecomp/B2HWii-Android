@@ -1768,8 +1768,10 @@ void AddGpuTiming(WGPUDeviceImpl* dev, SlotTiming& timing) {
       s.heaviestPass.draws);
   // Every fifth window (10 s), the last presented frame's passes in order, named by their labels
   // ("Render pass N" are EFB passes, gfx/common.cpp; the snapshot, FSR/SGSR and presentation copy
-  // passes are aurora.cpp's and webgpu/fsr.cpp's), so the heaviest pass and the pass count can be
-  // matched to what draws them. Time between and around passes (copies, uploads) is not listed.
+  // passes are aurora.cpp's and webgpu/fsr.cpp's, and with AURORA_PRESENT_LITE the "Source snapshot"
+  // and "ImGui overlay" passes stand in for the full-size snapshot), so the heaviest pass and the pass
+  // count can be matched to what draws them. Time between and around passes (copies, uploads) is not
+  // listed.
   // A pass opened on part of its target (AURORA_PASS_AREA) adds "area WxH" after the target size.
   if (s.windows++ % 5 == 0 && !s.lastFramePasses.empty()) {
     std::string list;

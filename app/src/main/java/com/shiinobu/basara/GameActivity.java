@@ -530,17 +530,8 @@ public final class GameActivity extends SDLActivity
         rows.actionRow(Tr.t("What's New"), Tr.t("What each version brought."), Tr.t("Open"),
                 () -> ReleaseNotes.showAll(this));
         rows.reportRows(true);
-        rows.valueRow(Tr.t("Credits"), "xu@shiinobu · hikki@datfooldive", Tr.t("Open"), () ->
-                new Sheet(this, Tr.t("Credits"), null)
-                        .paragraph(Tr.t("Port by xu@shiinobu, continuing the work of WitherBlitz with the help of "
-                                + "WiiCompiled's code."))
-                        .paragraph(Tr.t("Menu and touch button design, and the Unlock All idea, by hikki@datfooldive."))
-                        .paragraph(Tr.t("Based on NSMB-Wii-Multiplayer-Recompilation and WiiCompiled (GPLv3). "
-                                + "Renderer techniques studied from Dolphin (GPLv2+)."))
-                        .note(Tr.t("Touch control icons from game-icons.net by Lorc, Delapouite and contributors "
-                                + "(CC BY 3.0)."))
-                        .action(Tr.t("Close"), null, true, false, null)
-                        .show());
+        rows.valueRow(Tr.t("Credits"), "xu@shiinobu · hikki@datfooldive", Tr.t("Open"),
+                () -> SettingsMenu.showCredits(this));
         rows.actionRow(Tr.t("Project page on GitHub"), LauncherActivity.PROJECT_URL.replace("https://", ""),
                 Tr.t("Open"), () -> {
                     try {

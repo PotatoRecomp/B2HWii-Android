@@ -319,8 +319,11 @@ final class DevTools {
 
     // --- reset and clear --------------------------------------------------------------------------
 
-    /** Kept through Reset All Settings: the language and the ended-Beta notice. */
-    private static final String[] KEEP = {"language", "beta_ended", "beta_ended_code"};
+    /**
+     * Kept through Reset All Settings: the language, the ended-Beta notice, and that the start screen's
+     * first-run pages are done (a reset from Help and Log must not send the player back through them).
+     */
+    private static final String[] KEEP = {"language", "beta_ended", "beta_ended_code", "first_run_done"};
 
     /** One sheet: tick what to reset or clear, then do it all at once. */
     static void showReset(Activity activity, boolean gameRunning, Runnable after) {

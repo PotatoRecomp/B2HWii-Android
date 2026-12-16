@@ -1168,6 +1168,9 @@ Save states are off:	Save state mati:
 Save state failed:	Save state gagal:
 Save States (Experimental)	Save State (Eksperimental)
 set in env.txt	diatur di env.txt
+Turn on Save States?	Nyalakan Save State?
+A test feature: save the whole game into one of three slots and load it back. Not in LAN games. Settings > System turns it off again.	Fitur uji: simpan seluruh game ke salah satu dari tiga slot lalu muat lagi. Tidak di game LAN. Matikan lagi di Pengaturan > Sistem.
+Turn On	Nyalakan
 Save the whole game at a moment into one of three slots and load it back, from the pause menu. A test feature: not in LAN games.	Simpan seluruh game pada satu saat ke salah satu dari tiga slot dan muat lagi, dari menu jeda. Fitur uji: tidak di game LAN.
 Save states off	Save state mati
 No Save State in the menu, whatever System says.	Tidak ada Save State di menu, apa pun pilihan di Sistem.

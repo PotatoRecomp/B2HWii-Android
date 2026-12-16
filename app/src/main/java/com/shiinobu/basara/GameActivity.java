@@ -720,6 +720,18 @@ public final class GameActivity extends SDLActivity
         return settings.saveStates();
     }
 
+    /** Save states could be switched on from this menu: the runtime there, no LAN game, env.txt not set to 0. */
+    boolean saveStatesOffered(boolean inSession) {
+        if (inSession || !nativeReady) return false;
+        final String env = DevTools.env("BASARA_SAVESTATE");
+        return env == null || env.isEmpty() || !env.equals("0");
+    }
+
+    /** The pause screen's Save State button switched them on (Settings > System switches them off again). */
+    void switchOnSaveStates() {
+        settings.setSaveStates(true);
+    }
+
     /** Basara2Heroes/States (the app's own folder without "All files access"). */
     private java.io.File stateDir() {
         final java.io.File home = AppFiles.homeSub("States");

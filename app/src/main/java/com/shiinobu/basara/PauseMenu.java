@@ -134,6 +134,22 @@ final class PauseMenu {
         game.resumeFromMenu();
     }
 
+    /** Save states are off: a sheet offers to switch them on, and the menu opens again on their slots. */
+    private void offerSaveStates() {
+        new Sheet(game, Tr.t("Turn on Save States?"), Tr.t("A test feature: save the whole game into one of three "
+                + "slots and load it back. Not in LAN games. Settings > System turns it off again."))
+                .action(Tr.t("Turn On"), null, true, false, () -> root.post(() -> {
+                    game.switchOnSaveStates();
+                    final boolean focused = !root.isInTouchMode();
+                    dialog.dismiss();
+                    final PauseMenu again = new PauseMenu(game, inSession, focused);
+                    again.openSettings(SettingsMenu.STATES, focused);
+                    again.show();
+                }))
+                .action(Tr.t("Cancel"), null, false, false, null)
+                .show();
+    }
+
     // --- the pause screen ------------------------------------------------------------------------
 
     /** Pause.dc.html: the title, the actions down the left, Quick Settings beside them. */
@@ -171,10 +187,16 @@ final class PauseMenu {
         settingsButton = action(Look.Glyph.SLIDERS, Look.GOLD, false, Tr.t("Settings"), null,
                 v -> openSettings(menu.section(), false));
         addAction(actions, settingsButton);
-        if (states) {
-            // Save states (experimental): straight to the Save State category's slots.
-            addAction(actions, action(Look.Glyph.SAVE, Look.GOLD, false, Tr.t("Save State"), null,
-                    v -> openSettings(SettingsMenu.STATES, false)));
+        if (states || game.saveStatesOffered(inSession)) {
+            // Save states (experimental): straight to the Save State category's slots. While they are off the
+            // button offers to switch them on: the switch alone, low in Settings > System, went unfound (Poco).
+            addAction(actions, action(Look.Glyph.SAVE, Look.GOLD, false, Tr.t("Save State"), null, v -> {
+                if (states) {
+                    openSettings(SettingsMenu.STATES, false);
+                } else {
+                    offerSaveStates();
+                }
+            }));
         }
         // The in-app recorder (GameRecorder): the menu closes and the recording starts, or the one running ends.
         final boolean recording = GameRecorder.recording();

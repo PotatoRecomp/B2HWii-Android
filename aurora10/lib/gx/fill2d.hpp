@@ -93,10 +93,17 @@ inline LayerMap layer_map(float minX, float maxX, float minY, float maxY, float 
 // B2H: the character select (Cerita and Duel) lays its screen out on 448x448 pages drawn from the frame's top, the
 // last 56 lines below it (y -1.286..1): the lattice over the portraits, its edges, the panels sliding in. Mapped to
 // the edges as a full-frame background is, the lattice stretched 1.8x off the squeezed portraits under it, two to a
-// cell and its last columns empty (a Poco's pgo11 dump, 2026-12-16). A textured page keeps the squeeze with them and
-// is cut at the game's side (command_processor.cpp); a plain fill of that size, a fade, still reaches the edges.
-inline bool page_448(float minY, float maxY, bool textured) noexcept {
-  return textured && std::fabs(minY + 1.2857f) < 0.01f && std::fabs(maxY - 1.0f) < 0.01f;
+// cell and its last columns empty (a Poco's pgo11 dump, 2026-12-16). Cerita Gaiden's slanted portrait panels are
+// 448 lines high too, set lower or higher (y -1.348..0.938, -0.892..1.366 with the slant): screen-high and at the
+// game's side, the outer two were taken for wipes and stretched 1.5x to the edges (pgo12). A textured layer 448 lines
+// high keeps the squeeze with them and is cut at the game's side (command_processor.cpp); a plain fill of that size,
+// a fade, still reaches the edges, and so does a full-width square picture centred on the frame (y -1.143..1.143),
+// the backgrounds behind those screens.
+inline bool page_448(float minX, float maxX, float minY, float maxY, bool textured) noexcept {
+  if (!textured || std::fabs(maxY - minY - 2.2857f) > 0.035f) {
+    return false;
+  }
+  return !(maxX - minX > 1.9f && std::fabs(minY + 1.1429f) < 0.02f && std::fabs(maxY - 1.1429f) < 0.02f);
 }
 
 } // namespace aurora::gx::fill2d

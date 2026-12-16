@@ -120,12 +120,18 @@ int main() {
     check(wipe.on, "a screen-high panel past the middle is still mapped");
   }
 
-  // The character select's 448x448 pages (y -1.286..1): a textured one keeps the squeeze (command_processor.cpp
-  // drops its map and cuts it at the side), a plain fill of that size and a full frame are no pages.
+  // The character select's 448x448 pages (y -1.286..1) and Cerita Gaiden's 448-line slanted panels: a textured one
+  // keeps the squeeze (command_processor.cpp drops its map and cuts it at the side); a plain fill of that size, a
+  // frame-high draw and a full-width square background centred on the frame are no pages.
   {
-    check(page_448(-1.2857f, 1.0f, true) && page_448(-1.286f, 1.0f, true), "a textured 448x448 page is a page");
-    check(!page_448(-1.2857f, 1.0f, false), "a plain 448x448 fill is no page");
-    check(!page_448(-1.0f, 1.0f, true) && !page_448(-1.143f, 1.143f, true), "a full-frame picture is no page");
+    check(page_448(-1.0f, 1.0f, -1.2857f, 1.0f, true) && page_448(1.0f, 1.781f, -1.286f, 1.0f, true),
+          "a textured 448x448 page is a page");
+    check(page_448(0.555f, 1.055f, -1.348f, 0.938f, true) && page_448(-1.051f, -0.514f, -0.892f, 1.366f, true),
+          "Cerita Gaiden's slanted 448-line panels are pages");
+    check(!page_448(-1.0f, 1.0f, -1.2857f, 1.0f, false), "a plain 448x448 fill is no page");
+    check(!page_448(-1.0f, 1.0f, -1.0f, 1.0f, true) && !page_448(-0.973f, -0.77f, -1.0f, 1.0f, true),
+          "a frame-high draw is no page");
+    check(!page_448(-1.0f, 1.0f, -1.143f, 1.143f, true), "a full-width square background centred on the frame is no page");
   }
 
   // A movie, full frame: never mapped, never cut, so it keeps the 4:3 shape between black sides.

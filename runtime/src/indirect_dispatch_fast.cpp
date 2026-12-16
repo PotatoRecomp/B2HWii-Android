@@ -205,6 +205,20 @@ void InvokeMiss(uint32_t target, CpuContext* ctx, bool jump) {
         }
         return;
     }
+    // A runtime redirect (the native reverb and movie decoder pieces, some of them called thousands of times a
+    // frame) never enters the memo: straight to its entry, as a memo hit goes to a translated one, instead of
+    // through the checked path's thread-local lookups and context scope (translated code runs in its context's
+    // scope already).
+    if (const RawDispatchRecord* redirect = TranslatedFunctionRegistry::FindRuntimeRedirect(target)) {
+        if (!jump) {
+            ApplyRuntimeCallOptions(target, ctx);
+        }
+        ctx->pc = target;
+        PpcNonvolatileGprGuard gprGuard(ctx, redirect->preserveNonvolatileGprs);
+        PpcNonvolatileFprGuard fprGuard(ctx, redirect->nonvolatileFprWriteMask);
+        redirect->entry(ctx);
+        return;
+    }
     const uint32_t index = TranslatedFunctionRegistry::ResolveGeneratedIndirectIndex(target);
     if (index == TranslatedFunctionRegistry::kNoGeneratedIndirectIndex) {
         // A runtime redirect, a native, a registry-only or missing target (0 among them): the runtime's

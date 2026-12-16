@@ -83,6 +83,7 @@
 #include "guest_flat_memory.h"
 #include "gx_guest_write.h"
 #include "hle/audio/axfx_reverb_native.h"
+#include "hle/basara_movie_native.h"
 #include "memory.h"
 #include "system_bridge.h"
 #include "ppc_runtime.h"
@@ -2193,6 +2194,8 @@ int RuntimeMain(int argc, char** argv) {
         // The native AXFX reverb (BASARA_REVERB_NATIVE=0 keeps the translated one): after the network
         // session is decided, before any guest code fills the indirect-dispatch memo.
         AxfxReverbNative::Install();
+        // The native movie decoder pieces (BASARA_MOVIE_NATIVE=0 keeps the translated ones): the same terms.
+        BasaraMovieNative::Install();
         DisplaySettings::OnFrameBoundary(auroraInfo.windowSize.native_fb_width,
                                          auroraInfo.windowSize.native_fb_height);
         settings_overlay::InitializeRuntimeSettings();

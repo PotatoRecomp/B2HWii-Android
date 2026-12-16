@@ -554,8 +554,10 @@ public:
 
     // Sends indirect calls (bctrl) to `record->address` to `record->entry` instead of the
     // translated function there, decided at runtime rather than at translation: the couch-play
-    // native reverb (hle/audio/axfx_reverb_native.cpp). Install before guest code runs; checked
-    // only on a memo miss, so it costs nothing per call. Direct calls are not redirected.
+    // native reverb (hle/audio/axfx_reverb_native.cpp) and movie decoder (hle/basara_movie_native.cpp).
+    // Install before guest code runs. A redirect never enters the memo: the translated code's
+    // indirect calls to it take the miss path, whose first check is FindRuntimeRedirect.
+    // Direct calls are not redirected.
     static void SetRuntimeRedirect(const RawDispatchRecord* record) noexcept {
         if (runtimeRedirectCount_ < kMaxRuntimeRedirects) {
             runtimeRedirects_[runtimeRedirectCount_++] = record;
@@ -564,6 +566,16 @@ public:
             g_translatedIndirectMemo[TranslatedIndirectMemoSlot(record->address)].store(
                 0, std::memory_order_relaxed);
         }
+    }
+
+    // The redirect installed for `address`, or null: a short loop over at most kMaxRuntimeRedirects.
+    static const RawDispatchRecord* FindRuntimeRedirect(uint32_t address) noexcept {
+        for (size_t i = 0; i < runtimeRedirectCount_; ++i) {
+            if (runtimeRedirects_[i]->address == address) {
+                return runtimeRedirects_[i];
+            }
+        }
+        return nullptr;
     }
 
     // Indirect calls and jumps that missed the memo since start (the BASARA_LOG_FPS dispatch line).
@@ -613,7 +625,7 @@ private:
     // dispatch storage. Header-inlined cache hits are enabled only after that
     // release publication, so a pre-finalization miss can never poison them.
     inline static std::atomic_bool lookupPublished_{false};
-    static constexpr size_t kMaxRuntimeRedirects = 4;
+    static constexpr size_t kMaxRuntimeRedirects = 16;
     inline static const RawDispatchRecord* runtimeRedirects_[kMaxRuntimeRedirects]{};
     inline static size_t runtimeRedirectCount_ = 0;
     inline static std::atomic<uint64_t> rawDispatchMisses_{0};

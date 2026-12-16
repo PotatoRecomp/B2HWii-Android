@@ -326,22 +326,26 @@ final class GpuDrivers {
             if (check.reason != null) check.reason = check.reason.trim();
             return check;
         }
-        boolean anyRun = false, anyOk = false;
+        boolean anyOk = false;
         for (String run : new String[] {"vulkan_run", "dawn_run", "dawn10_run"}) {
-            final String outcome = caps.get(run);
-            if (outcome == null) continue;
-            anyRun = true;
-            anyOk |= outcome.equals("ok");
+            anyOk |= "ok".equals(caps.get(run));
         }
         if (anyOk) {
             check.state = WORKS;
             check.ranAt = capsFile.lastModified();
-        } else if (anyRun || ("0".equals(caps.get("vulkan")) && "0".equals(caps.get("dawn")))
-                || (caps.containsKey("probe") && !"ok".equals(caps.get("probe")))) {
-            check.state = FAILED;
-            check.reason = caps.containsKey("probe") && !"ok".equals(caps.get("probe"))
-                    ? Tr.t("The driver gave no Vulkan device to the game.") : null;
+            return check;
         }
+        if (caps.containsKey("probe") && !"ok".equals(caps.get("probe"))) {
+            check.state = FAILED;
+            check.reason = Tr.t("The driver gave no Vulkan device to the game.");
+            return check;
+        }
+        // Not supported once every renderer the probe allows on it has failed (or it allows none); one
+        // that failed on Dawn may still run on the Vulkan renderer, so it stays "not tried" until then.
+        final boolean vulkanLeft = !"0".equals(caps.get("vulkan")) && !"fail".equals(caps.get("vulkan_run"));
+        final boolean dawnLeft = !"0".equals(caps.get("dawn"))
+                && (!"fail".equals(caps.get("dawn_run")) || !"fail".equals(caps.get("dawn10_run")));
+        if (!vulkanLeft && !dawnLeft) check.state = FAILED;
         return check;
     }
 

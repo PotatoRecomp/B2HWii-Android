@@ -3,40 +3,52 @@ package com.shiinobu.basara;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
-import android.graphics.Color;
-import android.graphics.Typeface;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.drawable.AdaptiveIconDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.provider.Settings;
-import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * The app's entry: no launcher page. On a tap of the icon it checks what must come first (file
- * access, a required update, the Beta's state, What's New, the game file on the first start) and then
- * opens the game, which holds every setting in its own menu. The player's ISO or RVZ is chosen once,
- * on the first start, and unpacked; afterwards the icon goes straight into the game.
+ * The app's entry, in portrait: the start screen (Beranda) with the game file's state, Start, and the
+ * way into every setting, the save tools, texture mods, the GPU drivers and the logs. A new install
+ * first goes through four pages (FirstRunPages): file access, the game file, the settings picked for the
+ * phone, and Ready. What must come first still comes first: a Beta that has ended, a required update,
+ * file access; the update check runs while the start screen shows, and Start waits for it (5 s at most).
  *
  * The game asks for this screen again for what its own process cannot do: a new game file
- * (ACTION_DISC), an update check (ACTION_UPDATE), or a restart (EXTRA_RESTART_GAME).
+ * (ACTION_DISC), an update check (ACTION_UPDATE), a save import (ACTION_IMPORT_SAVE) or a restart
+ * (EXTRA_RESTART_GAME). All but the new game file pass through in landscape on a plain page (showTransit)
+ * and go back to the game.
  */
 public final class LauncherActivity extends Activity {
     private static final int REQUEST_DISC = 1;
@@ -56,7 +68,7 @@ public final class LauncherActivity extends Activity {
     /** How long the start waits for the update check before opening the game anyway (no network). */
     private static final int UPDATE_WAIT_MS = 5000;
 
-    private AppSettings settings;
+    AppSettings settings;
     private boolean updating;
     /** An update waiting for the player to allow installs from this app. */
     private Updater.Release waitingUpdate;
@@ -67,50 +79,93 @@ public final class LauncherActivity extends Activity {
     /** Gone to allow "All files access" before playing (the log goes to /sdcard): carry on on the way back. */
     private boolean waitingPlayAccess;
     private static final String STATE_WAITING_PLAY_ACCESS = "waiting_play_access";
+    private static final String STATE_FIRST_RUN_STEP = "first_run_step";
     /** The required "All files access" sheet is on screen. */
     private Sheet accessSheet;
 
     // The steps before the game (next()).
     private boolean checked;     // the update check is done (or skipped)
+    private boolean checkPosted; // the update check was started
     private boolean notesDone;   // What's New was shown, or had nothing new
     private boolean warned;      // the disc and GPU notices were given for this start
     private boolean launched;    // the game was opened: this screen is on its way out
-    private boolean importing;   // a game file is being unpacked
+    boolean importing;           // a game file is being unpacked
+    /** The player pressed Start: the steps go on into the game (the start screen waits otherwise). */
+    private boolean startRequested;
     /** What follows the update check: the next step at start, or back to the game. */
     private Runnable afterCheck;
 
     private int endedGame;  // the pid endGame just ended
-    private TextView status;
-    private LinearLayout primary;
-    private TextView primaryLabel;
     private final Handler main = new Handler(Looper.getMainLooper());
+
+    // --- screens ---------------------------------------------------------------------------------
+
+    private static final int HOME = 0, FIRST_RUN = 1, SETTINGS = 2, HELP = 3, GPU = 4, TRANSIT = 5;
+    private int screen = -1;
+    /** Where Back goes from the page on screen. */
+    private final ArrayDeque<Integer> backStack = new ArrayDeque<>();
+    private FrameLayout root;
+    private FirstRunPages firstRun;
+    int firstRunStep = 1;
+    private SettingsPage settingsPage, helpPage;
+    private GpuDriverPage gpuPage;
+
+    // The start screen's live parts (refresh()).
+    private TextView statusTitle, statusLine, statusAction;
+    private Look.Glyph statusIcon;
+    private View statusRing;
+    private LinearLayout startButton;
+    private TextView startKanji, startLabel;
+    // The pass-through page's.
+    private TextView transitStatus;
+    private TextView transitPlay;
+    private View transitHome;
+    /** The start screen shows the gamepad's button hints (a controller was connected when it was drawn). */
+    private boolean hintsShown;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // Portrait for the first start and a game file import (the manifest's); landscape when the
-        // game only passes through here (Restart, update check, save import), so the screen does not turn.
+        // Portrait for the start screen (the manifest's); landscape when the game only passes through here
+        // (Restart, update check, save import), so the screen does not turn.
         final Intent start = getIntent();
-        if (start != null && (start.getBooleanExtra(EXTRA_RESTART_GAME, false)
+        final boolean passing = start != null && (start.getBooleanExtra(EXTRA_RESTART_GAME, false)
                 || ACTION_UPDATE.equals(start.getStringExtra(EXTRA_ACTION))
-                || ACTION_IMPORT_SAVE.equals(start.getStringExtra(EXTRA_ACTION)))) {
-            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-        }
+                || ACTION_IMPORT_SAVE.equals(start.getStringExtra(EXTRA_ACTION)));
+        if (passing) setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         CrashReport.installLauncherHandler(this);
         settings = new AppSettings(this);
         Tr.init(this);
-        if (DeviceProfile.applyOnce(this, settings)) {
+        final boolean lowEnd = DeviceProfile.applyOnce(this, settings);
+        // An install that already has the game (an update from before the first-run pages) skips them.
+        if (!settings.firstRunDone() && AppFiles.hasGameData(this)) settings.setFirstRunDone();
+        if (lowEnd && settings.firstRunDone()) {
+            // A new install sees this on its first-run phone page instead.
             Toast.makeText(this, Tr.t("This phone now uses the Low-End preset: steadier, a bit blurrier. "
                     + "Undo it in the game's menu: Performance > Preset."), Toast.LENGTH_LONG).show();
         }
-        setContentView(page());
+        getWindow().setStatusBarColor(Look.INK);
+        getWindow().setNavigationBarColor(Look.INK);
+        root = new FrameLayout(this);
+        root.setBackgroundColor(Look.INK);
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            final android.graphics.Insets bars = SystemBars.bars(insets, true);
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return SystemBars.consumed(insets);
+        });
+        setContentView(root);
+        firstRunStep = AppFiles.hasFileAccess(this) ? 2 : 1;
 
         if (savedInstanceState != null) {
             // Android 11 ends this process when "Allow from this source" changes.
             waitingUpdate = Updater.Release.from(savedInstanceState.getBundle(STATE_WAITING_UPDATE));
             waitingFileAccess = savedInstanceState.getBoolean(STATE_WAITING_FILE_ACCESS, false);
             waitingPlayAccess = savedInstanceState.getBoolean(STATE_WAITING_PLAY_ACCESS, false);
+            firstRunStep = savedInstanceState.getInt(STATE_FIRST_RUN_STEP, firstRunStep);
         }
+        if (passing) showTransit();
+        else if (!settings.firstRunDone()) showFirstRun(firstRunStep);
+        else showHome();
         if (!handleIntent(getIntent())) main.post(this::next);
     }
 
@@ -128,6 +183,7 @@ public final class LauncherActivity extends Activity {
             intent.removeExtra(EXTRA_RESTART_GAME);
             checked = notesDone = warned = true;
             launched = true;
+            showTransit();
             showState(Tr.t("Restarting the game…"));
             // The old game process ends as its activity finishes: open the new one once it is gone.
             main.postDelayed(this::openGame, 700);
@@ -138,14 +194,17 @@ public final class LauncherActivity extends Activity {
         intent.removeExtra(EXTRA_ACTION);
         checked = notesDone = true;
         launched = false;
+        startRequested = false;
         if (ACTION_DISC.equals(action)) {
             warned = false;
             endGame();
-            refresh();
+            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            showHome();
             pickDisc();
         } else if (ACTION_IMPORT_SAVE.equals(action)) {
             // The game's process ends first, so it cannot write over the save being put in.
             warned = true;
+            showTransit();
             final String path = intent.getStringExtra(EXTRA_FILE);
             final Runnable done = () -> {
                 launched = false;
@@ -157,6 +216,7 @@ public final class LauncherActivity extends Activity {
             else SaveData.undoLastImport(this, this::endGame, done);
         } else if (ACTION_UPDATE.equals(action)) {
             warned = true;
+            showTransit();
             refresh();
             afterCheck = this::launch;
             checkForUpdates(false);
@@ -166,7 +226,8 @@ public final class LauncherActivity extends Activity {
 
     /**
      * The next thing before the game: each step that has to wait (a sheet, the network, the file
-     * browser) calls this again when it is done. Opens the game once nothing is left.
+     * browser, the player's Start) calls this again when it is done. Opens the game once nothing is left
+     * and the player pressed Start.
      */
     private void next() {
         if (launched || isFinishing()) return;
@@ -179,31 +240,30 @@ public final class LauncherActivity extends Activity {
             requireUpdate(requiredUpdate);
             return;
         }
-        if (!AppFiles.hasFileAccess(this)) {
-            if (accessSheet == null && !waitingPlayAccess) requireAccess();
+        if (!checked && !updating && !checkPosted) {
+            // Posted, so a check that answers at once (no online updates) comes back into next() fresh.
+            checkPosted = true;
+            main.post(this::startCheck);
+        }
+        if (!settings.firstRunDone()) {
+            // The first-run pages ask for file access and the game file themselves.
+            if (screen != FIRST_RUN) showFirstRun(firstRunStep);
             return;
         }
-        if (!checked) {
-            if (!updating) {
-                afterCheck = () -> {
-                    checked = true;
-                    next();
-                };
-                checkForUpdates(true);
-                // No answer in time (no network): play now, the next start checks again.
-                main.postDelayed(() -> {
-                    if (!checked && updating) finishCheck();
-                }, UPDATE_WAIT_MS);
-            }
+        if (!AppFiles.hasFileAccess(this)) {
+            if (accessSheet == null && !waitingPlayAccess) requireAccess();
             return;
         }
         if (!notesDone) {
             notesDone = true;
             if (ReleaseNotes.showIfNew(this, settings, this::next)) return;
         }
-        if (importing) return;
+        if (!startRequested || importing) return;
+        if (!checked) return;  // finishCheck comes back here (5 s at most)
         if (!AppFiles.gameReady(this)) {
-            // The first start: the game file, once.
+            // Start without a game: the game file first, then Start again.
+            startRequested = false;
+            refresh();
             pickDisc();
             return;
         }
@@ -218,10 +278,43 @@ public final class LauncherActivity extends Activity {
         launch();
     }
 
+    /** The update check at start, quiet unless there is news; the start goes on without it after 5 s. */
+    private void startCheck() {
+        if (checked || updating || isFinishing()) return;
+        afterCheck = () -> {
+            checked = true;
+            next();
+        };
+        checkForUpdates(true);
+        // No answer in time (no network): play now, the next start checks again.
+        main.postDelayed(() -> {
+            if (!checked && updating) finishCheck();
+        }, UPDATE_WAIT_MS);
+    }
+
+    /** Start (the button, or START on a gamepad): into the game once the steps before it are done. */
+    void requestStart() {
+        if (launched || importing) return;
+        if (!AppFiles.gameReady(this)) {
+            pickDisc();
+            return;
+        }
+        startRequested = true;
+        warned = false;  // the notices are said once per disc and GPU anyway (warnChangedDisc, warnOldGpu)
+        next();
+    }
+
+    /** A notice before playing was put away: the start screen again, Start not pressed. */
+    private void cancelStart() {
+        startRequested = false;
+        refresh();
+    }
+
     /** Into the game; this screen goes. */
     private void launch() {
         if (launched) return;
         launched = true;
+        refresh();
         showState(Tr.t("Starting…"));
         openGame();
     }
@@ -233,82 +326,551 @@ public final class LauncherActivity extends Activity {
         overridePendingTransition(0, 0);
     }
 
-    // --- the page: the title, one line of state, and one button for when the player must act -------
+    // --- screens: the start screen, the first-run pages, settings, help, GPU drivers ---------------
 
-    private View page() {
+    private void setScreen(int which, View view) {
+        screen = which;
+        if (which != HOME) clearHomeViews();
+        if (which != TRANSIT) {
+            transitStatus = null;
+            transitPlay = null;
+            transitHome = null;
+        }
+        root.removeAllViews();
+        root.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        root.requestApplyInsets();
+    }
+
+    private void clearHomeViews() {
+        statusTitle = statusLine = statusAction = null;
+        statusIcon = null;
+        statusRing = null;
+        startButton = null;
+        startKanji = startLabel = null;
+    }
+
+    /** A page reached from another one: Back returns there. */
+    private void open(int which, View view) {
+        if (screen >= 0 && screen != which) backStack.push(screen);
+        setScreen(which, view);
+    }
+
+    void showHome() {
+        backStack.clear();
+        settingsPage = helpPage = null;
+        gpuPage = null;
+        setScreen(HOME, homePage());
+        refresh();
+        // A gamepad lands on Start first.
+        if (startButton != null) startButton.post(() -> {
+            if (startButton != null && screen == HOME) startButton.requestFocus();
+        });
+    }
+
+    void showFirstRun(int step) {
+        final int to = Math.max(1, Math.min(4, step));
+        // The same page drawn again (a choice changed): it keeps its scroll and a gamepad's place.
+        final boolean same = screen == FIRST_RUN && firstRunStep == to && root.getChildCount() > 0;
+        final int[] focus = same ? Look.focusPath(root) : null;
+        final int scrollY = same ? root.getChildAt(0).getScrollY() : 0;
+        firstRunStep = to;
+        backStack.clear();
+        if (firstRun == null) firstRun = new FirstRunPages(this);
+        setScreen(FIRST_RUN, firstRun.page(firstRunStep));
+        if (same) {
+            final View page = root.getChildAt(0);
+            page.post(() -> page.scrollTo(0, scrollY));
+            Look.restoreFocus(root, focus);
+        }
+    }
+
+    /** The first-run page `step` is on screen. */
+    boolean showingFirstRun(int step) {
+        return screen == FIRST_RUN && firstRunStep == step;
+    }
+
+    /** The first-run pages are done: Ready's Start (`play`) or "Start screen". */
+    void finishFirstRun(boolean play) {
+        settings.setFirstRunDone();
+        ReleaseNotes.markSeen(this, settings);
+        notesDone = true;
+        firstRun = null;
+        showHome();
+        if (play) requestStart();
+        else next();
+    }
+
+    void openSettings(int section) {
+        settingsPage = new SettingsPage(this, section, false, this::launcherSystemRows, this::onBackPressed);
+        open(SETTINGS, settingsPage.view());
+    }
+
+    /** A settings page drew itself again (a new language): it goes on screen in place of the old one. */
+    void replaceSettingsView(SettingsPage page) {
+        if (page == settingsPage && screen == SETTINGS) setScreen(SETTINGS, page.view());
+        else if (page == helpPage && screen == HELP) setScreen(HELP, page.view());
+    }
+
+    void openHelp() {
+        helpPage = new SettingsPage(this, SettingsMenu.SYSTEM, true, this::helpRows, this::onBackPressed);
+        open(HELP, helpPage.view());
+    }
+
+    void openGpuDrivers() {
+        gpuPage = new GpuDriverPage(this, this::onBackPressed);
+        open(GPU, gpuPage.view());
+    }
+
+    /** The plain page a pass-through from the game shows (landscape): the title, the state, Play when needed. */
+    private void showTransit() {
+        if (screen == TRANSIT) return;
         final LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setGravity(Gravity.CENTER);
-        page.setBackgroundColor(Ui.BG);
         page.setPadding(dp(24), dp(24), dp(24), dp(24));
-        final TextView title = text("Sengoku BASARA 2 Heroes", 22);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        page.addView(title, matchWidth(0));
-        final TextView version = text(Tr.t("Basara ") + versionText(), 13);
-        version.setTextColor(FAINT);
-        page.addView(version, matchWidth(dp(4)));
-        status = text("", 14);
-        status.setTextColor(MUTED);
-        page.addView(status, matchWidth(dp(22)));
-        primary = Ui.button(this, R.drawable.ic_folder, Tr.t("Choose Game File"), Ui.PRIMARY, v -> onPrimary());
-        final LinearLayout.LayoutParams buttonParams = new LinearLayout.LayoutParams(dp(260),
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        buttonParams.topMargin = dp(16);
-        page.addView(primary, buttonParams);
-        primaryLabel = findLabel(primary);
-        primary.setVisibility(View.GONE);
-        page.setOnApplyWindowInsetsListener((v, insets) -> {
-            final android.graphics.Insets bars = SystemBars.bars(insets, true);
-            v.setPadding(bars.left + dp(24), bars.top + dp(24), bars.right + dp(24), bars.bottom + dp(24));
-            return SystemBars.consumed(insets);
+        final TextView eyebrow = Look.kanji(this, "戦国BASARA2 英雄外伝", 13, Look.GOLD, false);
+        eyebrow.setLetterSpacing(0.3f);
+        eyebrow.setGravity(Gravity.CENTER);
+        page.addView(eyebrow, Ui.matchWidth(0));
+        final TextView title = Look.heading(this, "Sengoku BASARA 2 Heroes", 24);
+        title.setGravity(Gravity.CENTER);
+        page.addView(title, Ui.matchWidth(dp(4)));
+        transitStatus = Look.text(this, "", 14, Look.TEXT2);
+        transitStatus.setGravity(Gravity.CENTER);
+        page.addView(transitStatus, Ui.matchWidth(dp(18)));
+        transitPlay = Look.primary(this, Tr.t("Play"), v -> onTransitPlay());
+        final LinearLayout.LayoutParams playParams = new LinearLayout.LayoutParams(dp(260), ViewGroup.LayoutParams.WRAP_CONTENT);
+        playParams.topMargin = dp(18);
+        page.addView(transitPlay, playParams);
+        transitHome = Look.link(this, Tr.t("Start screen"), v -> {
+            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            showHome();
+            next();
         });
-        return page;
+        page.addView(transitHome);
+        transitPlay.setVisibility(View.GONE);
+        transitHome.setVisibility(View.GONE);
+        final ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(page);
+        setScreen(TRANSIT, scroll);
     }
 
-    private static TextView findLabel(LinearLayout button) {
-        for (int i = button.getChildCount() - 1; i >= 0; --i) {
-            if (button.getChildAt(i) instanceof TextView) return (TextView) button.getChildAt(i);
-        }
-        return null;
-    }
-
-    /** The button under the state line: choose the game file, or play once one is there. */
-    private void onPrimary() {
+    /** The pass-through page's button: back into the game, or a game file when there is none. */
+    private void onTransitPlay() {
         if (importing) return;
         if (AppFiles.gameReady(this)) {
             warned = true;  // the notices were given; the player chose to go on
             launched = false;
+            startRequested = true;
             next();
         } else {
+            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            showHome();
             pickDisc();
         }
     }
 
-    private void showState(String text) {
-        if (status != null) status.setText(text);
+    @Override
+    public void onBackPressed() {
+        if (screen == FIRST_RUN && firstRunStep > 1) {
+            showFirstRun(firstRunStep - 1);
+            return;
+        }
+        if (!backStack.isEmpty()) {
+            final int to = backStack.pop();
+            if (to == SETTINGS && settingsPage != null) {
+                settingsPage.redraw();  // a driver chosen on the GPU page shows in Graphics
+                setScreen(SETTINGS, settingsPage.view());
+            } else if (to == HELP && helpPage != null) {
+                helpPage.redraw();
+                setScreen(HELP, helpPage.view());
+            } else if (to == GPU && gpuPage != null) {
+                gpuPage.refresh();
+                setScreen(GPU, gpuPage.view());
+            } else {
+                showHome();
+            }
+            return;
+        }
+        if (screen != HOME && screen != FIRST_RUN && screen != TRANSIT) {
+            showHome();
+            return;
+        }
+        super.onBackPressed();
     }
 
-    private void refresh() {
-        if (status == null) return;
+    /** START on a gamepad starts; L1 and R1 switch the settings category. */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        final int code = event.getKeyCode();
+        if (code == KeyEvent.KEYCODE_BUTTON_START) {
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+                if (screen == HOME) requestStart();
+                else if (screen == FIRST_RUN && firstRunStep == 4) finishFirstRun(true);
+            }
+            return true;
+        }
+        if ((code == KeyEvent.KEYCODE_BUTTON_L1 || code == KeyEvent.KEYCODE_BUTTON_R1)
+                && screen == SETTINGS && settingsPage != null) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) settingsPage.step(code == KeyEvent.KEYCODE_BUTTON_R1 ? 1 : -1);
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    // --- the start screen ------------------------------------------------------------------------
+
+    /** Main.dc.html: the key art, the title, the game file's state, Start, four tiles, the links. */
+    private View homePage() {
+        final LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+
+        final int screenDp = Math.round(getResources().getDisplayMetrics().heightPixels
+                / getResources().getDisplayMetrics().density);
+        final int bannerDp = Math.max(150, Math.min(232, Math.round(screenDp * 0.27f)));
+        page.addView(banner(bannerDp), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(bannerDp)));
+        final View crimson = new View(this);
+        crimson.setBackgroundColor(Look.CRIMSON);
+        page.addView(crimson, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
+        page.addView(Look.rule(this, Look.GOLD));
+
+        final LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(24), dp(20), dp(24), dp(16));
+        page.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        final TextView eyebrow = Look.kanji(this, "戦国BASARA2 英雄外伝", 13, Look.GOLD, false);
+        eyebrow.setLetterSpacing(0.3f);
+        body.addView(eyebrow);
+        final TextView title = Look.heading(this, "Sengoku BASARA 2 Heroes", 28);
+        body.addView(title, Ui.matchWidth(dp(4)));
+        body.addView(Look.text(this, Tr.t("Version ") + versionText(), 12, Look.MUTED), Ui.matchWidth(dp(6)));
+
+        body.addView(statusCard(), Ui.matchWidth(dp(16)));
+        final LinearLayout.LayoutParams startParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(68));
+        startParams.topMargin = dp(16);
+        body.addView(startButton(), startParams);
+
+        final LinearLayout tiles = new LinearLayout(this);
+        tiles.setOrientation(LinearLayout.VERTICAL);
+        tiles.addView(tileRow(
+                tile(Look.Glyph.SLIDERS, Tr.t("Settings"), Tr.t("Graphics, controls and more"),
+                        () -> openSettings(SettingsMenu.DISPLAY)),
+                tile(Look.Glyph.SAVE, Tr.t("Save Data"), Tr.t("Back up and import"),
+                        () -> openSettings(SettingsMenu.SAVE_DATA))));
+        tiles.addView(tileRow(
+                tile(Look.Glyph.IMAGE, Tr.t("Textures and Mods"), Tr.t("HD texture packs"),
+                        () -> openSettings(SettingsMenu.TEXTURES)),
+                tile(Look.Glyph.LOG, Tr.t("Help and Log"), Tr.t("Send a problem log"), this::openHelp)),
+                Ui.matchWidth(dp(12)));
+        body.addView(tiles, Ui.matchWidth(dp(16)));
+
+        // The links and pad hints sit at the bottom of a tall screen and scroll on a short one.
+        body.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1f));
+        final LinearLayout links = new LinearLayout(this);
+        links.setGravity(Gravity.CENTER);
+        links.addView(Look.link(this, Tr.t("Check for updates"), v -> checkByHand()));
+        links.addView(Look.link(this, Tr.t("What's New"), v -> ReleaseNotes.showAll(this)));
+        links.addView(Look.link(this, Tr.t("Credits"), v -> SettingsMenu.showCredits(this)));
+        body.addView(links, Ui.matchWidth(dp(16)));
+        hintsShown = Look.controllerConnected();
+        if (hintsShown) {
+            final LinearLayout hints = new LinearLayout(this);
+            hints.setGravity(Gravity.CENTER);
+            final String[][] keys = {{"A", Tr.t("Choose")}, {"B", Tr.t("Back")}, {"START", Tr.t("Play")}};
+            for (String[] key : keys) {
+                final LinearLayout hint = Look.padHint(this, key[0], key[1]);
+                final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                params.leftMargin = params.rightMargin = dp(9);
+                hints.addView(hint, params);
+            }
+            body.addView(hints, Ui.matchWidth(dp(6)));
+        }
+
+        final ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.addView(page);
+        return scroll;
+    }
+
+    /** The key art: the icon's Masamune and Yukimura on the panel colour, their kanji faint behind. */
+    private View banner(int heightDp) {
+        final FrameLayout banner = new FrameLayout(this);
+        banner.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[] {Look.PANEL_HI, 0xFF140F0D}));
+        final TextView blue = Look.kanji(this, "蒼", Math.max(80, heightDp * 0.55f), Look.BLUE, true);
+        blue.setAlpha(0.35f);
+        final FrameLayout.LayoutParams blueParams = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.START | Gravity.CENTER_VERTICAL);
+        blueParams.leftMargin = dp(8);
+        banner.addView(blue, blueParams);
+        final TextView red = Look.kanji(this, "紅", Math.max(80, heightDp * 0.55f), Look.CRIMSON, true);
+        red.setAlpha(0.5f);
+        final FrameLayout.LayoutParams redParams = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END | Gravity.CENTER_VERTICAL);
+        redParams.rightMargin = dp(8);
+        banner.addView(red, redParams);
+        final int art = dp(heightDp - 36);
+        banner.addView(new Art(this), new FrameLayout.LayoutParams(art, art, Gravity.CENTER));
+        banner.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        return banner;
+    }
+
+    /**
+     * The launcher icon's picture, cut to its rounded square: the adaptive icon's foreground holds it in
+     * the middle two thirds (the 72 dp safe zone of 108), with a blurred copy round it that stays out.
+     */
+    private static final class Art extends View {
+        private final Drawable art;
+        private final boolean adaptive;
+        private final Path clip = new Path();
+        private final Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        Art(Context context) {
+            super(context);
+            Drawable icon;
+            try {
+                icon = context.getPackageManager().getApplicationIcon(context.getApplicationInfo());
+            } catch (RuntimeException e) {
+                icon = null;
+            }
+            adaptive = icon instanceof AdaptiveIconDrawable;
+            art = adaptive ? ((AdaptiveIconDrawable) icon).getForeground() : icon;
+            edge.setStyle(Paint.Style.STROKE);
+            edge.setStrokeWidth(Math.max(1, Look.dp(context, 1)));
+            edge.setColor(Look.GOLD);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            if (art == null) return;
+            final float size = Math.min(getWidth(), getHeight());
+            final float left = (getWidth() - size) / 2, top = (getHeight() - size) / 2, r = size * 0.16f;
+            clip.reset();
+            clip.addRoundRect(left, top, left + size, top + size, r, r, Path.Direction.CW);
+            canvas.save();
+            canvas.clipPath(clip);
+            if (adaptive) {
+                final float out = size / 4;  // the whole foreground is 1.5 times the safe zone
+                art.setBounds(Math.round(left - out), Math.round(top - out), Math.round(left + size + out),
+                        Math.round(top + size + out));
+            } else {
+                art.setBounds(Math.round(left), Math.round(top), Math.round(left + size), Math.round(top + size));
+            }
+            art.draw(canvas);
+            canvas.restore();
+            canvas.drawPath(clip, edge);
+        }
+    }
+
+    /** The game file's state in a card; the card is the button to change it. */
+    private View statusCard() {
+        final LinearLayout card = Look.card(this, false);
+        card.setMinimumHeight(dp(64));
+        card.setBackground(Look.touch(this, Look.PANEL, Look.BORDER));
+        final FrameLayout ring = new FrameLayout(this);
+        statusRing = ring;
+        statusIcon = new Look.Glyph(this, Look.Glyph.CHECK, Look.OK, 2.5f);
+        ring.addView(statusIcon, new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER));
+        card.addView(ring, new LinearLayout.LayoutParams(dp(28), dp(28)));
+        final LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        statusTitle = Look.bold(this, "", 15, Look.WASHI);
+        words.addView(statusTitle);
+        statusLine = Look.text(this, "", 12, Look.MUTED);
+        words.addView(statusLine);
+        final LinearLayout.LayoutParams wordsParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        wordsParams.leftMargin = dp(12);
+        wordsParams.rightMargin = dp(10);
+        card.addView(words, wordsParams);
+        statusAction = Look.text(this, Tr.t("Change"), 12, Look.TEXT2);
+        statusAction.setGravity(Gravity.CENTER);
+        statusAction.setPadding(dp(12), 0, dp(12), 0);
+        statusAction.setBackground(Look.box(this, android.graphics.Color.TRANSPARENT, Look.BORDER));
+        card.addView(statusAction, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
+        return Look.focusable(card, v -> {
+            if (!importing) pickDisc();
+        });
+    }
+
+    /** 出陣 START: the crimson button with the gold edge. */
+    private View startButton() {
+        final LinearLayout button = new LinearLayout(this);
+        startButton = button;
+        button.setGravity(Gravity.CENTER);
+        button.setBackground(Look.touch(this, Look.CRIMSON, Look.GOLD));
+        startKanji = Look.kanji(this, "出陣", 30, Look.GOLD_LIGHT, true);
+        button.addView(startKanji);
+        startLabel = Look.bold(this, "", 18, Look.WASHI);
+        startLabel.setLetterSpacing(0.08f);
+        final LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        labelParams.leftMargin = dp(14);
+        button.addView(startLabel, labelParams);
+        return Look.focusable(button, v -> requestStart());
+    }
+
+    private LinearLayout tileRow(View left, View right) {
+        final LinearLayout row = new LinearLayout(this);
+        final LinearLayout.LayoutParams leftParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        row.addView(left, leftParams);
+        final LinearLayout.LayoutParams rightParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        rightParams.leftMargin = dp(12);
+        row.addView(right, rightParams);
+        return row;
+    }
+
+    /** One of the four tiles: a gold line icon, the name, a line under it. */
+    private View tile(String glyph, String name, String about, Runnable open) {
+        final LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setGravity(Gravity.CENTER_VERTICAL);
+        tile.setPadding(dp(14), dp(12), dp(14), dp(12));
+        tile.setMinimumHeight(dp(88));
+        tile.setBackground(Look.touch(this, Look.PANEL, Look.BORDER));
+        tile.addView(new Look.Glyph(this, glyph, Look.GOLD, 1.75f), new LinearLayout.LayoutParams(dp(22), dp(22)));
+        final TextView title = Look.bold(this, name, 14, Look.WASHI);
+        title.setPadding(0, dp(4), 0, 0);
+        tile.addView(title);
+        tile.addView(Look.text(this, about, 12, Look.MUTED));
+        tile.setContentDescription(name + ". " + about);
+        return Look.focusable(tile, v -> open.run());
+    }
+
+    /** "Check for updates" on the start screen and in System: by hand, with an answer either way. */
+    void checkByHand() {
+        if (updating) {
+            Toast.makeText(this, Tr.t("Checking for updates…"), Toast.LENGTH_SHORT).show();
+            return;
+        }
+        // It answers for the start too: Start does not wait for a second check after it.
+        afterCheck = () -> {
+            checked = true;
+            refresh();
+        };
+        checkForUpdates(false);
+    }
+
+    void showState(String text) {
+        if (screen == TRANSIT && transitStatus != null) transitStatus.setText(text);
+        else if (statusLine != null) statusLine.setText(text);
+    }
+
+    /** The start screen's card and Start, the pass-through page's line and button, the file page's state. */
+    void refresh() {
         final boolean present = AppFiles.hasGameData(this);
         final String problem = present ? AppFiles.gameProblem(this) : null;
         final boolean ready = present && problem == null;
-        if (importing) {
-            showState(Tr.t("Loading your game…"));
-        } else if (!present) {
-            showState(Tr.t("Choose your own ISO or RVZ of the game (Japan, RBSJ08). Unpack it once (about 4 GB), "
-                    + "or play it straight from the file; afterwards the app goes straight into the game."));
-        } else if (problem != null) {
-            showState(Tr.t("The game can't be played. ") + problem);
-        } else if (updating) {
-            showState(Tr.t("Checking for updates…"));
-        } else {
-            showState("RBSJ08 • " + Tr.t("Ready to play"));
+        if (screen == TRANSIT && transitStatus != null) {
+            if (importing) transitStatus.setText(Tr.t("Loading your game…"));
+            else if (!present) transitStatus.setText(Tr.t("No game file yet"));
+            else if (problem != null) transitStatus.setText(Tr.t("The game can't be played. ") + problem);
+            else if (updating) transitStatus.setText(Tr.t("Checking for updates…"));
+            else transitStatus.setText("RBSJ08 • " + Tr.t("Ready to play"));
+            // Shown only when the player has to act: no game, or a notice was put away.
+            final boolean act = !importing && !updating && !launched && (!ready || warned);
+            transitPlay.setVisibility(act ? View.VISIBLE : View.GONE);
+            transitHome.setVisibility(act ? View.VISIBLE : View.GONE);
+            transitPlay.setText(ready ? Tr.t("Play") : Tr.t("Choose Game File"));
+            return;
         }
-        // Shown only when the player has to act: no game yet, or a notice was put away.
-        final boolean act = !importing && !updating && !launched && (!ready || warned);
-        primary.setVisibility(act ? View.VISIBLE : View.GONE);
-        if (primaryLabel != null) primaryLabel.setText(ready ? Tr.t("Play") : Tr.t("Choose Game File"));
+        if (screen == FIRST_RUN && firstRun != null) {
+            firstRun.refresh();
+            return;
+        }
+        if (screen != HOME || statusTitle == null) return;
+        if (importing) {
+            status(Look.Glyph.DOTS, Look.GOLD, Tr.t("Loading your game…"), Tr.t("Keep the app open until it is done."), null);
+        } else if (!present) {
+            status(Look.Glyph.ALERT, Look.GOLD, Tr.t("No game file yet"),
+                    Tr.t("Your own ISO or RVZ of the game (Japan, RBSJ08)."), Tr.t("Choose"));
+        } else if (problem != null) {
+            status(Look.Glyph.FAILED, Look.ERROR, Tr.t("The game can't be played"), problem, Tr.t("Change"));
+        } else {
+            final GpuDrivers.Driver driver = GpuDrivers.find(this, settings.gpuDriver());
+            final String disc = AppFiles.discDifferences(this) != null ? Tr.t("RBSJ08, changed") : "RBSJ08";
+            status(Look.Glyph.CHECK, Look.OK, Tr.t("Ready to play"), disc + " · " + Tr.t("driver: ")
+                    + (driver != null ? driver.label() : Tr.t("System")), Tr.t("Change"));
+        }
+        final boolean busy = launched || importing || (startRequested && !checked);
+        startButton.setEnabled(!busy);
+        startButton.setAlpha(busy ? 0.7f : 1f);
+        if (launched) {
+            startKanji.setText("出陣");
+            startLabel.setText(Tr.t("Starting…"));
+        } else if (startRequested && !checked) {
+            startKanji.setText("出陣");
+            startLabel.setText(Tr.t("Checking for updates…"));
+        } else if (ready) {
+            startKanji.setText("出陣");
+            startLabel.setText(Tr.t("Start Game").toUpperCase(Locale.getDefault()));
+        } else {
+            startKanji.setText("選択");
+            startLabel.setText(Tr.t("Choose Game File").toUpperCase(Locale.getDefault()));
+        }
+        startLabel.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, startLabel.getText().length() > 18 ? 15 : 18);
+    }
+
+    private void status(String glyph, int color, String title, String line, String action) {
+        statusIcon.setSpec(glyph);
+        statusIcon.setColor(color);
+        final GradientDrawable ring = new GradientDrawable();
+        ring.setShape(GradientDrawable.OVAL);
+        ring.setColor(android.graphics.Color.TRANSPARENT);
+        ring.setStroke(Math.max(1, Look.dp(this, 1.5f)), color);
+        statusRing.setBackground(ring);
+        statusTitle.setText(title);
+        statusLine.setText(line);
+        statusAction.setVisibility(action != null ? View.VISIBLE : View.GONE);
+        if (action != null) statusAction.setText(action);
+    }
+
+    // --- the settings, help and GPU pages' launcher rows ------------------------------------------
+
+    /** Settings > System on the start screen: the game file, updates, What's New, credits. */
+    private void launcherSystemRows(SettingsMenu rows) {
+        final boolean present = AppFiles.hasGameData(this);
+        final String problem = present ? AppFiles.gameProblem(this) : null;
+        rows.valueRow(Tr.t("Game File"), !present ? Tr.t("No game file yet") : problem != null ? problem
+                        : AppFiles.discDifferences(this) != null ? Tr.t("RBSJ08, changed") : "RBSJ08",
+                Tr.t("Your own ISO or RVZ: unpacked once, or played straight from the file."),
+                Tr.t("Change"), !importing, this::pickDisc);
+        rows.valueRow(Tr.t("Check for Updates"), Updater.displayVersion(this), Tr.t("Check"), this::checkByHand);
+        rows.toggleRow(Tr.t("Auto Update"), BuildConfig.ONLINE_UPDATES ? Tr.t("Update on launch")
+                        : Tr.t("Updates are sent by hand for now."),
+                settings.autoUpdate(), BuildConfig.ONLINE_UPDATES, on -> settings.setAutoUpdate(on));
+        rows.actionRow(Tr.t("What's New"), Tr.t("What each version brought."), Tr.t("Open"),
+                () -> ReleaseNotes.showAll(this));
+        rows.recordingAudioRow();
+        rows.actionRow(Tr.t("Help and Log"), Tr.t("Share a log, device info, testing options, reset and clear."),
+                Tr.t("Open"), this::openHelp);
+        rows.valueRow(Tr.t("Credits"), "xu@shiinobu · hikki@datfooldive", Tr.t("Open"),
+                () -> SettingsMenu.showCredits(this));
+        rows.actionRow(Tr.t("Project page on GitHub"), PROJECT_URL.replace("https://", ""), Tr.t("Open"),
+                () -> openWeb(PROJECT_URL));
+    }
+
+    /** Help and Log: what a problem report needs, the testing options, reset and clear. */
+    private void helpRows(SettingsMenu rows) {
+        rows.logRows();
+        rows.testingRow();
+        rows.resetRow(gameProcess() != 0);
+        rows.actionRow(Tr.t("Project page on GitHub"), Tr.t("Report a problem or read what others found."),
+                Tr.t("Open"), () -> openWeb(PROJECT_URL + "/issues"));
+    }
+
+    /** Settings > Save Data from the start screen: the import runs here, a game in the background ended first. */
+    void importSave(File file) {
+        final Runnable redraw = () -> {
+            if (settingsPage != null) settingsPage.redraw();
+            refresh();
+        };
+        if (file != null) SaveData.importFile(this, file, this::endGame, redraw);
+        else SaveData.undoLastImport(this, this::endGame, redraw);
     }
 
     @Override
@@ -319,6 +881,7 @@ public final class LauncherActivity extends Activity {
         }
         outState.putBoolean(STATE_WAITING_FILE_ACCESS, waitingFileAccess);
         outState.putBoolean(STATE_WAITING_PLAY_ACCESS, waitingPlayAccess);
+        outState.putInt(STATE_FIRST_RUN_STEP, firstRunStep);
     }
 
     @Override
@@ -331,11 +894,14 @@ public final class LauncherActivity extends Activity {
         if (crash != null) {
             Toast.makeText(this, "The game closed unexpectedly: " + crash, Toast.LENGTH_LONG).show();
         }
-        // A custom GPU driver that failed or crashed the last start is switched back to the system one.
+        // A Renderer or custom GPU driver that failed or crashed the last start is switched back.
         if (gameProcess() == 0) {
-            final String driver = GpuDrivers.checkLastStart(this, new AppSettings(this));
-            if (driver != null) Toast.makeText(this, driver, Toast.LENGTH_LONG).show();
-            final String lost = GpuDrivers.checkGpuLost(this, new AppSettings(this));
+            final AppSettings fresh = new AppSettings(this);
+            final String renderer = GpuDrivers.checkRendererLastStart(fresh, this);
+            if (renderer != null) Toast.makeText(this, renderer, Toast.LENGTH_LONG).show();
+            final GpuDrivers.Failure failure = GpuDrivers.checkDriverLastStart(this, fresh);
+            if (failure != null) GpuDriverPage.showFailure(this, failure);
+            final String lost = GpuDrivers.checkGpuLost(this, fresh);
             if (lost != null) Toast.makeText(this, lost, Toast.LENGTH_LONG).show();
         }
         // Back from "Allow from this source": carry on with the update that was waiting for it.
@@ -353,14 +919,24 @@ public final class LauncherActivity extends Activity {
         }
         if (waitingPlayAccess) {
             waitingPlayAccess = false;
+            if (screen == FIRST_RUN && firstRunStep == 1 && AppFiles.hasFileAccess(this)) showFirstRun(2);
             next();
+        }
+        // A gamepad connected or gone while away: the start screen's hints follow.
+        if (screen == HOME && !launched && Look.controllerConnected() != hintsShown) {
+            setScreen(HOME, homePage());
+            refresh();
+        } else if (screen == FIRST_RUN && firstRun != null) {
+            showFirstRun(firstRunStep);
+        } else if (screen == GPU && gpuPage != null) {
+            gpuPage.refresh();
         }
     }
 
     // --- the game's process ------------------------------------------------------------------------
 
     /** The pid of the game's process (":game") while it runs, else 0. */
-    private int gameProcess() {
+    int gameProcess() {
         final ActivityManager am = getSystemService(ActivityManager.class);
         final java.util.List<ActivityManager.RunningAppProcessInfo> all =
                 am == null ? null : am.getRunningAppProcesses();
@@ -430,8 +1006,11 @@ public final class LauncherActivity extends Activity {
                         + "after the first screen or crash later. A dump of your own disc avoids this.")
                         + "\n\n" + differences)
                 .action(Tr.t("Play Anyway"), null, true, false, play)
-                .action(Tr.t("Choose Another File"), null, false, false, this::pickDisc)
-                .onCancel(this::refresh)
+                .action(Tr.t("Choose Another File"), null, false, false, () -> {
+                    cancelStart();
+                    pickDisc();
+                })
+                .onCancel(this::cancelStart)
                 .show();
         refresh();
         return true;
@@ -451,15 +1030,16 @@ public final class LauncherActivity extends Activity {
                 gpu + Tr.t(" on Android 10 has a Vulkan driver that stops the game on its first screens. "
                         + "The game tries OpenGL ES instead, which may be slower or still close."))
                 .action(Tr.t("Play Anyway"), null, true, false, play)
-                .action(Tr.t("Cancel"), null, false, false, this::refresh)
-                .onCancel(this::refresh)
+                .action(Tr.t("Cancel"), null, false, false, this::cancelStart)
+                .onCancel(this::cancelStart)
                 .show();
         return true;
     }
 
     /**
      * Asks for "All files access" and cannot be dismissed: the log, saves and textures live in
-     * /sdcard/Basara2Heroes[-Beta]. The start carries on once it is given.
+     * /sdcard/Basara2Heroes[-Beta]. The start carries on once it is given. (A new install asks on its
+     * first first-run page instead: askFileAccessFirst.)
      */
     private void requireAccess() {
         if (accessSheet != null) accessSheet.dismiss();
@@ -471,26 +1051,31 @@ public final class LauncherActivity extends Activity {
                 .cancelable(false);
         accessSheet = sheet;
         sheet.action(Tr.t("Open Settings"), null, true, false, () -> {
-                    accessSheet = null;
-                    waitingPlayAccess = true;
-                    if (android.os.Build.VERSION.SDK_INT < 30) {
-                        AppFiles.requestLegacyFileAccess(this);
-                        return;
-                    }
-                    try {
-                        startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                Uri.parse("package:" + getPackageName())));
-                    } catch (ActivityNotFoundException e) {
-                        waitingPlayAccess = false;
-                        try {
-                            startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
-                        } catch (ActivityNotFoundException ignored) {
-                            Toast.makeText(this, Tr.t("Open Settings > Apps > special access > All files access"),
-                                    Toast.LENGTH_LONG).show();
-                        }
-                    }
-                });
+            accessSheet = null;
+            openFileAccessSettings();
+        });
         sheet.show();
+    }
+
+    /** The system's "All files access" page (Android 10: its permission dialog); the start goes on when back. */
+    void openFileAccessSettings() {
+        waitingPlayAccess = true;
+        if (android.os.Build.VERSION.SDK_INT < 30) {
+            AppFiles.requestLegacyFileAccess(this);
+            return;
+        }
+        try {
+            startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (ActivityNotFoundException e) {
+            waitingPlayAccess = false;
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+            } catch (ActivityNotFoundException ignored) {
+                Toast.makeText(this, Tr.t("Open Settings > Apps > special access > All files access"),
+                        Toast.LENGTH_LONG).show();
+            }
+        }
     }
 
     /** Legacy storage permission (Android 10): carry on once answered. */
@@ -499,6 +1084,7 @@ public final class LauncherActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (waitingPlayAccess) {
             waitingPlayAccess = false;
+            if (screen == FIRST_RUN && firstRunStep == 1 && AppFiles.hasFileAccess(this)) showFirstRun(2);
             next();
         } else if (waitingFileAccess && AppFiles.hasFileAccess(this)) {
             waitingFileAccess = false;
@@ -507,18 +1093,18 @@ public final class LauncherActivity extends Activity {
     }
 
     /** A short message in the Sheet look, with one button; `then` runs when it goes (may be null). */
-    private void message(String title, String body, Runnable then) {
+    void message(String title, String body, Runnable then) {
         final Sheet sheet = new Sheet(this, title, body).action(Tr.t("OK"), null, true, false, null);
         if (then != null) sheet.onDismiss(then);
         sheet.show();
     }
 
-    /** A determinate progress bar in the accent colour. */
+    /** A determinate progress bar in the launcher's gold. */
     private ProgressBar progressBar() {
         final ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        bar.setProgressTintList(ColorStateList.valueOf(Ui.GRAB));  // ImGui: the grab's blue on a frame
-        bar.setProgressBackgroundTintList(ColorStateList.valueOf(Ui.FRAME));
-        bar.setIndeterminateTintList(ColorStateList.valueOf(Ui.GRAB));
+        bar.setProgressTintList(ColorStateList.valueOf(Look.GOLD));
+        bar.setProgressBackgroundTintList(ColorStateList.valueOf(Look.BORDER));
+        bar.setIndeterminateTintList(ColorStateList.valueOf(Look.GOLD));
         bar.setMax(1000);
         return bar;
     }
@@ -527,10 +1113,10 @@ public final class LauncherActivity extends Activity {
     private LinearLayout progressBox(ProgressBar bar, TextView label) {
         final LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.addView(bar, matchWidth(dp(4)));
+        box.addView(bar, Ui.matchWidth(dp(4)));
         label.setGravity(Gravity.START);
-        label.setTextColor(MUTED);
-        box.addView(label, matchWidth(dp(6)));
+        label.setTextColor(Look.TEXT2);
+        box.addView(label, Ui.matchWidth(dp(6)));
         return box;
     }
 
@@ -803,7 +1389,7 @@ public final class LauncherActivity extends Activity {
                 .show();
     }
 
-    private void openWeb(String url) {
+    void openWeb(String url) {
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
         } catch (ActivityNotFoundException e) {
@@ -827,7 +1413,7 @@ public final class LauncherActivity extends Activity {
      * The app's own file browser (FileBrowser), opening on Download. It needs "All files access";
      * without it the player can allow it, or use the system's picker instead.
      */
-    private void pickDisc() {
+    void pickDisc() {
         refresh();
         if (AppFiles.hasFileAccess(this)) {
             browseDisc();
@@ -857,30 +1443,54 @@ public final class LauncherActivity extends Activity {
     }
 
     private void browseDisc() {
-        // Download, where a downloaded dump lands.
-        FileBrowser.show(this, FileBrowser.downloads(), file -> chooseHow(Uri.fromFile(file)));
+        // Download, where a downloaded dump lands. On the first-run file page the way to load it is
+        // already chosen there; elsewhere a sheet asks.
+        FileBrowser.show(this, FileBrowser.downloads(), file -> chosen(Uri.fromFile(file)));
+    }
+
+    /** The first-run file page's "Search the phone's storage". */
+    void browseForFirstRun() {
+        if (!AppFiles.hasFileAccess(this)) {
+            pickDisc();
+            return;
+        }
+        browseDisc();
     }
 
     /**
      * Any file: the system has no type for .rvz, so the file itself is what gets checked. Opens on
      * the phone's Download folder rather than the picker's Recent view, where dumps usually are.
      */
-    private void pickWithSystem() {
+    void pickWithSystem() {
         final Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
         intent.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, android.provider.DocumentsContract
                 .buildDocumentUri("com.android.externalstorage.documents", "primary:Download"));
         intent.putExtra("android.content.extra.SHOW_ADVANCED", true);  // list the phone's own storage
-        startActivityForResult(intent, REQUEST_DISC);
+        try {
+            startActivityForResult(intent, REQUEST_DISC);
+        } catch (ActivityNotFoundException e) {
+            message(Tr.t("Use System Picker"), Tr.t("This phone has no file picker. Allow file access and use the "
+                    + "app's own file browser instead."), null);
+        }
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQUEST_DISC && resultCode == RESULT_OK && data != null && data.getData() != null) {
-            chooseHow(data.getData());
+            chosen(data.getData());
+            return;
         }
+        // Settings > Save Data through the phone's own picker (without file access).
+        SaveData.onResult(this, requestCode, resultCode, data, this::endGame);
+    }
+
+    /** A game file was picked: on the first-run page it loads the way chosen there, elsewhere a sheet asks. */
+    private void chosen(Uri disc) {
+        if (screen == FIRST_RUN && firstRun != null) loadGame(disc, firstRun.extract());
+        else chooseHow(disc);
     }
 
     /**
@@ -900,6 +1510,24 @@ public final class LauncherActivity extends Activity {
                 .action(Tr.t("Cancel"), null, false, false, this::refresh)
                 .onCancel(this::refresh)
                 .show();
+    }
+
+    /** Extract (true) or Read from File, already chosen (the first-run file page). */
+    void loadGame(Uri disc, boolean extract) {
+        if (extract) loadGame(disc);
+        else readInPlace(disc);
+    }
+
+    /** A game file is in: the first-run pages go on to the phone page, the start screen shows it ready. */
+    private void gameLoaded() {
+        warned = false;
+        launched = false;
+        if (screen == FIRST_RUN) {
+            showFirstRun(3);
+            return;
+        }
+        if (settingsPage != null && screen == SETTINGS) settingsPage.redraw();
+        next();
     }
 
     /** Read mode: the file is checked and kept (its grant too), and the unpacked copy goes. */
@@ -928,9 +1556,7 @@ public final class LauncherActivity extends Activity {
                 if (failure != null) {
                     message(Tr.t("Couldn't load the game"), failure + Tr.t("\n\nNothing was changed."), null);
                 } else {
-                    warned = false;
-                    launched = false;
-                    next();
+                    gameLoaded();
                 }
             });
         }, "game-read").start();
@@ -1010,9 +1636,7 @@ public final class LauncherActivity extends Activity {
                     message(Tr.t("Couldn't load the game"), failure + Tr.t("\n\nNothing was changed."), null);
                 } else if (failure == null) {
                     // A new game file: its notices again, then the game.
-                    warned = false;
-                    launched = false;
-                    next();
+                    gameLoaded();
                 }
             });
         }, "game-import").start();
@@ -1051,12 +1675,7 @@ public final class LauncherActivity extends Activity {
     // --- views ---------------------------------------------------------------------------------
 
     private TextView text(String value, int sp) {
-        final TextView view = new TextView(this);
-        view.setText(value);
-        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        view.setTextColor(Color.WHITE);
-        view.setGravity(Gravity.CENTER_HORIZONTAL);
-        return view;
+        return Look.text(this, value, sp, Look.TEXT2);
     }
 
     // The app's colors (Ui), under the names the other screens use.
@@ -1068,13 +1687,9 @@ public final class LauncherActivity extends Activity {
     static final int FAINT = Ui.MUTED;
     static final int GREEN = Ui.SUCCESS;
     static final int AMBER = Ui.WARNING;
-    static final Typeface MEDIUM = Ui.MEDIUM;
+    static final android.graphics.Typeface MEDIUM = Ui.MEDIUM;
 
-    private LinearLayout.LayoutParams matchWidth(int topMargin) {
-        return Ui.matchWidth(topMargin);
-    }
-
-    private int dp(int value) {
-        return Ui.dp(this, value);
+    int dp(int value) {
+        return Look.dp(this, value);
     }
 }

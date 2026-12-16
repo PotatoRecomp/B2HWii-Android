@@ -350,6 +350,14 @@ final class ReleaseNotes {
         return true;
     }
 
+    /**
+     * A brand-new install: the history is not opened over the first-run pages (What's New on the start
+     * screen has it), and this build counts as seen.
+     */
+    static void markSeen(Activity activity, AppSettings settings) {
+        settings.setNotesSeen(build(activity));
+    }
+
     /** The full screen, on the newest version. */
     static void showAll(Activity activity) {
         new ReleaseNotes(activity).dialog.show();

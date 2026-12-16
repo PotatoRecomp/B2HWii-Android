@@ -169,6 +169,39 @@ final class AppSettings {
                 .commit();
     }
 
+    /**
+     * What `key` holds without the Low-End preset: its value from before the preset while it is on (the
+     * backup), else its value now; `fallback` when it was never set. For the first-run page that shows what
+     * each choice gives.
+     */
+    Object beforeLowEnd(String key, Object fallback) {
+        final String backup = prefs.getString("low_end_backup", null);
+        if (backup != null) {
+            for (String line : backup.split("\n")) {
+                if (!line.startsWith(key + "=")) continue;
+                final int colon = line.indexOf(':', key.length() + 1);
+                if (colon < 0) return fallback;
+                final String type = line.substring(key.length() + 1, colon), value = line.substring(colon + 1);
+                try {
+                    switch (type) {
+                        case "b": return Boolean.parseBoolean(value);
+                        case "i": return Integer.parseInt(value);
+                        case "f": return Float.parseFloat(value);
+                        default: return fallback;
+                    }
+                } catch (NumberFormatException e) {
+                    return fallback;
+                }
+            }
+        }
+        final Object now = prefs.getAll().get(key);
+        return now != null ? now : fallback;
+    }
+
+    /** The launcher's first-run pages (file access, game file, phone, ready) are done or were skipped. */
+    boolean firstRunDone() { return prefs.getBoolean("first_run_done", false); }
+    void setFirstRunDone() { prefs.edit().putBoolean("first_run_done", true).commit(); }
+
     /** Puts back the settings from before the Low-End preset. */
     void undoLowEnd() {
         final String backup = prefs.getString("low_end_backup", null);

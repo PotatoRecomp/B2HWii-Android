@@ -1260,3 +1260,72 @@ A Dolphin game INI (	INI game dari Dolphin (
 .ini), a .txt code list or a .gct file.	.ini), daftar kode .txt, atau file .gct.
 Codes for 	Kode untuk 
 , Japan). Long-press the box to paste.	, Jepang). Tekan lama kotaknya untuk menempel.
+Mods are off for this start: start the game from the app's first page to prepare them.	Mod dimatikan untuk kali ini: mulai game dari halaman awal aplikasi untuk menyiapkannya.
+Mods are off for this start: 	Mod dimatikan untuk kali ini: 
+Not enough space: the mod needs %.0f MB, %.0f MB is free.	Ruang tidak cukup: mod butuh %.0f MB, yang kosong %.0f MB.
+The mod package is damaged.	Paket mod rusak.
+Off: 	Mati: 
+Partly overridden by %s.	Sebagian ditimpa oleh %s.
+Changes a part the translation also changes: the mod's is used there.	Mengubah bagian yang juga diubah terjemahan: di situ yang dipakai milik mod.
+ (%d parts)	 (%d bagian)
+No mods installed yet.	Belum ada mod terpasang.
+by 	oleh 
+Changes no game file (textures only).	Tidak mengubah file game (hanya tekstur).
+Changes:	Yang diubah:
+Has its own textures, played while the mod is on.	Punya tekstur sendiri, dipakai selama mod nyala.
+Needs: 	Butuh: 
+Not together with: 	Tidak bisa bersama: 
+License: 	Lisensi: 
+Update · 	Update · 
+Available	Tersedia
+Updates the installed v%s.	Memperbarui v%s yang terpasang.
+Replaces the installed v%s.	Menggantikan v%s yang terpasang.
+It installs, but stays off until the app is updated.	Tetap bisa dipasang, tapi mati sampai aplikasi diupdate.
+Checking the mod…	Mengecek mod…
+The mod couldn't be installed	Mod gagal dipasang
+ is installed and on.	 terpasang dan nyala.
+Preparing mods	Menyiapkan mod
+Done once after the mods or the patch change; the next starts are quick.	Dilakukan sekali setelah mod atau patch berubah; mulai berikutnya cepat.
+Start Without Mods	Mulai Tanpa Mod
+Mods are off for this start	Mod dimatikan untuk kali ini
+Texture Mods	Mod Tekstur
+Texture Mod Folders	Folder Mod Tekstur
+None	Tidak ada
+Tap a mod to turn it on or off, i for details. The higher mod wins when two change the same part.	Ketuk mod untuk menyalakan atau mematikannya, i untuk detail. Mod yang lebih atas menang bila dua mod mengubah bagian yang sama.
+Install Mods	Pasang Mod
+The mod package is damaged: a file is missing in it.	Paket mod rusak: ada file yang hilang di dalamnya.
+Made only for: %s.	Hanya dibuat untuk: %s.
+Can't be on together with %s.	Tidak bisa nyala bersama %s.
+Needs the mod %s, turned on.	Butuh mod %s dalam keadaan nyala.
+Needs %s below it in the list.	Butuh %s di bawahnya dalam daftar.
+The patch's %s is damaged. Install the patch again.	File %s dari patch rusak. Pasang lagi patch-nya.
+Your game's %s has no %s: the mod is for another version of the game.	File %s di game-mu tidak punya %s: mod ini untuk versi game lain.
+Your game's %s isn't the original disc's, so the mod can't be put on it.	File %s di game-mu bukan dari disc asli, jadi mod tidak bisa dipasang.
+Mods and texture packs	Mod dan paket tekstur
+Needs app version %s or newer.	Butuh aplikasi versi %s atau lebih baru.
+A change here is used when the game starts again.	Perubahan di sini dipakai saat game dimulai lagi.
+Mods need "All files access" for this app: they are kept in 	Mod butuh "Akses semua file" untuk aplikasi ini: mod disimpan di 
+Characters, textures and text made by players. Tick the ones to play and put them in order: the higher one wins when two change the same part. They are laid over your game and the patch in use when the game starts; your game file isn't changed.	Karakter, tekstur, dan teks buatan pemain. Centang yang mau dimainkan lalu urutkan: yang lebih atas menang bila dua mod mengubah bagian yang sama. Mod dipasang di atas game-mu dan patch yang dipakai saat game dimulai; file game-mu tidak diubah.
+Choose a .b2hmod File	Pilih File .b2hmod
+Texture Mods and HD Textures	Mod Tekstur dan Tekstur HD
+Kept in 	Disimpan di 
+/Mods. Mods are made for the Japanese game; with the translation patch on, the mod's parts win over the patch's.	/Mods. Mod dibuat untuk game Jepang; bila patch terjemahan nyala, bagian dari mod menang atas bagian dari patch.
+Details	Detail
+For app version %s and newer.	Untuk aplikasi versi %s dan yang lebih baru.
+Its files are deleted from 	File-nya dihapus dari 
+/Mods. You can install it again later.	/Mods. Kamu bisa memasangnya lagi nanti.
+Choose a .b2hmod file	Pilih file .b2hmod
+No folders or .b2hmod files here.	Tidak ada folder atau file .b2hmod di sini.
+Preparing… %d of %d files	Menyiapkan… %d dari %d file
+%d mods are off: see why on the Mods page.	%d mod dimatikan: lihat alasannya di halaman Mod.
+No mods installed yet: install them on the app's first page, Textures and Mods.	Belum ada mod terpasang: pasang di halaman awal aplikasi, Tekstur dan Mod.
+Install, update or remove mods (.b2hmod).	Pasang, update, atau hapus mod (.b2hmod).
+Mods, texture mods and HD textures	Mod, mod tekstur, dan tekstur HD
+Not a mod package (.b2hmod), or it is damaged.	Bukan paket mod (.b2hmod), atau paketnya rusak.
+This mod needs a newer version of the app.	Mod ini butuh versi aplikasi yang lebih baru.
+This mod is for another game, not %s (%s).	Mod ini untuk game lain, bukan %s (%s).
+Another mod changes %s member by member.	Mod lain mengubah %s per bagian.
+The patch's %s doesn't fit the disc's. Install the patch again.	File %s dari patch tidak cocok dengan milik disc. Pasang lagi patch-nya.
+%s holds several %s: the mod must name it by its index.	%s punya beberapa %s: mod harus menyebutnya dengan nomor urutnya.
+Your game's %s is damaged.	File %s di game-mu rusak.
+The mods make %s larger than 4 GB.	Mod membuat %s lebih besar dari 4 GB.

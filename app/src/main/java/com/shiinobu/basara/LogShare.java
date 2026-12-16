@@ -159,7 +159,8 @@ final class LogShare {
                 + "gpu: " + (gpu.isEmpty() ? "?" : gpu) + ", vulkan " + vulkan + "\n"
                 + "gpu driver: " + (settings.gpuDriver().isEmpty() ? "system" : settings.gpuDriver())
                 + ", renderer " + AppSettings.rendererName(settings.renderer()).toLowerCase(java.util.Locale.ROOT) + "\n"
-                + "translation patch: " + GamePatch.logName(context, settings.activePatch()) + "\n";
+                + "translation patch: " + GamePatch.logName(context, settings.activePatch()) + "\n"
+                + "mods: " + Mods.logLine(context, settings) + "\n";
     }
 
     static void copyDeviceInfo(Context context) {

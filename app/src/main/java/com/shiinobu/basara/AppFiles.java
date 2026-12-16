@@ -305,6 +305,22 @@ final class AppFiles {
         return dir;
     }
 
+    /**
+     * Mods (.b2hmod): <homeDir>/Mods, one folder per installed mod (Mods): the package as it came, its mod.json, its
+     * texture pack unpacked. Null without "All files access". What the game plays is made from them into modLayerDir.
+     */
+    static File modsDir() {
+        final File dir = homeSub("Mods");
+        if (dir != null) noMedia(dir);  // their texture packs
+        return dir;
+    }
+
+    /**
+     * The mods' layers (ModLayer), one folder per mod list: beside the patches, since they are game data made from
+     * the player's own game file, and the game reads their members while it plays.
+     */
+    static File modLayerDir(Context context) { return new File(dataDir(context), "mod-layers"); }
+
     /** HD Textures' upscaled textures: <homeDir>/HD-Cache (1.1: hd-cache, renamed), or null without "All files access". */
     static File hdCacheDir() {
         final File dir = homeSub("HD-Cache");
@@ -574,6 +590,14 @@ final class AppFiles {
         // The translation patch in use, when it is whole: its files/ mirrors the disc's, so the runtime
         // takes it as a disc-shaped overlay (dvd.cpp ScanOverlayRoot), over the ISO/RVZ or the unpacked game.
         final File patch = GamePatch.overlay(context, settings.activePatch());
+        // The mods' layer goes first: the runtime's first overlay root wins (dvd.cpp scans them in reverse), and its
+        // archive maps go over the patch's archives.
+        final File mods = Mods.overlayRoot(context, settings);
+        final StringBuilder roots = new StringBuilder();
+        for (File root : new File[] {mods, patch}) {
+            if (root == null) continue;
+            roots.append(roots.length() == 0 ? "" : ", ").append('\'').append(root.getAbsolutePath().replace('\\', '/')).append('\'');
+        }
         final String text = "# Written by the app before every start; change settings in the game menu.\n"
                 + "\n[video]\n"
                 + "aspect_mode = " + settings.aspectMode() + "\n"
@@ -597,7 +621,8 @@ final class AppFiles {
                 + "frame_graph = " + settings.frameGraph() + "\n"
                 + "overlay_items = " + settings.overlayFlags() + "\n"
                 + "vsync = " + settings.vsync() + "\n"
-                + "texture_replacements = " + settings.customTextures() + "\n"
+                + "texture_replacements = " + (settings.customTextures() || !Mods.texturePacks(context, settings).isEmpty())
+                + "\n"
                 + "texture_dumps = " + (settings.customTextures() && settings.dumpTextures()) + "\n"
                 + "hd_textures = " + settings.hdTextures() + "\n"
                 + "hd_cache_mb = " + settings.hdCacheMb() + "\n"
@@ -623,7 +648,7 @@ final class AppFiles {
                 + "\n[discord]\nenabled = false\n"
                 + "\n[paths]\n"
                 + "dvd_root = '" + game + "'\n"
-                + (patch != null ? "overlay_roots = ['" + patch.getAbsolutePath().replace('\\', '/') + "']\n" : "");
+                + (roots.length() > 0 ? "overlay_roots = [" + roots + "]\n" : "");
         writeReplacing(config, text + keptSections(config));
     }
 

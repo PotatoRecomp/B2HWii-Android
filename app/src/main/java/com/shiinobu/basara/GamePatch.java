@@ -713,9 +713,10 @@ final class GamePatch {
 
     /**
      * The game's files the patch is made from: the ISO/RVZ in Read mode (DiscImport), else the unpacked folder;
-     * for an update, the installed patch's own files first.
+     * for an update, the installed patch's own files first. The mods (ModLayer) read the original disc through it
+     * (installed null), and the archives their members go over (installed: the patch in use's files).
      */
-    private static final class Originals implements AutoCloseable {
+    static final class Originals implements AutoCloseable {
         private final File unpacked;
         private final File installed;
         private final ParcelFileDescriptor file;

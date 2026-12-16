@@ -29,6 +29,7 @@ extern "C" void GxNotifyGuestRamDmaWrite(uint32_t addr, uint32_t size);
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
+#include <cerrno>
 #include <cstdint>
 #include <cstdlib>
 #include <cstdio>
@@ -86,6 +87,37 @@ static const ImageFile* FindImageFile(const fs::path& hostPath) {
 
 static uint32_t CurrentDiscGameCode() {
     return RuntimeHle::CurrentGameCode(0x534D4E45u); // SMNE (NSMBW) fallback
+}
+
+// Pieced files: a disc file served from byte ranges of other files (ApplyPieceMaps). A mod changes a few members
+// of linkData.afs or linkDt01.afs (944 MB and 1.4 GB); writing the whole archive again for every set of mods would
+// cost the player that much storage and minutes per change. The app (ModLayer.java) writes only the members the
+// mods make, the archive's new table and a map: the new archive as pieces of the file it goes over (the patch's
+// archive or the disc's) and of those files. Bytes no piece covers (the 0x800 padding between members) are zeros.
+// Set once in DVDInit, before the game reads anything; read-only afterwards.
+struct FilePiece {
+    uint64_t start = 0;   // in the pieced file
+    uint64_t length = 0;
+    bool fromBase = true;
+    fs::path host;        // !fromBase: a file beside the map
+    uint64_t offset = 0;  // in the base file or in `host`
+};
+struct PiecedFile {
+    fs::path base;  // the host path the disc path resolved to before the map (itself an image file, a patch's, ...)
+    uint64_t size = 0;
+    std::vector<FilePiece> pieces;  // by start, not overlapping
+    // Disc files that go with this layout and replace theirs only while it is used: an archive's .alg (the end of
+    // its member data). {disc path, file beside the map}.
+    std::vector<std::pair<std::string, fs::path>> also;
+};
+static std::unordered_map<fs::path::string_type, PiecedFile> g_piecedFiles;
+
+static const PiecedFile* FindPiecedFile(const fs::path& hostPath) {
+    if (g_piecedFiles.empty()) {
+        return nullptr;
+    }
+    const auto it = g_piecedFiles.find(hostPath.native());
+    return it != g_piecedFiles.end() ? &it->second : nullptr;
 }
 
 // ============================================================================
@@ -291,11 +323,50 @@ bool ReadImageFile(const ImageFile& file, uint64_t offset, uint32_t length, std:
     return true;
 }
 
-bool ReadHostFile(const fs::path& path, uint64_t offset, uint32_t length, std::vector<uint8_t>& destination,
-                  DvdReadContract::HostReadFailure& failure) {
-    const auto start = std::chrono::steady_clock::now();
+bool ReadHostBytes(const fs::path& path, uint64_t offset, uint32_t length, std::vector<uint8_t>& destination,
+                   DvdReadContract::HostReadFailure& failure);
+
+// ReadExact's contract for a pieced file: each piece from its file, the gaps as zeros.
+bool ReadPiecedFile(const PiecedFile& file, uint64_t offset, uint32_t length, std::vector<uint8_t>& destination,
+                    DvdReadContract::HostReadFailure& failure) {
+    failure = DvdReadContract::HostReadFailure::None;
+    if (offset >= file.size) {
+        failure = DvdReadContract::HostReadFailure::BadOffset;
+        return false;
+    }
+    if (length > file.size - offset) {
+        failure = DvdReadContract::HostReadFailure::ShortRead;
+        return false;
+    }
+    destination.assign(length, 0);
+    const uint64_t end = offset + length;
+    auto it = std::upper_bound(file.pieces.begin(), file.pieces.end(), offset,
+                               [](uint64_t value, const FilePiece& piece) { return value < piece.start; });
+    if (it != file.pieces.begin()) {
+        --it;
+    }
+    std::vector<uint8_t> part;
+    for (; it != file.pieces.end() && it->start < end; ++it) {
+        const uint64_t from = std::max(offset, it->start);
+        const uint64_t to = std::min(end, it->start + it->length);
+        if (from >= to) {
+            continue;
+        }
+        if (!ReadHostBytes(it->fromBase ? file.base : it->host, it->offset + (from - it->start),
+                           static_cast<uint32_t>(to - from), part, failure)) {
+            return false;
+        }
+        std::memcpy(destination.data() + (from - offset), part.data(), static_cast<size_t>(to - from));
+    }
+    return true;
+}
+
+bool ReadHostBytes(const fs::path& path, uint64_t offset, uint32_t length, std::vector<uint8_t>& destination,
+                   DvdReadContract::HostReadFailure& failure) {
     bool ok = false;
-    if (const ImageFile* image = FindImageFile(path)) {
+    if (const PiecedFile* pieced = FindPiecedFile(path)) {
+        ok = ReadPiecedFile(*pieced, offset, length, destination, failure);
+    } else if (const ImageFile* image = FindImageFile(path)) {
         ok = ReadImageFile(*image, offset, length, destination, failure);
     } else if (const FileBytes bytes = CachedFile(path)) {
         failure = DvdReadContract::HostReadFailure::None;
@@ -314,6 +385,13 @@ bool ReadHostFile(const fs::path& path, uint64_t offset, uint32_t length, std::v
         ok = DvdReadContract::ReadExact(path, offset, length, destination, failure);
 #endif
     }
+    return ok;
+}
+
+bool ReadHostFile(const fs::path& path, uint64_t offset, uint32_t length, std::vector<uint8_t>& destination,
+                  DvdReadContract::HostReadFailure& failure) {
+    const auto start = std::chrono::steady_clock::now();
+    const bool ok = ReadHostBytes(path, offset, length, destination, failure);
     g_dvdReadNanos.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                                        std::chrono::steady_clock::now() - start)
                                                        .count()),
@@ -357,7 +435,12 @@ void StartReadCachePreload() {
         const DVDFileEntry& entry = g_fileEntries[i];
         if (!entry.isDirectory && entry.size > 0 &&
             current[DvdFstContract::NormalizeLookupPath(entry.dvdPath)] == i) {
-            paths.push_back(entry.hostPath);
+            // A pieced archive (mods' members) reads most of its bytes from the file it goes over.
+            const PiecedFile* pieced = FindPiecedFile(entry.hostPath);
+            while (pieced != nullptr && FindPiecedFile(pieced->base) != nullptr) {
+                pieced = FindPiecedFile(pieced->base);
+            }
+            paths.push_back(pieced != nullptr ? pieced->base : entry.hostPath);
         }
     }
     std::thread([paths = std::move(paths)] {
@@ -924,7 +1007,7 @@ static void WalkDirectory(const fs::path& root, bool recursive, bool announceErr
 // addNewFiles=false is Riivolution's create="false": only files already on
 // the disc may be replaced, nothing new is added.
 static void ScanDirectory(const fs::path& root, const std::string& virtualPrefix,
-                          bool recursive = true, bool addNewFiles = true) {
+                          bool recursive = true, bool addNewFiles = true, bool skipPieceMaps = false) {
     std::error_code ec;
     if (!fs::exists(root, ec)) {
         return;
@@ -946,6 +1029,9 @@ static void ScanDirectory(const fs::path& root, const std::string& virtualPrefix
         const fs::path relative = fs::relative(entry.path(), root, entryEc);
         if (entryEc) {
             return;
+        }
+        if (skipPieceMaps && !relative.empty() && *relative.begin() == fs::path(".afs")) {
+            return;  // ApplyPieceMaps reads them
         }
 
         std::string prefix = virtualPrefix.empty() ? "/" : virtualPrefix;
@@ -1008,6 +1094,202 @@ static void ApplyFolderByNameMapping(const RuntimeRiivolution::Mapping& mapping)
               << " disc file(s) by filename" << std::endl;
 }
 
+// One line of a piece map: "<word> <decimal> ..." (ParseMapNumber reads the numbers).
+static bool ParseMapNumber(const std::string& text, uint64_t& out) {
+    if (text.empty() || text.size() > 20 || text.find_first_not_of("0123456789") != std::string::npos) {
+        return false;
+    }
+    errno = 0;
+    char* end = nullptr;
+    const unsigned long long value = std::strtoull(text.c_str(), &end, 10);
+    if (errno != 0 || end == nullptr || *end != '\0') {
+        return false;
+    }
+    out = static_cast<uint64_t>(value);
+    return true;
+}
+
+// Reads `map` (ModLayer.java writes it) for a base of `baseSize` bytes. False with `why` when it can't be used:
+//   base_size <bytes of the file it was made over>
+//   size <bytes of the pieced file>
+//   piece <start> <length> base <offset in the base file>
+//   piece <start> <length> file <offset> <file beside the map, the rest of the line>
+//   also <disc file name> <file beside the map, the rest of the line>
+static bool ReadPieceMap(const fs::path& map, uint64_t baseSize, PiecedFile& out, std::string& why) {
+    std::ifstream in(map, std::ios::binary);
+    if (!in) {
+        why = "cannot read the map";
+        return false;
+    }
+    bool haveBase = false, haveSize = false;
+    std::string line;
+    uint32_t lineNumber = 0;
+    while (std::getline(in, line)) {
+        ++lineNumber;
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        if (line.empty() || line[0] == '#') {
+            continue;
+        }
+        std::istringstream words(line);
+        std::string word, a, b, kind, c;
+        words >> word;
+        const std::string at = "line " + std::to_string(lineNumber) + ": ";
+        if (word == "base_size" || word == "size") {
+            uint64_t value = 0;
+            if (!(words >> a) || !ParseMapNumber(a, value)) {
+                why = at + "bad number";
+                return false;
+            }
+            if (word == "base_size") {
+                if (value != baseSize) {
+                    why = "made over a " + std::to_string(value) + "-byte file, this one has " + std::to_string(baseSize);
+                    return false;
+                }
+                haveBase = true;
+            } else {
+                if (value == 0 || value > 0xFFFFFFFFull) {
+                    why = at + "size outside 1..4 GiB";
+                    return false;
+                }
+                out.size = value;
+                haveSize = true;
+            }
+            continue;
+        }
+        if (word == "also") {
+            std::string disc, name;
+            words >> disc;
+            std::getline(words, name);
+            while (!name.empty() && name.front() == ' ') {
+                name.erase(name.begin());
+            }
+            const fs::path relative = fs::path(name).lexically_normal();
+            if (disc.empty() || disc.find_first_of("/\\:") != std::string::npos || name.empty() ||
+                relative.is_absolute() || relative.has_root_name() ||
+                (!relative.empty() && *relative.begin() == fs::path(".."))) {
+                why = at + "bad also line";
+                return false;
+            }
+            std::error_code ec;
+            if (!fs::is_regular_file(map.parent_path() / relative, ec)) {
+                why = at + HostPathText(relative) + " is missing";
+                return false;
+            }
+            out.also.emplace_back("/" + disc, map.parent_path() / relative);
+            continue;
+        }
+        if (word != "piece") {
+            why = at + "unknown line";
+            return false;
+        }
+        FilePiece piece;
+        if (!(words >> a >> b >> kind >> c) || !ParseMapNumber(a, piece.start) || !ParseMapNumber(b, piece.length) ||
+            !ParseMapNumber(c, piece.offset) || piece.length == 0) {
+            why = at + "bad piece";
+            return false;
+        }
+        if (kind == "base") {
+            if (piece.offset > baseSize || piece.length > baseSize - piece.offset) {
+                why = at + "outside the base file";
+                return false;
+            }
+        } else if (kind == "file") {
+            std::string name;
+            std::getline(words, name);
+            while (!name.empty() && name.front() == ' ') {
+                name.erase(name.begin());
+            }
+            const fs::path relative = fs::path(name).lexically_normal();
+            if (name.empty() || relative.is_absolute() || relative.has_root_name() ||
+                (!relative.empty() && *relative.begin() == fs::path(".."))) {
+                why = at + "bad file name";
+                return false;
+            }
+            piece.fromBase = false;
+            piece.host = map.parent_path() / relative;
+            std::error_code ec;
+            const uint64_t hostSize = fs::file_size(piece.host, ec);
+            if (ec || piece.offset > hostSize || piece.length > hostSize - piece.offset) {
+                why = at + HostPathText(relative) + " is missing or too short";
+                return false;
+            }
+        } else {
+            why = at + "unknown piece kind";
+            return false;
+        }
+        out.pieces.push_back(std::move(piece));
+    }
+    if (!haveBase || !haveSize) {
+        why = "no base_size or size";
+        return false;
+    }
+    std::sort(out.pieces.begin(), out.pieces.end(),
+              [](const FilePiece& x, const FilePiece& y) { return x.start < y.start; });
+    uint64_t covered = 0;
+    for (const FilePiece& piece : out.pieces) {
+        if (piece.start < covered || piece.start > out.size || piece.length > out.size - piece.start) {
+            why = "pieces overlap or run past the end";
+            return false;
+        }
+        covered = piece.start + piece.length;
+    }
+    return true;
+}
+
+// An overlay root's .afs folder: one "<disc file name>.map" per pieced file (ModLayer.java: the mods' AFS members).
+// Each is applied over what its disc path resolves to now, the roots below this one and the disc registered first,
+// so a mod's members go over the translation patch's archive as they go over the disc's. A map made over another
+// base (the patch changed since; its base_size differs) is left out and the log says so: the game then plays that
+// archive without the mods' members rather than with members in the wrong places.
+static void ApplyPieceMaps(const fs::path& root) {
+    std::error_code ec;
+    const fs::path dir = root / ".afs";
+    if (!fs::is_directory(dir, ec)) {
+        return;
+    }
+    std::vector<fs::path> maps;
+    for (const auto& item : fs::directory_iterator(dir, fs::directory_options::skip_permission_denied, ec)) {
+        std::error_code itemEc;
+        if (item.is_regular_file(itemEc) && item.path().extension() == ".map") {
+            maps.push_back(item.path());
+        }
+    }
+    std::sort(maps.begin(), maps.end());
+    for (const fs::path& map : maps) {
+        const std::string dvdPath = DvdFstContract::CanonicalizePath("/" + HostPathText(map.stem()));
+        const auto found = g_pathToEntry.find(NormalizePath(dvdPath));
+        if (found == g_pathToEntry.end() || found->second < 0 ||
+            found->second >= static_cast<int32_t>(g_fileEntries.size()) || g_fileEntries[found->second].isDirectory) {
+            RT_LOG(RT_TAG_DVD) << HostPathText(map) << ": no " << dvdPath << " to piece, skipped" << std::endl;
+            continue;
+        }
+        const DVDFileEntry base = g_fileEntries[found->second];
+        PiecedFile pieced;
+        pieced.base = base.hostPath;
+        std::string why;
+        if (!ReadPieceMap(map, base.size, pieced, why)) {
+            RT_LOG(RT_TAG_DVD) << dvdPath << ": the mods' map is not used (" << why << "), the archive plays without "
+                               << "their members" << std::endl;
+            continue;
+        }
+        const size_t pieces = pieced.pieces.size();
+        const uint64_t size = pieced.size;
+        for (const auto& [discPath, host] : pieced.also) {
+            std::error_code sizeEc;
+            const uint64_t bytes = fs::file_size(host, sizeEc);
+            if (!sizeEc && bytes <= 0xFFFFFFFFull) {
+                RegisterFileEntry(discPath, host, static_cast<uint32_t>(bytes));
+            }
+        }
+        g_piecedFiles[map.native()] = std::move(pieced);
+        RegisterFileEntry(base.dvdPath, map, static_cast<uint32_t>(size));
+        RT_LOG(RT_TAG_DVD) << dvdPath << ": " << pieces << " pieces from " << HostPathText(map) << ", " << size
+                           << " bytes (was " << base.size << ")" << std::endl;
+    }
+}
+
 static void ScanOverlayRoot(const RuntimeRiivolution::Overlay& overlay) {
     if (!overlay.patches) {
         // Fallback for mod roots that mirror the disc filesystem directly (not a
@@ -1015,7 +1297,8 @@ static void ScanOverlayRoot(const RuntimeRiivolution::Overlay& overlay) {
         RT_LOG(RT_TAG_DVD) << HostPathText(overlay.root)
                   << ": no Riivolution XML found, treating the root as a disc-shaped overlay"
                   << std::endl;
-        ScanDirectory(overlay.root, "/");
+        ScanDirectory(overlay.root, "/", true, true, /*skipPieceMaps=*/true);
+        ApplyPieceMaps(overlay.root);
         return;
     }
 

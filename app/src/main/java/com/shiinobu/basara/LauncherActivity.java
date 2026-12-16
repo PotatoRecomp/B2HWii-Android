@@ -102,7 +102,7 @@ public final class LauncherActivity extends Activity {
 
     // --- screens ---------------------------------------------------------------------------------
 
-    private static final int HOME = 0, FIRST_RUN = 1, SETTINGS = 2, HELP = 3, GPU = 4, TRANSIT = 5, PATCHES = 6;
+    private static final int HOME = 0, FIRST_RUN = 1, SETTINGS = 2, HELP = 3, GPU = 4, TRANSIT = 5, PATCHES = 6, MODS = 7;
     private int screen = -1;
     /** Where Back goes from the page on screen. */
     private final ArrayDeque<Integer> backStack = new ArrayDeque<>();
@@ -112,6 +112,7 @@ public final class LauncherActivity extends Activity {
     private SettingsPage settingsPage, helpPage;
     private GpuDriverPage gpuPage;
     private PatchPage patchPage;
+    private ModsPage modsPage;
 
     // The start screen's live parts (refresh()).
     private TextView statusTitle, statusLine, statusAction;
@@ -307,7 +308,7 @@ public final class LauncherActivity extends Activity {
 
     /** Start (the button, or START on a gamepad): into the game once the steps before it are done. */
     void requestStart() {
-        if (launched || importing || patchBusy()) return;
+        if (launched || importing || patchBusy() || (modsPage != null && modsPage.busy())) return;
         if (!AppFiles.gameReady(this)) {
             pickDisc();
             return;
@@ -323,9 +324,21 @@ public final class LauncherActivity extends Activity {
         refresh();
     }
 
-    /** Into the game; this screen goes. */
+    /** The mods' layer is being built before the game (ModsPage.prepare). */
+    private boolean preparingMods;
+
+    /** Into the game; this screen goes. The ticked mods' layer is built first when it isn't made yet. */
     private void launch() {
-        if (launched) return;
+        if (launched || preparingMods) return;
+        preparingMods = true;
+        ModsPage.prepare(this, settings, () -> {
+            preparingMods = false;
+            launchNow();
+        });
+    }
+
+    private void launchNow() {
+        if (launched || isFinishing()) return;
         launched = true;
         refresh();
         showState(Tr.t("Starting…"));
@@ -375,6 +388,7 @@ public final class LauncherActivity extends Activity {
         settingsPage = helpPage = null;
         gpuPage = null;
         patchPage = null;
+        modsPage = null;
         setScreen(HOME, homePage());
         refresh();
         checkPatchUpdate();
@@ -441,6 +455,11 @@ public final class LauncherActivity extends Activity {
     void openPatches() {
         patchPage = new PatchPage(this, this::onBackPressed);
         open(PATCHES, patchPage.view());
+    }
+
+    void openMods() {
+        modsPage = new ModsPage(this, this::onBackPressed);
+        open(MODS, modsPage.view());
     }
 
     /** A patch is being downloaded, installed or removed: the game waits. */
@@ -515,6 +534,9 @@ public final class LauncherActivity extends Activity {
             } else if (to == GPU && gpuPage != null) {
                 gpuPage.refresh();
                 setScreen(GPU, gpuPage.view());
+            } else if (to == MODS && modsPage != null) {
+                modsPage.reload();
+                setScreen(MODS, modsPage.view());
             } else {
                 showHome();
             }
@@ -588,8 +610,7 @@ public final class LauncherActivity extends Activity {
                 tile(Look.Glyph.SAVE, Tr.t("Save Data"), Tr.t("Back up and import"),
                         () -> openSettings(SettingsMenu.SAVE_DATA))));
         tiles.addView(tileRow(
-                tile(Look.Glyph.IMAGE, Tr.t("Textures and Mods"), Tr.t("HD texture packs"),
-                        () -> openSettings(SettingsMenu.TEXTURES)),
+                tile(Look.Glyph.IMAGE, Tr.t("Textures and Mods"), Tr.t("Mods and texture packs"), this::openMods),
                 tile(Look.Glyph.LOG, Tr.t("Help and Log"), Tr.t("Send a problem log"), this::openHelp)),
                 Ui.matchWidth(dp(12)));
         body.addView(tiles, Ui.matchWidth(dp(16)));

@@ -51,7 +51,7 @@ final class SettingsPage {
             case SettingsMenu.CONTROLS: return Tr.t("Gamepad, touch controls and camera");
             case SettingsMenu.SAVE_DATA: return Tr.t("Back up your save and bring it back");
             case SettingsMenu.CHEATS: return Tr.t("They change your save: back it up first");
-            case SettingsMenu.TEXTURES: return Tr.t("Texture mods and HD textures");
+            case SettingsMenu.TEXTURES: return Tr.t("Mods, texture mods and HD textures");
             case SettingsMenu.STATES: return Tr.t("The whole game at a moment, kept and loaded back (experimental)");
             default: return Tr.t("Game file, updates and credits");
         }
@@ -72,6 +72,7 @@ final class SettingsPage {
         menu = new SettingsMenu(a, rows, false, null);
         menu.systemRows = systemRows;
         menu.openGpuDrivers = a::openGpuDrivers;
+        menu.manageMods = a::openMods;
         menu.saveImport = a::importSave;
         menu.languageChanged = () -> rows.post(() -> {
             // The tabs, title and footer in the new language, on the same category.

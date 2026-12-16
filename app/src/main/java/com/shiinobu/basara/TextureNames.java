@@ -51,7 +51,7 @@ final class TextureNames {
 
     static final int MOD_FILE = 0, FOLDER = 1, PATCH = 2;
 
-    /** One texture pack as the game gets it: an .sb3umod mod's, a texture mod folder, or the patch's. */
+    /** One texture pack as the game gets it: a mod package's (.sb3umod, .b2hmod), a texture mod folder, or the patch's. */
     static final class Layer {
         final String id;     // folder name (or "*") for a texture mod folder, the folder's full path otherwise
         final String path;   // what the game is told (BASARA_TEXTURE_PACKS line)
@@ -67,7 +67,7 @@ final class TextureNames {
     }
 
     /**
-     * The player's choices win: the .sb3umod mods' packs (top mod first), then the ticked texture mod folders in the
+     * The player's choices win: the mod packages' packs (top mod first), then the ticked texture mod folders in the
      * player's order, then the active patch's textures. The HD cache comes after all of them (aurora index_all).
      */
     static List<Layer> order(List<Layer> modFiles, List<Layer> folders, Layer patch) {

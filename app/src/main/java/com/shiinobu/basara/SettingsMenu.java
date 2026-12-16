@@ -87,6 +87,8 @@ final class SettingsMenu {
     Runnable openGpuDrivers;
     /** The launcher imports a save itself; the game hands it to the launcher (null). */
     SaveImport saveImport;
+    /** The launcher: Textures > Install Mods opens its Mods page (the game has none: mods install there). */
+    Runnable manageMods;
 
     SettingsMenu(Activity activity, LinearLayout rows, boolean inGame, Runnable onChanged) {
         this.activity = activity;
@@ -460,8 +462,10 @@ final class SettingsMenu {
                 .show();
     }
 
-    /** Everything about the game's textures: packs, dump, the key report and HD Textures. */
+    /** Everything about the game's mods and textures: mod packages, texture packs, dump, the key report, HD Textures. */
     private void showTextures() {
+        showFileMods();
+        group(Tr.t("Texture Mods"));
         showCustomTextures();
         if (inGame && resumeGame != null && AppFiles.hasFileAccess(activity)) {
             group(Tr.t("Texture Creator"));
@@ -579,7 +583,7 @@ final class SettingsMenu {
         showTextureStatus(packs, overridden, enabled, folder);
 
         // The order and the ticks apply when the game starts again: in the game the heading says so.
-        group(Tr.t("Mods") + (inGame ? " · " + Tr.t("Restart").toUpperCase(java.util.Locale.ROOT) : ""));
+        group(Tr.t("Texture Mod Folders") + (inGame ? " · " + Tr.t("Restart").toUpperCase(java.util.Locale.ROOT) : ""));
         if (packs.isEmpty()) {
             note(Tr.t("No mods yet. Put each mod in its own folder in ") + folder + Tr.t(" (how: README.txt there)."),
                     Ui.SECONDARY);
@@ -615,6 +619,102 @@ final class SettingsMenu {
                         + "folder here, then shown above, not ticked."),
                 Tr.t("Import"), () -> TextureImport.start(activity, this::changed));
         showTextureScale();
+    }
+
+    /**
+     * The mod packages (.b2hmod, Mods): ticked and ordered here like the texture mods, built into the game's layer when
+     * it starts again (ModsPage.prepare); installed and removed on the launcher's Mods page.
+     */
+    private void showFileMods() {
+        group(Tr.t("Mods") + (inGame ? " · " + Tr.t("Restart").toUpperCase(java.util.Locale.ROOT) : ""));
+        if (!AppFiles.hasFileAccess(activity)) {
+            note(Tr.t("Needs \"All files access\" for this app, to read ") + folderName("Mods") + ".", Ui.WARNING);
+            return;
+        }
+        final Mods.Plan plan = Mods.plan(activity, settings);
+        final java.util.List<String> onNames = new java.util.ArrayList<>();
+        for (Mods.Entry e : plan.entries) if (e.on) onNames.add(e.mod.name());
+        if (inGame) trackRestart(Tr.t("Mods"), onNames.isEmpty() ? Tr.t("None") : String.join(", ", onNames));
+        final java.util.Map<String, java.util.List<String>> warnings = Mods.warnings(activity, plan);
+        if (plan.entries.isEmpty()) {
+            note(manageMods != null ? Tr.t("No mods installed yet.")
+                    : Tr.t("No mods installed yet: install them on the app's first page, Textures and Mods."), Ui.SECONDARY);
+        } else {
+            note(Tr.t("Tap a mod to turn it on or off, i for details. The higher mod wins when two change the same "
+                    + "part."), Ui.MUTED);
+        }
+        for (int i = 0; i < plan.entries.size(); ++i) {
+            fileModRow(plan.entries, i, warnings.get(plan.entries.get(i).mod.id));
+        }
+        if (manageMods != null) {
+            actionRow(Tr.t("Install Mods"), Tr.t("Install, update or remove mods (.b2hmod)."), Tr.t("Open"), manageMods);
+        }
+    }
+
+    /** One mod package: its tick, name, version or what keeps it from working, i for details, arrows for the order. */
+    private void fileModRow(java.util.List<Mods.Entry> entries, int index, java.util.List<String> warnings) {
+        final Mods.Entry entry = entries.get(index);
+        final boolean warn = entry.on && warnings != null && !warnings.isEmpty();
+        final String status = warn ? "⚠ " + warnings.get(0)
+                : entry.on ? (entry.mod.version().isEmpty() ? Tr.t("On") : "v" + entry.mod.version()) : Tr.t("Off");
+        final LinearLayout row = new LinearLayout(activity);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(8), dp(6), dp(4), dp(6));
+        row.setMinimumHeight(dp(Look.TOUCH));
+        row.addView(Look.tick(activity, entry.on));
+        final LinearLayout words = new LinearLayout(activity);
+        words.setOrientation(LinearLayout.VERTICAL);
+        final TextView name = Look.bold(activity, entry.mod.name(), 14, Look.WASHI);
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        words.addView(name);
+        final TextView state = Look.text(activity, status, 12, tone(warn ? Ui.WARNING : Ui.SECONDARY));
+        state.setMaxLines(2);
+        state.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        words.addView(state);
+        final LinearLayout.LayoutParams wordsParams = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        wordsParams.leftMargin = dp(10);
+        row.addView(words, wordsParams);
+        final TextView about = Look.small(activity, "i", Look.TEXT2, Look.BORDER,
+                v -> ModsPage.showDetails(activity, entry.mod, warnings, null));
+        about.setMinWidth(dp(44));
+        about.setContentDescription(Tr.t("Details"));
+        row.addView(about);
+        for (int dir = -1; dir <= 1; dir += 2) {
+            final int to = index + dir;
+            final boolean can = to >= 0 && to < entries.size();
+            final TextView arrow = Look.small(activity, dir < 0 ? "▲" : "▼", Look.TEXT2, Look.BORDER, can ? v -> {
+                java.util.Collections.swap(entries, index, to);
+                Mods.save(settings, entries);
+                changed();
+            } : null);
+            arrow.setMinWidth(dp(44));
+            arrow.setContentDescription(dir < 0 ? Tr.t("Move up") : Tr.t("Move down"));
+            if (!can) {
+                arrow.setAlpha(0.4f);
+                arrow.setFocusable(false);
+            }
+            final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            params.leftMargin = dp(4);
+            row.addView(arrow, params);
+        }
+        row.setBackground(Look.touch(activity, android.graphics.Color.TRANSPARENT, 0));
+        Look.focusable(row, v -> {
+            entry.on = !entry.on;
+            Mods.save(settings, entries);
+            changed();
+        });
+        if (!entry.on) words.setAlpha(0.6f);
+        rows.addView(row, Ui.matchWidth(0));
+    }
+
+    /** A restart-only value drawn outside a card (the mod packages): counted in the footer once it changes. */
+    private static void trackRestart(String title, String value) {
+        final String before = START_VALUES.computeIfAbsent(title, k -> value);
+        if (!before.equals(value)) PENDING.put(title, before + " → " + value);
+        else PENDING.remove(title);
     }
 
     /** One line of what the ticked mods add up to, then each problem found, in the warning colour. */

@@ -84,12 +84,16 @@ final class TexturePacks {
     }
 
     /**
-     * BASARA_TEXTURE_PACKS, at the start and again by Reload Textures (TextureTools): the ticked mods, none
-     * while Custom Textures is off.
+     * BASARA_TEXTURE_PACKS, at the start and again by Reload Textures (TextureTools), first wins (aurora index_all):
+     * the .b2hmod mods' packs (Mods.texturePacks: top mod first, only of the mods the layer took), then the ticked
+     * texture mods in the player's order (none while Custom Textures is off). The player's mod packages win over
+     * the loose texture mods, as in Utage.
      */
     static String gamePacks(android.content.Context context, AppSettings settings, File root) {
-        if (!settings.customTextures() || root == null) return "";
-        return envValue(load(settings, root), root);
+        final StringBuilder out = new StringBuilder();
+        for (File pack : Mods.texturePacks(context, settings)) out.append(pack.getAbsolutePath()).append('\n');
+        if (settings.customTextures() && root != null) out.append(envValue(load(settings, root), root));
+        return out.toString();
     }
 
     /** What a scan found in one mod (or in the loose files). */

@@ -532,6 +532,10 @@ final class AppSettings {
     int textureScale() { return prefs.getInt("texture_scale", 0); }
     void setTextureScale(int scale) { prefs.edit().putInt("texture_scale", scale).commit(); }
 
+    /** The installed mods in order with their ticks (Mods: "1|id" or "0|id" per line, top wins). */
+    String mods() { return prefs.getString("mods", ""); }
+    void setMods(String value) { prefs.edit().putString("mods", value).commit(); }
+
     /** Recording Quality of the in-app recorder: an index into GameRecorder.QUALITIES (720p 30 FPS first). */
     int recordQuality() { return prefs.getInt("record_quality", 0); }
     void setRecordQuality(int quality) { prefs.edit().putInt("record_quality", quality).commit(); }

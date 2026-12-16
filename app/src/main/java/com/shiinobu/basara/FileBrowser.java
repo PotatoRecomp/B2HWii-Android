@@ -89,7 +89,7 @@ final class FileBrowser {
         path.setSingleLine(true);
         path.setEllipsize(TextUtils.TruncateAt.START);
         path.setPadding(dp(8), dp(4), dp(8), dp(4));
-        path.setBackgroundColor(Ui.FRAME);
+        path.setBackgroundColor(Ui.tone(activity, Ui.FRAME));
         root.addView(path, Ui.matchWidth(0));
         root.addView(columns(Tr.t("Type"), Tr.t("Name").toUpperCase(Locale.ROOT), Tr.t("Size"), Ui.MUTED, 11), Ui.matchWidth(dp(4)));
         root.addView(Ui.line(activity));
@@ -230,8 +230,8 @@ final class FileBrowser {
     /** A table row: [DIR] (amber) or nothing, the name, the size on the right. */
     private View row(String type, String name, String size, boolean file, View.OnClickListener onClick) {
         final LinearLayout row = columns(type, name, size, Ui.TEXT, 13);
-        ((TextView) row.getChildAt(0)).setTextColor(Ui.WARNING);
-        ((TextView) row.getChildAt(2)).setTextColor(Ui.MUTED);
+        ((TextView) row.getChildAt(0)).setTextColor(Ui.tone(activity, Ui.WARNING));
+        ((TextView) row.getChildAt(2)).setTextColor(Ui.tone(activity, Ui.MUTED));
         row.setPadding(dp(4), dp(7), dp(4), dp(7));
         row.setBackground(Ui.touchBox(activity, Color.TRANSPARENT, 0, 0));
         row.setClickable(true);

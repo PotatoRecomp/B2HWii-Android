@@ -16,6 +16,10 @@ import android.widget.TextView;
  * A dialog as an ImGui window over the dimmed screen: a title bar, then text and content rows, then
  * the buttons. Short buttons sit side by side at the bottom right (the first one added on the right);
  * a button with a line under its name gets a full-width row of its own.
+ *
+ * On the start screen (LauncherActivity) the same sheet takes the launcher's look instead (Look): a
+ * bottom sheet with a gold top edge, the title in the heading font and full-width buttons stacked in the
+ * order they were added, 48 dp each. The game's own sheets keep the ImGui window.
  */
 final class Sheet {
     private final Activity activity;
@@ -26,19 +30,25 @@ final class Sheet {
     private ScrollView scroll;
     private final LinearLayout window;
     private final LinearLayout inner;
+    /** The launcher's look (Look) instead of ImGui's. */
+    private final boolean themed;
 
     Sheet(Activity activity, String title, String subtitle) {
         this.activity = activity;
+        themed = themed(activity);
         body = new LinearLayout(activity);
         body.setOrientation(LinearLayout.VERTICAL);
-        if (subtitle != null) body.addView(text(subtitle, 13, Ui.SECONDARY));
+        if (subtitle != null) {
+            body.addView(themed ? Look.text(activity, subtitle, 14, Look.TEXT2) : text(subtitle, 13, Ui.SECONDARY));
+        }
 
         actions = new LinearLayout(activity);
         actions.setOrientation(LinearLayout.VERTICAL);
 
         inner = new LinearLayout(activity);
         inner.setOrientation(LinearLayout.VERTICAL);
-        inner.setPadding(dp(10), dp(8), dp(10), dp(10));
+        if (themed) inner.setPadding(dp(24), dp(4), dp(24), dp(20));
+        else inner.setPadding(dp(10), dp(8), dp(10), dp(10));
         inner.addView(body);
         inner.addView(actions, matchWidth(0));
         scroll = new ScrollView(activity);
@@ -47,9 +57,14 @@ final class Sheet {
 
         window = new LinearLayout(activity);
         window.setOrientation(LinearLayout.VERTICAL);
-        window.setBackground(Ui.box(activity, Ui.WINDOW, Ui.BORDER, 0));
-        window.setPadding(1, 1, 1, 1);
-        window.addView(Ui.titleBar(activity, title, null), matchWidth(0));
+        if (themed) {
+            window.setBackground(Look.topEdge(activity, Look.PANEL, Look.GOLD));
+            window.addView(themedTitle(title), matchWidth(0));
+        } else {
+            window.setBackground(Ui.box(activity, Ui.WINDOW, Ui.BORDER, 0));
+            window.setPadding(1, 1, 1, 1);
+            window.addView(Ui.titleBar(activity, title, null), matchWidth(0));
+        }
         window.addView(scroll, matchWidth(0));
 
         dialog = new Dialog(activity);
@@ -59,34 +74,77 @@ final class Sheet {
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            w.setDimAmount(0.65f);
-            final int width = Math.min(dp(520),
-                    Math.round(activity.getResources().getDisplayMetrics().widthPixels * 0.9f));
-            w.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
+            final int screen = activity.getResources().getDisplayMetrics().widthPixels;
+            if (themed) {
+                // A bottom sheet across a portrait phone; on a wide screen (a pass-through in landscape)
+                // it stays a readable width.
+                w.setDimAmount(0.72f);
+                w.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+                w.setLayout(Math.min(screen, dp(560)), WindowManager.LayoutParams.WRAP_CONTENT);
+            } else {
+                w.setDimAmount(0.65f);
+                w.setLayout(Math.min(dp(520), Math.round(screen * 0.9f)), WindowManager.LayoutParams.WRAP_CONTENT);
+            }
         }
-        dialog.setOnShowListener(d -> SystemBars.hide(w));
+        // The launcher keeps its bars (it shows them); the game's sheets keep the game full screen.
+        if (!themed) dialog.setOnShowListener(d -> SystemBars.hide(w));
+    }
+
+    /** Sheets on the start screen take its look. */
+    private static boolean themed(Activity activity) {
+        return activity instanceof LauncherActivity;
+    }
+
+    /** The bottom sheet's grip and title. */
+    private View themedTitle(String title) {
+        final LinearLayout top = new LinearLayout(activity);
+        top.setOrientation(LinearLayout.VERTICAL);
+        top.setPadding(dp(24), dp(12), dp(24), dp(10));
+        final View grip = new View(activity);
+        grip.setBackgroundColor(Look.BORDER);
+        final LinearLayout.LayoutParams gripParams = new LinearLayout.LayoutParams(dp(36), dp(4));
+        gripParams.gravity = Gravity.CENTER_HORIZONTAL;
+        gripParams.bottomMargin = dp(12);
+        top.addView(grip, gripParams);
+        top.addView(Look.heading(activity, title, 20), matchWidth(0));
+        return top;
     }
 
     /** A step: its mark ("1", "?", "!") dim before a line, and text under it. */
     Sheet step(String mark, String title, String about) {
         final LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(dp(8), dp(6), dp(8), dp(6));
-        row.setBackgroundColor(Ui.FRAME);
-        final TextView badge = text(mark.length() == 1 && Character.isDigit(mark.charAt(0)) ? mark + "." : mark,
-                13, Ui.GRAB_ON);
-        row.addView(badge, new LinearLayout.LayoutParams(dp(18), LinearLayout.LayoutParams.WRAP_CONTENT));
+        final String shown = mark.length() == 1 && Character.isDigit(mark.charAt(0)) ? mark + "." : mark;
         final LinearLayout words = new LinearLayout(activity);
         words.setOrientation(LinearLayout.VERTICAL);
-        words.addView(text(title, 13, Ui.TEXT));
-        if (about != null) words.addView(text(about, 12, Ui.MUTED));
+        if (themed) {
+            row.setPadding(dp(12), dp(10), dp(12), dp(10));
+            row.setBackground(Look.box(activity, Look.PANEL_HI, Look.BORDER));
+            row.addView(Look.bold(activity, shown, 14, Look.GOLD_LIGHT),
+                    new LinearLayout.LayoutParams(dp(22), LinearLayout.LayoutParams.WRAP_CONTENT));
+            words.addView(Look.bold(activity, title, 14, Look.WASHI));
+            if (about != null) words.addView(Look.text(activity, about, 13, Look.MUTED));
+        } else {
+            row.setPadding(dp(8), dp(6), dp(8), dp(6));
+            row.setBackgroundColor(Ui.FRAME);
+            row.addView(text(shown, 13, Ui.GRAB_ON), new LinearLayout.LayoutParams(dp(18), LinearLayout.LayoutParams.WRAP_CONTENT));
+            words.addView(text(title, 13, Ui.TEXT));
+            if (about != null) words.addView(text(about, 12, Ui.MUTED));
+        }
         row.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        body.addView(row, matchWidth(dp(6)));
+        body.addView(row, matchWidth(dp(themed ? 8 : 6)));
         return this;
     }
 
     /** A dim heading between groups. */
     Sheet heading(String title) {
+        if (themed) {
+            final TextView view = Look.label(activity, title);
+            view.setPadding(0, dp(14), 0, dp(4));
+            body.addView(view);
+            body.addView(Look.rule(activity, Look.BORDER));
+            return this;
+        }
         final TextView view = Ui.caption(activity, title);
         view.setPadding(0, dp(10), 0, 0);
         body.addView(view);
@@ -104,6 +162,13 @@ final class Sheet {
     static LinearLayout warningBox(Activity activity, String title, String about) {
         final LinearLayout box = new LinearLayout(activity);
         box.setOrientation(LinearLayout.VERTICAL);
+        if (themed(activity)) {
+            box.setPadding(Look.dp(activity, 12), Look.dp(activity, 10), Look.dp(activity, 12), Look.dp(activity, 10));
+            box.setBackground(Look.box(activity, Look.PANEL_LOW, Look.ERROR_EDGE));
+            box.addView(Look.bold(activity, "! " + title, 14, Look.ERROR));
+            if (about != null) box.addView(Look.text(activity, about, 13, Look.TEXT2));
+            return box;
+        }
         box.setPadding(Ui.dp(activity, 8), Ui.dp(activity, 6), Ui.dp(activity, 8), Ui.dp(activity, 6));
         box.setBackground(Ui.box(activity, Ui.FRAME, 0, 0));
         box.addView(Ui.text(activity, "! " + title, 13, WARNING_TEXT));
@@ -133,14 +198,14 @@ final class Sheet {
 
     /** Any view in the body (a progress bar, a list). */
     Sheet view(View view) {
-        body.addView(view, matchWidth(dp(6)));
+        body.addView(view, matchWidth(dp(themed ? 10 : 6)));
         return this;
     }
 
     /** A wrapped text paragraph. */
     Sheet paragraph(String value) {
-        final TextView view = text(value, 13, Ui.TEXT);
-        view.setPadding(0, dp(6), 0, 0);
+        final TextView view = themed ? Look.text(activity, value, 14, Look.WASHI) : text(value, 13, Ui.TEXT);
+        view.setPadding(0, dp(themed ? 8 : 6), 0, 0);
         body.addView(view);
         return this;
     }
@@ -173,7 +238,7 @@ final class Sheet {
 
     /** Plain dim text, such as the version. */
     Sheet note(String value) {
-        final TextView view = text(value, 11, Ui.MUTED);
+        final TextView view = themed ? Look.text(activity, value, 12, Look.MUTED) : text(value, 11, Ui.MUTED);
         view.setPadding(0, dp(8), 0, 0);
         body.addView(view);
         return this;
@@ -194,14 +259,24 @@ final class Sheet {
         // With a line under it: a full-width button of its own, above the short ones.
         final LinearLayout button = new LinearLayout(activity);
         button.setOrientation(LinearLayout.VERTICAL);
-        button.setPadding(dp(10), dp(6), dp(10), dp(6));
-        button.setBackground(Ui.touchBox(activity, primary ? Ui.BUTTON_ON : Ui.BUTTON, 0, 0));
         button.setClickable(true);
         button.setOnClickListener(click);
-        button.addView(text(label, 13, danger ? WARNING_TEXT : Ui.TEXT));
-        button.addView(text(about, 11, primary ? Color.argb(210, 255, 255, 255) : Ui.SECONDARY));
+        if (themed) {
+            button.setPadding(dp(14), dp(10), dp(14), dp(10));
+            button.setMinimumHeight(dp(Look.TOUCH));
+            button.setBackground(Look.touch(activity, primary ? Look.CRIMSON : Look.PANEL_HI,
+                    primary ? Look.GOLD : Look.BORDER));
+            Look.focusable(button, click);
+            button.addView(Look.bold(activity, label, 15, danger ? Look.ERROR : Look.WASHI));
+            button.addView(Look.text(activity, about, 12, primary ? Look.GOLD_LIGHT : Look.MUTED));
+        } else {
+            button.setPadding(dp(10), dp(6), dp(10), dp(6));
+            button.setBackground(Ui.touchBox(activity, primary ? Ui.BUTTON_ON : Ui.BUTTON, 0, 0));
+            button.addView(text(label, 13, danger ? WARNING_TEXT : Ui.TEXT));
+            button.addView(text(about, 11, primary ? Color.argb(210, 255, 255, 255) : Ui.SECONDARY));
+        }
         actions.addView(button, bar == null ? actions.getChildCount() : actions.indexOfChild(bar),
-                matchWidth(dp(4)));
+                matchWidth(dp(themed ? 8 : 4)));
         return this;
     }
 
@@ -262,8 +337,20 @@ final class Sheet {
 
     // --- pieces --------------------------------------------------------------------------------
 
-    /** The row of short buttons at the bottom right, under a separator; the newest goes on the left. */
+    /**
+     * The row of short buttons at the bottom right, under a separator; the newest goes on the left. In
+     * the launcher's look each is a full-width button under the one before it.
+     */
     private void addToBar(View button) {
+        if (themed) {
+            if (bar == null) {
+                bar = new LinearLayout(activity);
+                bar.setOrientation(LinearLayout.VERTICAL);
+                actions.addView(bar, matchWidth(dp(8)));
+            }
+            bar.addView(button, matchWidth(bar.getChildCount() == 0 ? 0 : dp(8)));
+            return;
+        }
         if (bar == null) {
             actions.addView(Ui.line(activity));
             bar = new LinearLayout(activity);
@@ -278,6 +365,12 @@ final class Sheet {
     }
 
     private TextView button(String label, boolean primary, boolean danger) {
+        if (themed) {
+            final TextView button = primary ? Look.primary(activity, label, null)
+                    : Look.outline(activity, label, danger ? Look.ERROR : Look.TEXT2, danger ? Look.ERROR_EDGE : Look.BORDER, null);
+            button.setMinHeight(dp(primary ? 52 : Look.TOUCH));
+            return button;
+        }
         final TextView button = text(label.toUpperCase(java.util.Locale.ROOT), 13, danger ? WARNING_TEXT : Ui.TEXT);
         button.setGravity(Gravity.CENTER);
         button.setSingleLine(true);

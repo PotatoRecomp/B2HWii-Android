@@ -19,9 +19,12 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * The app's look, shared by the start screen, the in-game menu and every dialog: Dear ImGui's default
- * dark style (square corners, one pixel borders, blue frames and grabs), after the menu hikki
- * (datfooldive) made for DefJam-FFNY-Android. Every view is built in code.
+ * The app's look, shared by the in-game menu and every dialog: Dear ImGui's default dark style (square
+ * corners, one pixel borders, blue frames and grabs), after the menu hikki (datfooldive) made for
+ * DefJam-FFNY-Android. Every view is built in code.
+ *
+ * The same pieces shown on the start screen (LauncherActivity: the file browser, Share Log, Reset and
+ * Clear, ...) take the launcher's colours and fonts instead (tone, Look), so its dialogs match it.
  */
 final class Ui {
     private Ui() {}
@@ -64,26 +67,54 @@ final class Ui {
         return Math.round(value * context.getResources().getDisplayMetrics().density);
     }
 
+    /** Shown on the start screen, which has its own look (Look). */
+    static boolean launcher(Context context) {
+        return context instanceof LauncherActivity;
+    }
+
+    /** An ImGui colour as the start screen's palette has it there; unchanged anywhere else. */
+    static int tone(Context context, int color) {
+        if (!launcher(context)) return color;
+        switch (color) {
+            case WINDOW: case BG: return Look.PANEL;
+            case TITLE: case FRAME: case BUTTON: return Look.PANEL_HI;
+            case BUTTON_ON: return Look.CRIMSON;
+            case GRAB: return Look.GOLD;
+            case GRAB_ON: return Look.GOLD_LIGHT;
+            case SELECTED: return 0x40D4A84B;
+            case BORDER: return Look.BORDER;
+            case TEXT: return Look.WASHI;
+            case SECONDARY: return Look.TEXT2;
+            case MUTED: return Look.MUTED;
+            case WARNING: case DANGER_TEXT: return Look.ERROR;
+            case SUCCESS: return Look.OK;
+            case PENDING: return Look.GOLD_LIGHT;
+            case PENDING_BG: return 0x24D4A84B;
+            default: return color;
+        }
+    }
+
     /** A filled square box with a one pixel border (none when `border` is 0). `radiusDp` is not used: ImGui's corners are square. */
     static GradientDrawable box(Context context, int fill, int border, float radiusDp) {
         final GradientDrawable shape = new GradientDrawable();
-        shape.setColor(fill);
-        if (border != 0) shape.setStroke(1, border);
+        shape.setColor(tone(context, fill));
+        if (border != 0) shape.setStroke(1, tone(context, border));
         return shape;
     }
 
     /** `box`, lighter while pressed. */
     static Drawable touchBox(Context context, int fill, int border, float radiusDp) {
-        return new RippleDrawable(ColorStateList.valueOf(Color.argb(60, 66, 150, 250)),
-                box(context, fill, border, 0), box(context, Color.WHITE, 0, 0));
+        return new RippleDrawable(ColorStateList.valueOf(launcher(context) ? Color.argb(56, 242, 212, 136)
+                : Color.argb(60, 66, 150, 250)), box(context, fill, border, 0), box(context, Color.WHITE, 0, 0));
     }
 
     static TextView text(Context context, String value, float sp, int color) {
         final TextView view = new TextView(context);
         view.setText(value);
         view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        view.setTextColor(color);
+        view.setTextColor(tone(context, color));
         view.setIncludeFontPadding(true);
+        if (launcher(context)) view.setTypeface(Look.body(context));
         return view;
     }
 
@@ -116,6 +147,7 @@ final class Ui {
 
     /** An ImGui checkbox: a square frame with a tick when on. */
     static View toggle(Context context, boolean on) {
+        if (launcher(context)) return Look.tick(context, on);
         final TextView box = text(context, on ? "✓" : "", 15, GRAB_ON);
         box.setGravity(Gravity.CENTER);
         box.setIncludeFontPadding(false);
@@ -132,7 +164,7 @@ final class Ui {
         row.setPadding(dp(context, 12), dp(context, 6), dp(context, 12), dp(context, 6));
         row.setMinimumHeight(dp(context, 30));
         row.setBackground(touchBox(context, style == PRIMARY ? BUTTON_ON : BUTTON, 0, 0));
-        final int color = style == DANGER ? DANGER_TEXT : TEXT;
+        final int color = tone(context, style == DANGER ? DANGER_TEXT : TEXT);
         if (iconRes != 0) row.addView(icon(context, iconRes, color, 15));
         final TextView name = text(context, label, 13, color);
         name.setSingleLine(true);
@@ -150,7 +182,7 @@ final class Ui {
     /** ImGui's separator: one pixel of the border colour across. */
     static View line(Context context) {
         final View rule = new View(context);
-        rule.setBackgroundColor(BORDER);
+        rule.setBackgroundColor(tone(context, BORDER));
         final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1);
         params.setMargins(0, dp(context, 4), 0, dp(context, 4));
         rule.setLayoutParams(params);
@@ -161,9 +193,14 @@ final class Ui {
     static LinearLayout titleBar(Context context, String title, String right) {
         final LinearLayout bar = new LinearLayout(context);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(TITLE);
+        bar.setBackgroundColor(tone(context, TITLE));
         bar.setPadding(dp(context, 8), dp(context, 4), dp(context, 8), dp(context, 4));
         final TextView name = text(context, title, 14, TEXT);
+        if (launcher(context)) {
+            name.setTypeface(Look.heading(context));
+            name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            bar.setPadding(dp(context, 12), dp(context, 8), dp(context, 12), dp(context, 8));
+        }
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         bar.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));

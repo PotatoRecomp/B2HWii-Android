@@ -7,6 +7,7 @@
 #include "cheats.h"
 #include "topcam.h"
 #include "cockpit.h"
+#include "skinning.h"
 
 #include <array>
 #include <atomic>
@@ -98,6 +99,15 @@ inline void ApplyRuntimeCallOptions(uint32_t target, CpuContext* ctx) {
     }
     if (target == 0x800A0C58u) {
         BasaraCockpit_BeforeEffectView(ctx);
+    }
+    // Native skinning (hle/basara_skinning.cpp): the two paired-single skinning loops, the hottest translated game
+    // code in the testers' PGO profile, do all but their last vertex or two natively and leave the rest to the
+    // translated loop (r3, r5 moved on, r6 down). Positions from 80291AE8 and 80358D34, normals from 80358D84.
+    if (target == 0x801657C4u) {
+        BasaraSkinning_BeforePositions(ctx);
+    }
+    if (target == 0x8016574Cu) {
+        BasaraSkinning_BeforeNormals(ctx);
     }
 #endif
 }

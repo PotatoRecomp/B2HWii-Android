@@ -65,6 +65,16 @@ public final class LauncherActivity extends Activity {
     /** Replace the save with EXTRA_FILE (a backup), or undo the last import when there is none. */
     static final String ACTION_IMPORT_SAVE = "importSave";
     static final String EXTRA_FILE = "file";
+    /**
+     * "1" when RecompLauncher (recomplauncher.com, an app that installs and updates each port's APK from its
+     * releases) opened the app with its Play: it installs every new release itself, so no update check runs, at
+     * start or by hand. The game passes it back on each trip here. As Utage 1.0.8.1 does.
+     */
+    static final String EXTRA_RECOMPLAUNCHER = "RECOMPLAUNCHER";
+
+    static boolean fromRecompLauncher(Intent intent) {
+        return intent != null && "1".equals(intent.getStringExtra(EXTRA_RECOMPLAUNCHER));
+    }
 
     static final String PROJECT_URL = "https://github.com/PotatoRecomp/B2HWii-Android";
     /** How long the start waits for the update check before opening the game anyway (no network). */
@@ -165,12 +175,14 @@ public final class LauncherActivity extends Activity {
         firstRunStep = AppFiles.hasFileAccess(this) ? 2 : 1;
 
         if (savedInstanceState != null) {
+            byRecompLauncher = savedInstanceState.getBoolean(STATE_RECOMPLAUNCHER, false);
             // Android 11 ends this process when "Allow from this source" changes.
             waitingUpdate = Updater.Release.from(savedInstanceState.getBundle(STATE_WAITING_UPDATE));
             waitingFileAccess = savedInstanceState.getBoolean(STATE_WAITING_FILE_ACCESS, false);
             waitingPlayAccess = savedInstanceState.getBoolean(STATE_WAITING_PLAY_ACCESS, false);
             firstRunStep = savedInstanceState.getInt(STATE_FIRST_RUN_STEP, firstRunStep);
         }
+        if (fromRecompLauncher(start)) byRecompLauncher = true;
         if (passing) showTransit();
         else if (!settings.firstRunDone()) showFirstRun(firstRunStep);
         else showHome();
@@ -181,8 +193,13 @@ public final class LauncherActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (fromRecompLauncher(intent)) byRecompLauncher = true;
         handleIntent(intent);
     }
+
+    /** Opened by RecompLauncher (EXTRA_RECOMPLAUNCHER): no update check. */
+    private boolean byRecompLauncher;
+    private static final String STATE_RECOMPLAUNCHER = "recomplauncher";
 
     /** What the game asked for (restart, new game file, update check). False: an ordinary start. */
     private boolean handleIntent(Intent intent) {
@@ -347,7 +364,9 @@ public final class LauncherActivity extends Activity {
 
     private void openGame() {
         // A game waiting in the background comes back; otherwise a new one starts.
-        startActivity(new Intent(this, GameActivity.class).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+        final Intent game = new Intent(this, GameActivity.class).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+        if (byRecompLauncher) game.putExtra(EXTRA_RECOMPLAUNCHER, "1");  // the game hands it back on its trips here
+        startActivity(game);
         finish();
         overridePendingTransition(0, 0);
     }
@@ -991,6 +1010,7 @@ public final class LauncherActivity extends Activity {
         if (waitingUpdate != null) {
             outState.putBundle(STATE_WAITING_UPDATE, waitingUpdate.toBundle());
         }
+        outState.putBoolean(STATE_RECOMPLAUNCHER, byRecompLauncher);
         outState.putBoolean(STATE_WAITING_FILE_ACCESS, waitingFileAccess);
         outState.putBoolean(STATE_WAITING_PLAY_ACCESS, waitingPlayAccess);
         outState.putInt(STATE_FIRST_RUN_STEP, firstRunStep);
@@ -1255,6 +1275,17 @@ public final class LauncherActivity extends Activity {
     private void checkForUpdates(boolean automatic) {
         if (BuildConfig.BETA) {
             checkBeta(automatic);  // the lock is checked even while updates are sent by hand
+            return;
+        }
+        // Opened by RecompLauncher: it installs every new release itself, so nothing is looked for here.
+        if (byRecompLauncher) {
+            if (!automatic) {
+                message(Tr.t("Updated by RecompLauncher"),
+                        Tr.t("RecompLauncher installs each new version of the app itself. Update it there; "
+                                + "your settings and saves stay."), this::finishCheck);
+            } else {
+                finishCheck();
+            }
             return;
         }
         if (!BuildConfig.ONLINE_UPDATES) {

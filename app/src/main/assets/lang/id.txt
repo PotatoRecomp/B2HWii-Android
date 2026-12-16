@@ -1329,3 +1329,5 @@ The patch's %s doesn't fit the disc's. Install the patch again.	File %s dari pat
 %s holds several %s: the mod must name it by its index.	%s punya beberapa %s: mod harus menyebutnya dengan nomor urutnya.
 Your game's %s is damaged.	File %s di game-mu rusak.
 The mods make %s larger than 4 GB.	Mod membuat %s lebih besar dari 4 GB.
+Updated by RecompLauncher	Diupdate lewat RecompLauncher
+RecompLauncher installs each new version of the app itself. Update it there; your settings and saves stay.	RecompLauncher memasang sendiri setiap versi baru aplikasi ini. Update lewat RecompLauncher; setelan dan save tetap aman.

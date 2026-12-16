@@ -858,8 +858,8 @@ bool HandleWriteWatch(void* exceptionPointers) noexcept {
 #endif
 }
 
-void NoteHostAccess(uint32_t guestAddress, uint64_t length, const void* caller) noexcept {
 #if defined(_WIN32)
+void NoteHostAccess(uint32_t guestAddress, uint64_t length, const void* caller) noexcept {
     if (g_watchEnd == 0 || guestAddress >= g_watchEnd ||
         static_cast<uint64_t>(guestAddress) + length <= g_watchStart) {
         return;
@@ -872,12 +872,8 @@ void NoteHostAccess(uint32_t guestAddress, uint64_t length, const void* caller) 
     if (auto* cpu = TryGetCpuContext()) std::cerr << " lr=0x" << cpu->lr;
     std::cerr << " caller=exe+0x" << (reinterpret_cast<uintptr_t>(caller) - exe) << " tid=" << std::dec
               << GetCurrentThreadId() << std::nouppercase << std::endl;
-#else
-    (void)guestAddress;
-    (void)length;
-    (void)caller;
-#endif
 }
+#endif  // _WIN32 (elsewhere the header's inline no-op)
 
 bool HandleAccessViolation(void* faultAddress, bool isWrite) noexcept {
     if (!g_initialized || faultAddress == nullptr) return false;

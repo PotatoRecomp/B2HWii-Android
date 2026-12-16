@@ -132,6 +132,14 @@ bool HandleWriteWatch(void* exceptionPointers) noexcept;
 
 // Native code reaches guest memory through host pointers, which the write watch's page protection
 // cannot see; this logs a host pointer request overlapping the watched range with its caller.
+// The watch is Windows-only, so elsewhere this is an inline no-op the caller's arguments fold
+// away with: it was an empty out-of-line function there, still called from every
+// Memory::GetPointer and every MEM1 resolve of the AX mix (MixResolveRange), 2.1e9 calls in the
+// merged PGO profile of 2026-12-16 (about 3,200 a game frame, a call and its caller-saved spills each).
+#if defined(_WIN32)
 void NoteHostAccess(uint32_t guestAddress, uint64_t length, const void* caller) noexcept;
+#else
+inline void NoteHostAccess(uint32_t, uint64_t, const void*) noexcept {}
+#endif
 
 } // namespace GuestFlat

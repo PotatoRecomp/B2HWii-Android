@@ -2675,6 +2675,38 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
                static_cast<u32>(g_gxState.numTevStages), static_cast<u32>(g_gxState.blendMode));
     }
   }
+  // BASARA_LOG_ORTHO: every 2D draw in a row, 300 at a time every 8 seconds (40 times at most), in the order drawn
+  // with its texture's address: a whole screen's layers. The character select's lattice is in a full-frame
+  // background mapped to the edges while the portraits on it keep the squeeze (a Poco's pgo10b log, 2026-12-16), and
+  // the rule that fixes it needs the screen's every layer, not one line per kind.
+  if (log_ortho()) UNLIKELY {
+    static s64 s_dumpAt = 0;
+    static int s_dumpLeft = 0;
+    static int s_dumps = 0;
+    const s64 now = fill2d_now_nanos();
+    if (s_dumpLeft == 0 && s_dumps < 40 && now - s_dumpAt > 8'000'000'000) {
+      s_dumpAt = now;
+      s_dumpLeft = 300;
+      Log.info("Fill 2D dump {}: the next 300 2D draws", ++s_dumps);
+    }
+    if (s_dumpLeft > 0) {
+      --s_dumpLeft;
+      const void* texData = nullptr;
+      for (u32 i = 0; i < g_gxState.numTevStages && i < MaxTevStages && texData == nullptr; ++i) {
+        const auto& stage = g_gxState.tevStages[i];
+        if (stage.texMapId < GX_MAX_TEXMAP && tev_stage_combiner_uses_texture(stage)) {
+          if (const auto& tex = get_texture(stage.texMapId)) {
+            texData = tex.texObj.data;
+          }
+        }
+      }
+      Log.info("Fill 2D dump: {} {:.3f}..{:.3f} y {:.3f}..{:.3f} tex {}x{} @{} {}v {}tev b{} map x{:.3f}{:+.3f}{}",
+               map.on ? "map" : map.clip ? "cut" : movie ? "movie" : efbCopy ? "copy" : "mid", minX, maxX, minY, maxY,
+               texW, texH, texData, vtxCount, static_cast<u32>(g_gxState.numTevStages),
+               static_cast<u32>(g_gxState.blendMode), map.on ? map.scale : g_fill2DSqueeze, map.on ? map.offset : 0.0f,
+               g_gxState.vtxDesc[GX_VA_CLR0] != GX_NONE ? " colors" : "");
+    }
+  }
   // BASARA_LOG_ORTHO: small draws too, once per kind with the view they use, 192 kinds at most. Under Fill 2D an
   // enemy's gauge over its head kept the squeeze and sat toward the middle, off the enemy (a vivo's pgo8 video,
   // 2026-12-16): which draws follow the 3D and which are the HUD, and what tells them apart.

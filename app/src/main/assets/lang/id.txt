@@ -1524,3 +1524,5 @@ Verify Game File: what is wrong with it, and where	Verifikasi File Game: apa yan
 Checks that your game file is whole and undamaged. Runs on the start screen.	Mengecek apakah file game-mu utuh dan tidak rusak. Berjalan di layar awal.
 Verify the game file?	Verifikasi file game?
 The game closes without saving, and the start screen checks the game file (a few minutes).	Game ditutup tanpa menyimpan, lalu layar awal mengecek file game (beberapa menit).
+Verify Game File (start screen and Settings > System): checks an ISO, RVZ, WBFS, NKit or unpacked game block by block; a translated ISO counts as good, a damaged or cut-short one is named with the file and place.	Verifikasi File Game (layar awal dan Pengaturan > Sistem): memeriksa ISO, RVZ, WBFS, NKit atau game hasil ekstrak blok demi blok; ISO terjemahan dianggap bagus, yang rusak atau terpotong disebutkan file dan letaknya.
+A game file that fails to read while playing ends the game with a message naming the file, instead of freezing.	File game yang gagal dibaca saat bermain mengakhiri game dengan pesan yang menyebut filenya, bukan membeku.

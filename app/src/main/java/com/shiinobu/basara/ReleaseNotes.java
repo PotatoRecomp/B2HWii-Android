@@ -42,6 +42,7 @@ final class ReleaseNotes {
                     "Mods: install .b2hmod mods and texture packs from Textures and Mods; texture tools save the textures on screen, reload them and import .zip packs.",
                     "The Indonesian translation patch installs from the start screen (Translation Patch).",
                     "WBFS and NKit game files can be played directly.",
+                    "Verify Game File (start screen and Settings > System): checks an ISO, RVZ, WBFS, NKit or unpacked game block by block; a translated ISO counts as good, a damaged or cut-short one is named with the file and place.",
                     "Many more gamepads work: Xbox, PlayStation, Switch Pro, 8BitDo, clip-on pads, pads in keyboard mode and phone game-mode pads; each pad gets its own player, and keeps it when it reconnects.",
                     "Controller Test, Button Labels (Xbox / PlayStation / Nintendo), Game Rumble and Gamepad Plays Player 2 in Settings > Controls.",
                     "Tournament played alone with a tag team: a Swap button (and R1 + R2 on a gamepad) changes to your other hero.",
@@ -56,6 +57,7 @@ final class ReleaseNotes {
                     "Less GPU work on every phone: fewer full-screen passes, FSR drawn by the presentation pass, unused depth not stored; a shader cache comes with the app.",
                     "The touch controls' menu button stays visible and works at 0% opacity.",
                     "Reset and Clear no longer removes the translation patch, mods and Gecko codes.",
+                    "A game file that fails to read while playing ends the game with a message naming the file, instead of freezing.",
                 },
                 new String[] {
                     "Save states load best in the same scene they were made in, and are off in LAN games.",

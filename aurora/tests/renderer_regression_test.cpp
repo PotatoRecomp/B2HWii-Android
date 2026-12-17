@@ -1,8 +1,16 @@
 #include "gx_test_common.hpp"
 #include "gfx/staging_map.hpp"
 #include "gx/pipeline.hpp"
+#include "dolphin/gx/GXAurora.h"
 
+#include <bit>
+#include <cstdlib>
+#include <cmath>
 #include <thread>
+
+extern "C" void AuroraSetGxStatTiming(bool enabled);
+extern "C" void AuroraTakeGxStats(uint64_t* processNanos, uint64_t* lockNanos, uint64_t* draws);
+extern "C" uint64_t AuroraGxDrawsTotal();
 
 using aurora::gx::g_gxState;
 
@@ -11,6 +19,45 @@ std::vector<u8> draw(GXPrimitive primitive, u16 count, GXVtxFmt format = GX_VTXF
   std::vector<u8> bytes{static_cast<u8>(primitive | format), static_cast<u8>(count >> 8),
                         static_cast<u8>(count)};
   bytes.resize(3 + count);
+  return bytes;
+}
+
+std::vector<u8> draw_sized(GXPrimitive primitive, u16 count, u32 vtxSize) {
+  std::vector<u8> bytes{static_cast<u8>(primitive | GX_VTXFMT0), static_cast<u8>(count >> 8), static_cast<u8>(count)};
+  bytes.resize(3 + count * vtxSize);
+  return bytes;
+}
+
+void put_be(std::vector<u8>& out, u64 value, int bytes) {
+  for (int i = bytes - 1; i >= 0; --i) out.push_back(static_cast<u8>(value >> (i * 8)));
+}
+
+// XF memory write of `words` at `addr` (GX_LOAD_XF_REG), as GXLoadPosMtxImm and the light loads send it.
+std::vector<u8> xf_load(u16 addr, const std::vector<f32>& words) {
+  std::vector<u8> bytes{GX_LOAD_XF_REG};
+  put_be(bytes, (static_cast<u32>(words.size() - 1) << 16) | addr, 4);
+  for (const f32 word : words) put_be(bytes, std::bit_cast<u32>(word), 4);
+  return bytes;
+}
+
+std::vector<u8> tlut_load(u8 idx, const void* data, u32 format, u16 entries, u32 objId, u32 version) {
+  std::vector<u8> bytes{GX_LOAD_AURORA};
+  put_be(bytes, GX_LOAD_AURORA_TLUT, 2);
+  bytes.push_back(idx);
+  put_be(bytes, reinterpret_cast<uintptr_t>(data), 8);
+  put_be(bytes, format, 4);
+  put_be(bytes, entries, 2);
+  put_be(bytes, objId, 4);
+  put_be(bytes, version, 4);
+  return bytes;
+}
+
+std::vector<u8> array_base(GXAttr attr, const void* data, u32 size, bool le = false) {
+  std::vector<u8> bytes{GX_LOAD_AURORA};
+  put_be(bytes, GX_LOAD_AURORA_ARRAYBASE + (attr - GX_VA_POS), 2);
+  put_be(bytes, reinterpret_cast<uintptr_t>(data), 8);
+  put_be(bytes, size, 4);
+  bytes.push_back(le ? 1 : 0);
   return bytes;
 }
 }
@@ -56,9 +103,240 @@ TEST_F(GXFifoTest, VertexCacheInvalidationBreaksDrawMerging) {
   aurora::gfx::testing::use_draw_command_tracking(true);
   decode_fifo(draw(GX_TRIANGLES, 3));
   decode_fifo({GX_CMD_INVL_VC});
-  EXPECT_TRUE(g_gxState.stateDirty);
+  // Dirty for draws that read arrays on the GPU (BASARA_GX_DECODED_MERGE moves it to arraysDirty).
+  EXPECT_TRUE(g_gxState.stateDirty || g_gxState.arraysDirty);
   decode_fifo(draw(GX_TRIANGLES, 3));
   EXPECT_EQ(aurora::gfx::g_mergedDrawCallCount, 0u);
+}
+
+// BASARA_GX_XF_SAME_CLEAN: a matrix load of the bits already held leaves the next draw free to merge; a new value,
+// even one equal as a float (-0.0 against 0.0), keeps it apart.
+TEST_F(GXFifoTest, XfLoadOfHeldMatrixKeepsNextDrawMerged) {
+  g_gxState.lastVtxFmt = GX_VTXFMT0;
+  g_gxState.lastVtxSize = 1;
+  aurora::gfx::testing::use_draw_command_tracking(true);
+  const std::vector<f32> mtx{1.f, 0.f, 0.f, 10.f, 0.f, 1.f, 0.f, -20.f, 0.f, 0.f, 1.f, 0.f};
+  decode_fifo(xf_load(0x0000, mtx));
+  decode_fifo(draw(GX_TRIANGLES, 3));
+  ASSERT_FALSE(g_gxState.stateDirty);
+
+  // Equivalence: the reload leaves every byte of the matrix state, which the uniform block is built from, as it was.
+  const auto heldMatrices = g_gxState.pnMtx;
+  decode_fifo(xf_load(0x0000, mtx));
+  EXPECT_FALSE(g_gxState.stateDirty);
+  EXPECT_EQ(std::memcmp(&heldMatrices, &g_gxState.pnMtx, sizeof(heldMatrices)), 0);
+  decode_fifo(draw(GX_TRIANGLES, 3));
+  EXPECT_EQ(aurora::gfx::g_mergedDrawCallCount, 1u);
+
+  auto moved = mtx;
+  moved[3] = 11.f;
+  decode_fifo(xf_load(0x0000, moved));
+  EXPECT_TRUE(g_gxState.stateDirty);
+  EXPECT_EQ(g_gxState.pnMtx[0].pos.m0.m[3], 11.f);
+  decode_fifo(draw(GX_TRIANGLES, 3));
+  EXPECT_EQ(aurora::gfx::g_mergedDrawCallCount, 1u);
+
+  auto negativeZero = moved;
+  negativeZero[1] = -0.f;
+  decode_fifo(xf_load(0x0000, negativeZero));
+  EXPECT_TRUE(g_gxState.stateDirty);
+  EXPECT_TRUE(std::signbit(g_gxState.pnMtx[0].pos.m0.m[1]));
+
+  // Normal matrices (nine words over three rows of four) follow the same rule.
+  const std::vector<f32> nrm{1.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 1.f};
+  decode_fifo(xf_load(0x0400, nrm));
+  decode_fifo(draw(GX_TRIANGLES, 3));
+  decode_fifo(xf_load(0x0400, nrm));
+  EXPECT_FALSE(g_gxState.stateDirty);
+  auto nrmMoved = nrm;
+  nrmMoved[8] = 0.5f;
+  decode_fifo(xf_load(0x0400, nrmMoved));
+  EXPECT_TRUE(g_gxState.stateDirty);
+  EXPECT_EQ(g_gxState.pnMtx[0].nrm.m2.m[2], 0.5f);
+}
+
+TEST_F(GXFifoTest, XfLoadOfHeldLightKeepsPreparedLights) {
+  g_gxState.lastVtxFmt = GX_VTXFMT0;
+  g_gxState.lastVtxSize = 1;
+  const std::vector<f32> light{0.f,   0.f,  0.f,   std::bit_cast<f32>(0xFF8040FFu), 1.f, 0.f, 0.f, 1.f,
+                               0.f,   0.f,  100.f, 50.f,                           -25.f, 0.f, 0.f, -1.f};
+  decode_fifo(xf_load(0x0600, light));
+  EXPECT_TRUE(g_gxState.preparedLightsDirty);
+  decode_fifo(draw(GX_TRIANGLES, 3));
+  g_gxState.preparedLightsDirty = false;
+
+  decode_fifo(xf_load(0x0600, light));
+  EXPECT_FALSE(g_gxState.preparedLightsDirty);
+  EXPECT_FALSE(g_gxState.stateDirty);
+
+  auto moved = light;
+  moved[10] = 101.f;
+  decode_fifo(xf_load(0x0600, moved));
+  EXPECT_TRUE(g_gxState.preparedLightsDirty);
+  EXPECT_TRUE(g_gxState.stateDirty);
+  EXPECT_EQ(g_gxState.lights[0].pos[0], 101.f);
+}
+
+// BASARA_GX_TLUT_SAME_CLEAN: reloading the palette a slot holds changes nothing; a new version does.
+TEST_F(GXFifoTest, PaletteReloadOfHeldPaletteKeepsNextDrawMerged) {
+  g_gxState.lastVtxFmt = GX_VTXFMT0;
+  g_gxState.lastVtxSize = 1;
+  aurora::gfx::testing::use_draw_command_tracking(true);
+  alignas(32) static u16 palette[256]{};
+  decode_fifo(tlut_load(1, palette, GX_TL_RGB5A3, 256, 7, 1));
+  EXPECT_TRUE(g_gxState.stateDirty);
+  decode_fifo(draw(GX_TRIANGLES, 3));
+
+  const auto heldSlot = g_gxState.loadedTluts[1];
+  decode_fifo(tlut_load(1, palette, GX_TL_RGB5A3, 256, 7, 1));
+  EXPECT_FALSE(g_gxState.stateDirty);
+  EXPECT_EQ(std::memcmp(&heldSlot, &g_gxState.loadedTluts[1], sizeof(heldSlot)), 0);
+  decode_fifo(draw(GX_TRIANGLES, 3));
+  EXPECT_EQ(aurora::gfx::g_mergedDrawCallCount, 1u);
+
+  decode_fifo(tlut_load(1, palette, GX_TL_RGB5A3, 256, 7, 2));
+  EXPECT_TRUE(g_gxState.stateDirty);
+  EXPECT_EQ(g_gxState.loadedTluts[1].tlutDataVersion, 2u);
+  decode_fifo(draw(GX_TRIANGLES, 3));
+  EXPECT_EQ(aurora::gfx::g_mergedDrawCallCount, 1u);
+
+  // A slot an eviction marked no-cache is a change even with the same palette (the load clears the mark).
+  g_gxState.loadedTluts[1].set_no_cache(true);
+  decode_fifo(tlut_load(1, palette, GX_TL_RGB5A3, 256, 7, 2));
+  EXPECT_TRUE(g_gxState.stateDirty);
+  EXPECT_FALSE(g_gxState.loadedTluts[1].no_cache());
+}
+
+// A rebind keeps a vertex-pulling draw apart and drops the upload of a shorter span at the same base unless
+// BASARA_GX_ARRAY_SHRINK_KEEP=1 (off by default).
+TEST_F(GXFifoTest, ArrayRebindKeepsVertexPullingDrawsApart) {
+  g_gxState.lastVtxFmt = GX_VTXFMT0;
+  g_gxState.lastVtxSize = 1;
+  aurora::gfx::testing::use_draw_command_tracking(true);
+  alignas(32) static u8 positions[256]{};
+  decode_fifo(draw(GX_TRIANGLES, 3));
+  ASSERT_FALSE(g_gxState.stateDirty);
+
+  auto& array = g_gxState.arrays[GX_VA_POS];
+  array.data = positions;
+  array.size = 192;
+  array.le = false;
+  array.cachedRange = {64, 192};
+  array.cachedBytes = 192;
+  decode_fifo(array_base(GX_VA_POS, positions, 96));
+  EXPECT_EQ(array.size, 96u);
+  EXPECT_EQ(array.cachedRange.size, 0u);
+  EXPECT_TRUE(g_gxState.stateDirty || g_gxState.arraysDirty);
+  decode_fifo(draw(GX_TRIANGLES, 3));
+  EXPECT_EQ(aurora::gfx::g_mergedDrawCallCount, 0u);
+  EXPECT_FALSE(g_gxState.arraysDirty);
+
+  // The same base, size and order again is no rebind at all.
+  decode_fifo(array_base(GX_VA_POS, positions, 96));
+  EXPECT_FALSE(g_gxState.stateDirty || g_gxState.arraysDirty);
+  // A new byte order changes the pipeline.
+  decode_fifo(array_base(GX_VA_POS, positions, 96, true));
+  EXPECT_TRUE(g_gxState.stateDirty);
+}
+
+// BASARA_GX_DECODED_MERGE: draws decoded on the CPU read their arrays when they are decoded, so a rebind or a vertex
+// cache invalidation between two of them leaves them free to merge.
+TEST_F(GXFifoTest, DecodedDrawsMergeAcrossArrayRebinds) {
+  aurora::gfx::testing::use_vertex_input_pipelines(true);
+  g_gxState.lastVtxFmt = GX_VTXFMT0;
+  g_gxState.lastVtxSize = 12;
+  aurora::gfx::testing::use_draw_command_tracking(true);
+  alignas(32) static u8 normals[64]{};
+  decode_fifo(draw_sized(GX_TRIANGLES, 3, 12));
+  ASSERT_FALSE(g_gxState.stateDirty);
+
+  decode_fifo(array_base(GX_VA_NRM, normals, 64, g_gxState.arrays[GX_VA_NRM].le));  // a new base, same order
+  EXPECT_FALSE(g_gxState.stateDirty);
+  EXPECT_TRUE(g_gxState.arraysDirty);
+  decode_fifo(draw_sized(GX_TRIANGLES, 3, 12));
+  EXPECT_EQ(aurora::gfx::g_mergedDrawCallCount, 1u);
+
+  decode_fifo({GX_CMD_INVL_VC});
+  decode_fifo(draw_sized(GX_TRIANGLES, 3, 12));
+  EXPECT_EQ(aurora::gfx::g_mergedDrawCallCount, 2u);
+  EXPECT_EQ(aurora::gfx::get_last_draw_command<aurora::gx::DrawData>()->vtxCount, 9u);
+}
+
+// BASARA_GX_ARRAY_SHRINK_KEEP=1 (off by default, so this runs only when the variable is set): a shorter span at the
+// same base keeps an upload whose range nothing wrote since; a write, a longer span or an untracked range drops it.
+TEST_F(GXFifoTest, ArrayShrinkKeepNeedsAnUnwrittenUpload) {
+  const char* keep = std::getenv("BASARA_GX_ARRAY_SHRINK_KEEP");
+  if (keep == nullptr || keep[0] != '1') {
+    GTEST_SKIP() << "run with BASARA_GX_ARRAY_SHRINK_KEEP=1";
+  }
+  static u64 s_generation = 5;
+  aurora::g_guestWriteGenerationHook = [](const void*, size_t) -> uint64_t { return s_generation; };
+  alignas(32) static u8 positions[256]{};
+  auto& array = g_gxState.arrays[GX_VA_POS];
+  const auto cache = [&] {
+    array.data = positions;
+    array.size = 192;
+    array.le = false;
+    array.cachedRange = {64, 192};
+    array.cachedBytes = 192;
+    array.cachedGeneration = s_generation;
+    g_gxState.stateDirty = false;
+    g_gxState.arraysDirty = false;
+  };
+  cache();
+  decode_fifo(array_base(GX_VA_POS, positions, 96));
+  EXPECT_EQ(array.size, 96u);
+  EXPECT_EQ(array.cachedRange.size, 192u);
+  EXPECT_FALSE(g_gxState.stateDirty || g_gxState.arraysDirty);
+
+  // Back up to the span the upload holds: still kept.
+  decode_fifo(array_base(GX_VA_POS, positions, 192));
+  EXPECT_EQ(array.cachedRange.size, 192u);
+  EXPECT_FALSE(g_gxState.stateDirty || g_gxState.arraysDirty);
+
+  // Longer than the upload.
+  decode_fifo(array_base(GX_VA_POS, positions, 200));
+  EXPECT_EQ(array.cachedRange.size, 0u);
+  EXPECT_TRUE(g_gxState.stateDirty || g_gxState.arraysDirty);
+
+  // Written since the upload.
+  cache();
+  ++s_generation;
+  decode_fifo(array_base(GX_VA_POS, positions, 96));
+  EXPECT_EQ(array.cachedRange.size, 0u);
+  EXPECT_TRUE(g_gxState.stateDirty || g_gxState.arraysDirty);
+
+  // Untracked (no hooks, or a host copy).
+  cache();
+  aurora::g_guestWriteGenerationHook = nullptr;
+  decode_fifo(array_base(GX_VA_POS, positions, 96));
+  EXPECT_EQ(array.cachedRange.size, 0u);
+  EXPECT_TRUE(g_gxState.stateDirty || g_gxState.arraysDirty);
+}
+
+// BASARA_GX_STAT_BATCH: draws counted per call add up to the same totals, and AuroraTakeGxStats hands out each
+// draw once.
+TEST_F(GXFifoTest, GxStatsCountEachDrawOnce) {
+  g_gxState.lastVtxFmt = GX_VTXFMT0;
+  g_gxState.lastVtxSize = 1;
+  AuroraSetGxStatTiming(true);
+  uint64_t processNanos = 0, lockNanos = 0, draws = 0;
+  AuroraTakeGxStats(&processNanos, &lockNanos, &draws);
+  const uint64_t before = AuroraGxDrawsTotal();
+  std::vector<u8> three;
+  for (int i = 0; i < 3; ++i) {
+    const auto one = draw(GX_TRIANGLES, 3);
+    three.insert(three.end(), one.begin(), one.end());
+  }
+  decode_fifo(three);
+  decode_fifo(draw(GX_TRIANGLES, 3));
+  EXPECT_EQ(AuroraGxDrawsTotal() - before, 4u);
+  AuroraTakeGxStats(&processNanos, &lockNanos, &draws);
+  EXPECT_EQ(draws, 4u);
+  AuroraTakeGxStats(&processNanos, &lockNanos, &draws);
+  EXPECT_EQ(draws, 0u);
+  EXPECT_EQ(processNanos, 0u);
+  AuroraSetGxStatTiming(false);
 }
 
 TEST_F(GXFifoTest, EqualStrideVertexFormatChangeBreaksDrawMerging) {

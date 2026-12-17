@@ -100,7 +100,7 @@ std::vector<TextureUpload> g_textureUploads;
 } // namespace aurora::gfx
 
 namespace aurora::gfx::efb_ram {
-void schedule(void*, uint32_t, uint32_t, GXTexFmt, TextureHandle) noexcept {}
+void schedule(void*, uint32_t, uint32_t, GXTexFmt, TextureHandle, uint32_t) noexcept {}
 } // namespace aurora::gfx::efb_ram
 
 // --- get_texture ---
@@ -551,6 +551,31 @@ void wgpuTextureAddRef(WGPUTexture) {}
 void wgpuTextureViewAddRef(WGPUTextureView) {}
 void wgpuInstanceAddRef(WGPUInstance) {}
 }
+
+// Renderer symbols the command processor and the GX API gained since these stubs were written (B2H fork).
+namespace aurora {
+std::atomic<AuroraFrameWorkerWaitCallback> g_frameWorkerWaitCallback{nullptr};
+} // namespace aurora
+namespace aurora::window {
+void set_force_aspect_16_9(bool) {}
+} // namespace aurora::window
+namespace aurora::webgpu {
+wgpu::BackendType g_backendType = wgpu::BackendType::Null;
+} // namespace aurora::webgpu
+namespace aurora::vi {
+Vec2<uint32_t> visible_fb_size() noexcept { return s_logicalFbSize; }
+} // namespace aurora::vi
+namespace aurora::gx {
+void prepare_display_copy_texture(uint32_t, uint32_t) noexcept {}
+std::vector<PatchTarget> find_patch_targets(const void*) { return {}; }
+void clear_copy_texture_cache() noexcept {
+  g_gxState.copyTextures.clear();
+  g_gxState.copyTextureCache.clear();
+}
+} // namespace aurora::gx
+namespace aurora::gfx {
+bool add_resolve_patch(const TextureHandle&, TextureHandle, uint32_t, uint32_t, uint32_t, uint32_t) { return false; }
+} // namespace aurora::gfx
 
 void aurora::gfx::push_debug_group(std::string) {}
 void aurora_push_debug_group(const char*) {}

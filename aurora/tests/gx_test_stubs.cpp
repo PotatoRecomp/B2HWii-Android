@@ -33,6 +33,7 @@ std::vector<uint16_t> s_lastPushedIndices;
 std::optional<aurora::gx::DrawData> s_lastGxDraw;
 bool s_trackDrawCommands = false;
 bool s_useRealVertexFormatHelpers = false;
+bool s_vertexInputPipelines = false;
 std::deque<std::vector<uint8_t>> s_uniformAllocations;
 } // namespace
 
@@ -100,7 +101,7 @@ std::vector<TextureUpload> g_textureUploads;
 } // namespace aurora::gfx
 
 namespace aurora::gfx::efb_ram {
-void schedule(void*, uint32_t, uint32_t, GXTexFmt, TextureHandle) noexcept {}
+void schedule(void*, uint32_t, uint32_t, GXTexFmt, TextureHandle, uint32_t) noexcept {}
 } // namespace aurora::gfx::efb_ram
 
 // --- get_texture ---
@@ -188,7 +189,12 @@ void set_render_scissor(const gfx::ClipRect& scissor) noexcept { g_gxState.rende
 // --- Shader/pipeline stubs ---
 namespace aurora::gx {
 void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXVtxFmt fmt) noexcept {
-  // No-op for tests
+  // No-op for tests, but for use_vertex_input_pipelines: a direct F32 XYZ position decoded on the CPU.
+  if (s_vertexInputPipelines) {
+    config.shaderConfig.attrs[GX_VA_POS] = AttrConfig{.attrType = GX_DIRECT, .cnt = 3, .compType = GX_F32};
+    config.shaderConfig.vtxStride = 12;
+    config.shaderConfig.vtxInput = 1;
+  }
 }
 GXBindGroups build_bind_groups(const ShaderInfo& info) noexcept { return {}; }
 void resolve_sampled_textures(const ShaderInfo& info) noexcept {}
@@ -323,6 +329,7 @@ void reset_vertex_push_record() noexcept {
   s_lastPushedIndices.clear();
   s_lastGxDraw.reset();
   s_trackDrawCommands = false;
+  s_vertexInputPipelines = false;
   g_mergedDrawCallCount = 0;
 }
 const std::vector<uint8_t>& last_pushed_vertices() noexcept {
@@ -345,6 +352,9 @@ void use_draw_command_tracking(bool enabled) noexcept {
 }
 void use_real_vertex_format_helpers(bool enabled) noexcept {
   s_useRealVertexFormatHelpers = enabled;
+}
+void use_vertex_input_pipelines(bool enabled) noexcept {
+  s_vertexInputPipelines = enabled;
 }
 } // namespace aurora::gfx::testing
 
@@ -437,7 +447,7 @@ void resolve_pass(TextureHandle texture, ClipRect rect, bool clearColor, bool cl
                   Vec4<float> clearColorValue, float clearDepthValue, GXTexFmt resolveFormat,
                   const Vec4<float>* sourceRectPixels, bool halfScale,
                   const std::array<u32, 3>* copyFilterCoefficients, bool forceOpaqueAlpha,
-                  float copyFilterRowStride, bool clampTop, bool clampBottom, bool persistentCopy) {
+                  float copyFilterRowStride, bool clampTop, bool clampBottom, bool persistentCopy, bool) {
   testing::ResolvePassRecord record;
   record.texture = std::move(texture);
   record.rect = rect;
@@ -553,6 +563,41 @@ void wgpuTextureAddRef(WGPUTexture) {}
 void wgpuTextureViewAddRef(WGPUTextureView) {}
 void wgpuInstanceAddRef(WGPUInstance) {}
 }
+
+// Renderer symbols the command processor and the GX API gained since these stubs were written (B2H fork).
+namespace aurora {
+std::atomic<AuroraFrameWorkerWaitCallback> g_frameWorkerWaitCallback{nullptr};
+} // namespace aurora
+namespace aurora::window {
+void set_force_aspect_16_9(bool) {}
+} // namespace aurora::window
+namespace aurora::webgpu {
+wgpu::BackendType g_backendType = wgpu::BackendType::Null;
+} // namespace aurora::webgpu
+namespace aurora::vi {
+Vec2<uint32_t> visible_fb_size() noexcept { return s_logicalFbSize; }
+} // namespace aurora::vi
+namespace aurora::gx {
+void prepare_display_copy_texture(uint32_t, uint32_t) noexcept {}
+std::vector<PatchTarget> find_patch_targets(const void*) { return {}; }
+void clear_copy_texture_cache() noexcept {
+  g_gxState.copyTextures.clear();
+  g_gxState.copyTextureCache.clear();
+}
+} // namespace aurora::gx
+namespace aurora::gfx {
+uint64_t staging_epoch() noexcept { return 0; }
+// Decoded (vertex-input) draws: the decoded bytes land here, at consecutive offsets like a staging buffer.
+uint8_t* map_verts_strided(size_t length, size_t stride, Range& range) {
+  static std::vector<uint8_t> s_decoded;
+  static uint32_t s_offset = 0;
+  s_decoded.resize(length);
+  range = Range{s_offset, static_cast<uint32_t>(length)};
+  s_offset += static_cast<uint32_t>(length);
+  return s_decoded.data();
+}
+bool add_resolve_patch(const TextureHandle&, TextureHandle, uint32_t, uint32_t, uint32_t, uint32_t) { return false; }
+} // namespace aurora::gfx
 
 void aurora::gfx::push_debug_group(std::string) {}
 void aurora_push_debug_group(const char*) {}

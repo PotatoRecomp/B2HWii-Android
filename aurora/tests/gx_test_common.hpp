@@ -50,6 +50,8 @@ void reset_uniform_allocations() noexcept;
 const std::vector<uint8_t>& uniform_allocation(size_t index) noexcept;
 void use_draw_command_tracking(bool enabled) noexcept;
 void use_real_vertex_format_helpers(bool enabled) noexcept;
+// Pipelines decode their vertices on the CPU (a direct F32 XYZ position): vertex-input draws, as with the vertex loader.
+void use_vertex_input_pipelines(bool enabled) noexcept;
 } // namespace aurora::gfx::testing
 
 class GXFifoTest : public ::testing::Test {

@@ -30,11 +30,13 @@ bool Sample(uint32_t chan, WiiRemoteInput::KpadSample& sample);
 
 // On-screen Classic Controller and phone motion for player 1 (the Android app's overlay, through
 // JNI). tilt is -1 (counter-clockwise) .. 1 (clockwise). The bits match TouchControlsView.
+// kTouchSwap is no Classic button: it swaps heroes in a one-player Tournament tag team by pressing the
+// two buttons the game's R1 and R2 actions are on (its button config; R and ZR by default) together.
 enum TouchButton : uint32_t {
     kTouchLeft = 0x0001, kTouchRight = 0x0002, kTouchUp = 0x0004, kTouchDown = 0x0008,
     kTouchB = 0x0010, kTouchA = 0x0020, kTouchX = 0x0040, kTouchPlus = 0x0080, kTouchMinus = 0x0100,
     kTouchY = 0x0200, kTouchL = 0x0400, kTouchR = 0x0800, kTouchZL = 0x1000, kTouchZR = 0x2000,
-    kTouchHome = 0x4000,
+    kTouchHome = 0x4000, kTouchSwap = 0x20000,
 };
 void SetTouchState(uint32_t touchButtons, bool shake, float tilt);
 // The on-screen sticks, -1..1 with +y up.
@@ -44,6 +46,8 @@ void SetTouchSticks(float leftX, float leftY, float rightX, float rightY);
 // gamepad_map): "a=b,b=a,zl=leftshoulder,l=lefttrigger,..." gives each Classic button (a b x y l r zl
 // zr plus minus home up down left right) one SDL gamepad button or trigger by its SDL name. A button
 // left out is not on the gamepad. Empty: the Dolphin layout above, through aurora's PAD remapping.
+// "swap=..." is the hero swap (kTouchSwap) on one source or two held together ("rightshoulder+righttrigger",
+// the default, also with the Dolphin layout), "none" for none.
 // Applies to every gamepad; the sticks stay as they are. May be called from any thread.
 void SetGamepadMap(const char* map);
 
@@ -52,5 +56,9 @@ void SetGamepadMap(const char* map);
 void SetTouchPlusPad(bool on);
 // The PAD port whose gamepad plays Wii Remote channel `chan`, or -1 when none does (touch only).
 int PadPortFor(uint32_t chan);
+
+// True while the game is set for a one-player Tournament tag team, where Swap changes heroes (the
+// app shows its touch Swap button then). May be called from any thread.
+bool TagSwapMode();
 
 } // namespace VirtualRemote

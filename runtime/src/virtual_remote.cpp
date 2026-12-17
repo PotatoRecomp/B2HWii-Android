@@ -57,6 +57,25 @@ int PadPortForChannel(uint32_t chan) {
 // The game's own button word, built from the Classic buttons each frame (BASARA_LOG_CLASSIC).
 constexpr uint32_t kGameButtonHold = 0x80564770;
 
+// The hero swap of a one-player Tournament with a tag team. The player update (0x8021E794) swaps when the
+// game's R1 and R2 actions are both held and one of them is new this frame, while the play-style byte is 2
+// and the hero is free to act (0x8022B2EC). The actions come from the key config 0x80575A98 (0x802C1444
+// checks it): [player 0..1][Classic Controller, then Nunchuk][19 rows][4 button masks], R1 the row 14 and R2
+// the row 13 of the Classic block, by default R and ZR; the game's own button config can put them on any of
+// y x a b L ZL R ZR. The play-style byte is 2 for the Tournament with one player (0x80356288), 1 with two
+// players together and 0 after the game's reset (0x801514EC).
+constexpr uint32_t kKeyConfig = 0x80575A98;
+constexpr uint32_t kKeyConfigPlayers = 2;
+constexpr uint32_t kKeyConfigPlayerStride = 0x260;
+constexpr uint32_t kKeyConfigRowStride = 0x10;
+constexpr uint32_t kKeyConfigRowR1 = 14;
+constexpr uint32_t kKeyConfigRowR2 = 13;
+constexpr uint32_t kPlayStyle = 0x8055AD48;
+constexpr uint8_t kPlayStyleTag = 2;
+// A Swap press reaches the game as at least this long a press of both buttons, as a hand makes it: a tap
+// shorter than a frame still counts, and the battle sees it however its frames fall.
+constexpr uint64_t kSwapPressNs = 120'000'000;
+
 // What the game's motion code looks for (dGameKeyCore_c::setShakeY and the tilt code after
 // setConfigKey): a shake is acc.y changing by at least 0.28 g between consecutive frames on four
 // frames (gaps of up to two allowed), then a five-frame cool-down; the tilt angle is -acc.z, through
@@ -78,6 +97,7 @@ struct Intent {
     uint8_t triggerR = 0;
     bool shake = false;               // the phone being shaken: accelerometer only
     float tilt = 0.0f;                // -1 counter-clockwise (left) .. 1 clockwise (right)
+    bool swap = false;                // the Swap control: the game's R1 and R2 together (TagSwapButtons)
 };
 
 struct Motion {
@@ -113,6 +133,19 @@ constexpr int kAxisSource = 100;
 constexpr int kJoySource = 200;
 std::array<std::atomic<int>, kMapCount> g_map{};
 std::atomic<bool> g_mapOn{false};
+// SetGamepadMap's "swap": one source, or two held together ("rightshoulder+righttrigger"); -1 = none.
+// Without a swap entry (the default layout too) it is R1 + R2, the gamepad's right shoulder and trigger.
+constexpr int kDefaultSwap[2] = {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, kAxisSource + SDL_GAMEPAD_AXIS_RIGHT_TRIGGER};
+std::array<std::atomic<int>, 2> g_swapSources{kDefaultSwap[0], kDefaultSwap[1]};
+
+// The play-style byte read on the game's input path, for TagSwapMode on the app's thread.
+std::atomic<bool> g_tagMode{false};
+
+// A Swap press per channel: held now, and until when it reaches the game (kSwapPressNs). Under g_mutex.
+struct SwapPress {
+    bool held = false;
+    uint64_t untilNs = 0;
+};
 
 std::mutex g_mutex;
 std::array<PADStatus, PAD_MAX_CONTROLLERS> g_pads{};
@@ -120,6 +153,75 @@ uint64_t g_padsReadNs = 0;
 bool g_keyboardOnAPort = false;
 std::array<Motion, PAD_MAX_CONTROLLERS> g_motion{};
 std::array<bool, PAD_MAX_CONTROLLERS> g_announced{};
+std::array<SwapPress, PAD_MAX_CONTROLLERS> g_swapPress{};
+
+// One of the eight buttons the game's button config offers for an action on the Classic Controller.
+bool IsKeyConfigButton(uint32_t mask) {
+    return mask == kClY || mask == kClX || mask == kClA || mask == kClB || mask == kClL || mask == kClZL ||
+           mask == kClR || mask == kClZR;
+}
+
+// The Classic buttons the game's R1 and R2 actions are on for player `chan` (its key config), so a Swap
+// press follows the player's own button config; R and ZR when the table is not set up yet.
+uint32_t TagSwapButtons(uint32_t chan) {
+    if (chan < kKeyConfigPlayers) {
+        const uint32_t classic = kKeyConfig + chan * kKeyConfigPlayerStride;
+        uint32_t r1 = 0;
+        uint32_t r2 = 0;
+        if (Memory::TryRead32(classic + kKeyConfigRowR1 * kKeyConfigRowStride, r1) &&
+            Memory::TryRead32(classic + kKeyConfigRowR2 * kKeyConfigRowStride, r2) && IsKeyConfigButton(r1) &&
+            IsKeyConfigButton(r2) && r1 != r2) {
+            return r1 | r2;
+        }
+    }
+    return kClR | kClZR;
+}
+
+// How far a SetGamepadMap source is pressed on `gamepad`, 0..255 (a button is 0 or 255).
+uint8_t SourceLevel(SDL_Gamepad* gamepad, int source) {
+    if (source >= kJoySource) {
+        SDL_Joystick* joystick = SDL_GetGamepadJoystick(gamepad);
+        return joystick != nullptr && SDL_GetJoystickButton(joystick, source - kJoySource) ? 255 : 0;
+    }
+    if (source >= kAxisSource) {
+        const int value = SDL_GetGamepadAxis(gamepad, static_cast<SDL_GamepadAxis>(source - kAxisSource));
+        return static_cast<uint8_t>(std::clamp(value * 255 / 32767, 0, 255));
+    }
+    return SDL_GetGamepadButton(gamepad, static_cast<SDL_GamepadButton>(source)) ? 255 : 0;
+}
+
+// True while every source of the swap binding is held (and it has one).
+bool SwapHeld(SDL_Gamepad* gamepad) {
+    bool any = false;
+    for (const std::atomic<int>& entry : g_swapSources) {
+        const int source = entry.load(std::memory_order_relaxed);
+        if (source < 0) {
+            continue;
+        }
+        if (SourceLevel(gamepad, source) < kTriggerThreshold) {
+            return false;
+        }
+        any = true;
+    }
+    return any;
+}
+
+// A SetGamepadMap value as a source: "joyN", an SDL gamepad button name, or a trigger's axis name; -1 if none.
+int ParseSource(const std::string& value) {
+    if (value.size() > 3 && value.size() <= 6 && value.compare(0, 3, "joy") == 0 &&
+        value.find_first_not_of("0123456789", 3) == std::string::npos) {
+        return kJoySource + std::stoi(value.substr(3));
+    }
+    const SDL_GamepadButton button = SDL_GetGamepadButtonFromString(value.c_str());
+    if (button != SDL_GAMEPAD_BUTTON_INVALID) {
+        return static_cast<int>(button);
+    }
+    const SDL_GamepadAxis axis = SDL_GetGamepadAxisFromString(value.c_str());
+    if (axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) {
+        return kAxisSource + static_cast<int>(axis);
+    }
+    return -1;
+}
 
 // Test hook for checking the gamepad mapping without hardware: BASARA_VIRTUAL_GAMEPAD=1 attaches an
 // SDL virtual gamepad driven by generated/b/vgamepad.txt ("B=hex [A=lx,ly,rx,ry,lt,rt]", SDL's button
@@ -262,6 +364,7 @@ Intent TouchIntent() {
     bit(kTouchPlus, kClPlus);
     bit(kTouchMinus, kClMinus);
     bit(kTouchHome, kClHome);
+    intent.swap = (touch & kTouchSwap) != 0;
     if (touch & kTouchL) {
         intent.cl |= kClL;
         intent.triggerL = 255;
@@ -329,18 +432,7 @@ void ApplyGamepadMap(SDL_Gamepad* gamepad, Intent& intent) {
         if (source < 0) {
             continue;
         }
-        uint8_t level = 0;
-        if (source >= kJoySource) {
-            SDL_Joystick* joystick = SDL_GetGamepadJoystick(gamepad);
-            if (joystick != nullptr && SDL_GetJoystickButton(joystick, source - kJoySource)) {
-                level = 255;
-            }
-        } else if (source >= kAxisSource) {
-            const int value = SDL_GetGamepadAxis(gamepad, static_cast<SDL_GamepadAxis>(source - kAxisSource));
-            level = static_cast<uint8_t>(std::clamp(value * 255 / 32767, 0, 255));
-        } else if (SDL_GetGamepadButton(gamepad, static_cast<SDL_GamepadButton>(source))) {
-            level = 255;
-        }
+        const uint8_t level = SourceLevel(gamepad, source);
         const uint32_t cl = kMapButtons[i].cl;
         if (cl == kClL) {
             intent.triggerL = std::max(intent.triggerL, level);
@@ -375,9 +467,11 @@ Intent PadIntent(uint32_t chan, const PADStatus& pad) {
     bit(PAD_TRIGGER_Z, kClZR);
     if (pad.extButton & PAD_BUTTON_BACK) intent.cl |= kClMinus;
     const s32 index = PADGetIndexForPort(chan);
-    if (SDL_Gamepad* gamepad = index >= 0 ? PADGetSDLGamepadForIndex(static_cast<u32>(index)) : nullptr) {
+    SDL_Gamepad* gamepad = index >= 0 ? PADGetSDLGamepadForIndex(static_cast<u32>(index)) : nullptr;
+    if (gamepad != nullptr) {
         if (SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)) intent.cl |= kClZL;
         if (SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_GUIDE)) intent.cl |= kClHome;
+        intent.swap = SwapHeld(gamepad);
     }
     intent.triggerL = (b & PAD_TRIGGER_L) != 0 ? 255 : pad.triggerLeft;
     intent.triggerR = (b & PAD_TRIGGER_R) != 0 ? 255 : pad.triggerRight;
@@ -387,10 +481,8 @@ Intent PadIntent(uint32_t chan, const PADStatus& pad) {
     intent.lStick[1] = std::clamp(pad.stickY / 127.0f, -1.0f, 1.0f);
     intent.rStick[0] = std::clamp(pad.substickX / 127.0f, -1.0f, 1.0f);
     intent.rStick[1] = std::clamp(pad.substickY / 127.0f, -1.0f, 1.0f);
-    if (g_mapOn.load(std::memory_order_relaxed)) {
-        if (SDL_Gamepad* gamepad = index >= 0 ? PADGetSDLGamepadForIndex(static_cast<u32>(index)) : nullptr) {
-            ApplyGamepadMap(gamepad, intent);
-        }
+    if (g_mapOn.load(std::memory_order_relaxed) && gamepad != nullptr) {
+        ApplyGamepadMap(gamepad, intent);
     }
     return intent;
 }
@@ -453,6 +545,7 @@ void SetTouchSticks(float leftX, float leftY, float rightX, float rightY) {
 void SetGamepadMap(const char* map) {
     std::array<int, kMapCount> sources;
     sources.fill(-1);
+    int swap[2] = {kDefaultSwap[0], kDefaultSwap[1]};
     size_t found = 0;
     const std::string text = map != nullptr ? map : "";
     size_t start = 0;
@@ -472,29 +565,35 @@ void SetGamepadMap(const char* map) {
         };
         const std::string key = trim(entry.substr(0, eq));
         const std::string value = trim(entry.substr(eq + 1));
+        if (key == "swap") {
+            // "none", one source, or two joined by '+'; anything it cannot read leaves Swap off the gamepad.
+            swap[0] = swap[1] = -1;
+            const size_t plus = value.find('+');
+            const int first = ParseSource(trim(value.substr(0, plus)));
+            const int second = plus == std::string::npos ? -1 : ParseSource(trim(value.substr(plus + 1)));
+            if (first >= 0 && (plus == std::string::npos || second >= 0)) {
+                swap[0] = first;
+                swap[1] = second;
+            }
+            continue;
+        }
         for (size_t i = 0; i < kMapCount; ++i) {
             if (key != kMapButtons[i].name) {
                 continue;
             }
-            const SDL_GamepadButton button = SDL_GetGamepadButtonFromString(value.c_str());
-            const SDL_GamepadAxis axis = SDL_GetGamepadAxisFromString(value.c_str());
-            if (value.size() > 3 && value.compare(0, 3, "joy") == 0 &&
-                value.find_first_not_of("0123456789", 3) == std::string::npos && value.size() <= 6) {
-                sources[i] = kJoySource + std::stoi(value.substr(3));
-            } else if (button != SDL_GAMEPAD_BUTTON_INVALID) {
-                sources[i] = static_cast<int>(button);
-            } else if (axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) {
-                sources[i] = kAxisSource + static_cast<int>(axis);
-            } else {
-                break;
+            const int source = ParseSource(value);
+            if (source >= 0) {
+                sources[i] = source;
+                ++found;
             }
-            ++found;
             break;
         }
     }
     for (size_t i = 0; i < kMapCount; ++i) {
         g_map[i].store(sources[i], std::memory_order_relaxed);
     }
+    g_swapSources[0].store(swap[0], std::memory_order_relaxed);
+    g_swapSources[1].store(swap[1], std::memory_order_relaxed);
     const bool on = !text.empty();
     if (g_mapOn.exchange(on) != on || on) {
         static std::string s_last;
@@ -545,6 +644,7 @@ bool Sample(uint32_t chan, WiiRemoteInput::KpadSample& sample) {
     const auto merge = [&intent](const Intent& other) {
         intent.cl |= other.cl;
         intent.shake = intent.shake || other.shake;
+        intent.swap = intent.swap || other.swap;
         if (other.tilt != 0.0f) {
             intent.tilt = other.tilt;
         }
@@ -561,6 +661,25 @@ bool Sample(uint32_t chan, WiiRemoteInput::KpadSample& sample) {
     if (chan == 0) {
         merge(TouchIntent());
         merge(AutomationIntent());
+        uint32_t playStyle = 0;
+        if (Memory::TryRead32(kPlayStyle, playStyle)) {
+            g_tagMode.store((playStyle >> 24) == kPlayStyleTag, std::memory_order_relaxed);
+        }
+    }
+    // Swap: the game's R1 and R2 buttons together, from the press for at least kSwapPressNs and for as
+    // long as it is held. Both come down in the same frame, which the game takes as either one held and
+    // the other new; held on, they swap only once.
+    SwapPress& swapPress = g_swapPress[chan];
+    const uint64_t now = SDL_GetTicksNS();
+    if (intent.swap && !swapPress.held) {
+        swapPress.untilNs = now + kSwapPressNs;
+    }
+    swapPress.held = intent.swap;
+    if (intent.swap || now < swapPress.untilNs) {
+        const uint32_t buttons = TagSwapButtons(chan);
+        intent.cl |= buttons;
+        if (buttons & kClL) intent.triggerL = 255;
+        if (buttons & kClR) intent.triggerR = 255;
     }
     if (InputBindings::InputBlocked()) {
         intent = {};  // the settings overlay owns input; the remote stays connected at rest
@@ -625,5 +744,7 @@ void SetTouchPlusPad(bool on) {
 }
 
 int PadPortFor(uint32_t chan) { return chan < PAD_MAX_CONTROLLERS ? PadPortForChannel(chan) : -1; }
+
+bool TagSwapMode() { return g_tagMode.load(std::memory_order_relaxed); }
 
 } // namespace VirtualRemote

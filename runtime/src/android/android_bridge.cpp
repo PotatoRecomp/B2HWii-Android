@@ -173,6 +173,13 @@ JNIEXPORT void JNICALL Java_com_shiinobu_basara_GameActivity_nativeSetTouchPlusP
     VirtualRemote::SetTouchPlusPad(on == JNI_TRUE);
 }
 
+// GameActivity.nativeTagBattle: whether the game is set for a one-player Tournament tag team, where the
+// touch Swap button shows (Settings > Controls > Swap Button: Auto).
+JNIEXPORT jboolean JNICALL Java_com_shiinobu_basara_GameActivity_nativeTagBattle(JNIEnv*, jclass)
+{
+    return VirtualRemote::TagSwapMode() ? JNI_TRUE : JNI_FALSE;
+}
+
 // GameActivity.nativeSetRumble: Settings > Controls > Game Rumble (0 off, 1 the gamepad; hle/input/wpad.cpp).
 JNIEXPORT void JNICALL Java_com_shiinobu_basara_GameActivity_nativeSetRumble(JNIEnv*, jclass, jint mode)
 {

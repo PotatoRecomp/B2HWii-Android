@@ -434,13 +434,23 @@ struct RecentPort {
 };
 std::vector<RecentPort> g_recentPorts;  // oldest first
 
+// From the open joystick: when the pad is reported gone SDL no longer lists its device, so a lookup by
+// its id (controller_identity) finds no GUID any more.
+std::string joystick_guid(const GameController& controller) {
+  char guid[33] = {};
+  SDL_GUIDToString(SDL_GetJoystickGUID(SDL_GetGamepadJoystick(controller.m_controller)), guid, sizeof(guid));
+  return guid;
+}
+
+// SDL frees a pad's player slot before its removal reaches us; effective_player_index then gives aurora's
+// own copy of the port.
 void remember_port(const GameController& controller) noexcept {
   const int32_t port = effective_player_index(controller);
   if (port < 0 || port >= PAD_MAX_CONTROLLERS) {
     return;
   }
   std::erase_if(g_recentPorts, [port](const RecentPort& recent) { return recent.port == port; });
-  g_recentPorts.push_back({controller_identity(controller).guid, port});
+  g_recentPorts.push_back({joystick_guid(controller), port});
   if (g_recentPorts.size() > PAD_MAX_CONTROLLERS) {
     g_recentPorts.erase(g_recentPorts.begin());
   }
@@ -451,7 +461,7 @@ void restore_recent_port(GameController& controller) noexcept {
     return;
   }
   ensure_port_preferences_loaded();
-  const std::string guid = controller_identity(controller).guid;
+  const std::string guid = joystick_guid(controller);
   for (auto it = g_recentPorts.rbegin(); it != g_recentPorts.rend(); ++it) {
     if (it->guid != guid) {
       continue;

@@ -77,6 +77,9 @@ struct RuntimeUserConfig {
     // each): the top-down battle camera (hle/basara_topcam.cpp).
     std::optional<int32_t> cheatTopCameraAngle;
     std::optional<int32_t> cheatTopCameraDistance;
+    // [cheats] camera_keep_skills: camera distance and the top-down camera stay through a hero's skill shots
+    // (TopCam::SetKeepSkills); on when absent.
+    std::optional<bool> cheatCameraKeepSkills;
     std::optional<bool> showFps;
     std::optional<bool> spinningCoins;  // NSMBW: [video] spinning_coins, animated tiles
     std::optional<bool> frameGraph;     // NSMBW: [video] frame_graph, frame times under the FPS counter
@@ -656,6 +659,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     if (auto value = FindConfigInt(document, "cheats", "top_camera_distance"); value && *value >= 0 && *value <= 100) {
         config.cheatTopCameraDistance = *value;
     }
+    config.cheatCameraKeepSkills = FindConfigValue<bool>(document, "cheats", "camera_keep_skills");
     if (auto value = FindConfigUint(document, "video", "disabled_post_processing_paths");
         value && (*value & ~0x10u) == 0) {
         config.disabledPostProcessingPaths = *value & 0x10u;
@@ -1311,6 +1315,7 @@ inline std::string GamepadMap() { return Get().gamepadMap.value_or(std::string()
 inline float CheatCameraDistance() { return Get().cheatCameraDistance.value_or(1.0f); }
 inline int CheatTopCameraAngle() { return Get().cheatTopCameraAngle.value_or(0); }
 inline int CheatTopCameraDistance() { return Get().cheatTopCameraDistance.value_or(0); }
+inline bool CheatCameraKeepSkills() { return Get().cheatCameraKeepSkills.value_or(true); }
 
 inline int HdTextures() {
     return Get().hdTextures.value_or(0);

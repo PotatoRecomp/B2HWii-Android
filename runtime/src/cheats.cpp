@@ -248,19 +248,21 @@ void BasaraCheats_BeforeShopRefresh(CpuContext* ctx) {
 // The top-down camera (hle/basara_topcam.cpp) takes the distance as its own (it pulls its eye back), so the
 // wider view gives way to it as it eases in.
 void BasaraCheats_BeforePerspective(CpuContext* ctx) {
-    const uint32_t cam = ctx->gpr[31];
-    const float k = 1.0f + (Cheats::CameraDistance() - 1.0f) * (1.0f - TopCam::Blend(cam));
-    if (k == 1.0f) {
+    const float distance = Cheats::CameraDistance();
+    if (distance == 1.0f) {
         return;
     }
+    const uint32_t cam = ctx->gpr[31];
     if (ctx->gpr[3] != cam + 0xA2Cu) {
-        return;  // not the main camera update's call (8004FF48)
+        return;  // not a battle camera's own projection (the main camera update's call 8004FF48 and the like)
     }
-    // Only the battle view: battle mode (+0xC3C 0) with no scripted event (+0x24 0). The stage intro
-    // runs in mode 5 and cutscenes through the event cameras, which keep the game's framing.
-    uint32_t mode = ~0u, event = ~0u, fovBits = 0;
-    if (!Memory::TryRead32(cam + 0xC3Cu, mode) || !Memory::TryRead32(cam + 0x24u, event) ||
-        !Memory::TryRead32(cam + 0xC30u, fovBits) || mode != 0u || event != 0u) {
+    // The battle view of play (battle mode +0xC3C 0, no scripted event +0x24) and a hero's skill shots: the events
+    // his own camera table plays and the skill camera mode 3, unless keep skills is off. The stage intro (mode 5),
+    // the battle end and other events keep the game's framing, and the wider view eases back in after them
+    // (TopCam::DistanceWeight, basara_topcam.cpp Classify).
+    const float k = 1.0f + (distance - 1.0f) * TopCam::DistanceWeight(cam) * (1.0f - TopCam::Blend(cam));
+    uint32_t fovBits = 0;
+    if (k == 1.0f || !Memory::TryRead32(cam + 0xC30u, fovBits)) {
         return;
     }
     float fov;

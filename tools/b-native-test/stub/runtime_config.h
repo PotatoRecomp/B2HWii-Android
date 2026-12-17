@@ -12,4 +12,5 @@ inline bool CheatUnlockAll() { return false; }
 inline float CheatCameraDistance() { return 1.0f; }
 inline int CheatTopCameraAngle() { return 0; }
 inline int CheatTopCameraDistance() { return 0; }
+inline bool CheatCameraKeepSkills() { return true; }
 } // namespace RuntimeConfigFile

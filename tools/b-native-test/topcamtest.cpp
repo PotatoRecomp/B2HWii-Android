@@ -12,14 +12,18 @@
 //   heading kept: the stick moves the character the way the screen shows), the eye above the character;
 // - the cutaway: 802BF3F4's near plane (f8) moved to the plane kCutHeight above that point along the line of sight,
 //   which a C_MTXPerspective of those numbers clips nearer than; the game's own near when it is off;
-// - a script event (+0x24), a special-move shot (+0x9B4), another mode (+0xC3C), another caller, another camera:
-//   the game's camera at once; split screen: player 2's camera too; turned off: eased out;
-// - the camera distance cheat pulls the top-down eye back instead of widening the view while top-down is on.
+// - a script event (+0x24), a shot (+0x9B4), another mode (+0xC3C), another caller, another camera: the game's
+//   camera at once; split screen: player 2's camera too; turned off: eased out;
+// - a hero's skill shot (an event playing a camera of the followed character's own table, cPl +0x7E8) and mode 3:
+//   the top-down view stays with the heading it had, turning to the game's after the shot; the battle end's camera
+//   10 and keep skills off: the game's camera at once;
+// - the camera distance cheat pulls the top-down eye back instead of widening the view while top-down is on; with
+//   top-down off it widens through a skill shot, not in a scripted event, and eases back in after one.
 // Build and run from this folder (Linux or WSL; the stub headers stand in for the runtime):
 //   clang++ -std=c++20 -O1 -Istub -I../../runtime/include topcamtest.cpp -o topcamtest
 //   ./topcamtest ../../assets/basara-heroes/sys/main.dol
 // and with the PC switches: BASARA_TOPCAM=0 (never), BASARA_TOPCAM=60,180 (the env's view over the setting's),
-// BASARA_TOPCAM_CUT=0 (no cutaway).
+// BASARA_TOPCAM_CUT=0 (no cutaway), BASARA_CAMERA_KEEP_SKILLS=0 (skill shots the game's), BASARA_LOG_CAMERA=1.
 #include "ppc_interp.h"
 
 #include "../../runtime/src/cheats.cpp"
@@ -32,6 +36,7 @@
 namespace {
 
 constexpr uint32_t kCam = 0x81000000u, kCam2 = 0x81002000u, kOther = 0x81004000u, kChar = 0x81010000u;
+constexpr uint32_t kTable = 0x81020000u;  // the character's camera table (cPl +0x7E8)
 constexpr uint32_t kSp = 0x81100000u;
 constexpr uint32_t kSdaCameras = 0x806626A0u, kFlags = 0x80560130u;
 constexpr uint32_t kWrapper = 0x802BF3ACu, kNormalize = 0x8036626Cu, kCross = 0x80366314u;
@@ -143,6 +148,10 @@ int main(int argc, char** argv) {
     const bool envView = envTop != nullptr && std::strchr(envTop, ',') != nullptr;
     const bool cutOff = envCut != nullptr && std::strtof(envCut, nullptr) <= 0.0f;
     const double pitch = envView ? 60.0 : 75.0, distance = envView ? 180.0 : 230.0;
+    const char* envKeep = std::getenv("BASARA_CAMERA_KEEP_SKILLS");
+    const bool keepEnv = envKeep != nullptr && *envKeep != '\0';
+    const bool keepSkills = !keepEnv || std::atoi(envKeep) != 0;
+    for (uint32_t a = kTable; a < kTable + 0x400u; a += 4) ppc::W32(a, 0);
 
     // A battle camera 61 units behind and a little above its target, 16 above the character; heading not along
     // an axis, so a mixed-up component shows.
@@ -271,6 +280,78 @@ int main(int argc, char** argv) {
             ppc::W32(kCam + f[0], 0);
             Settle(kCam, 16);
         }
+
+        // A hero's skill shot: an event playing a camera of the character's own table (cPl +0x7E8, an offset from
+        // the table at +8 + 4 id, the keyframes 4 past it) keeps the top-down view, with the heading it had, while
+        // the shot swings the game's camera around; the camera distance's weight stays.
+        ppc::W32(kChar + 0x7E8u, kTable);
+        ppc::W32(kTable + 8u + 4u * 15u, 0x200u);  // camera 15
+        ppc::W32(kTable + 8u + 4u * 10u, 0x300u);  // camera 10, the battle end's winner shot
+        CpuContext before = LookAtContext(kCam);
+        BasaraTopCam_BeforeLookAt(&before);
+        const V rightBefore = Row(RunLookAt(before), 0);
+        const V swung = Unit({0.8, 0.0, 0.6});
+        const V swungTarget = character + V{0, 16, 0} + swung * 4.0;
+        WV(kCam + 0xAECu, swungTarget - swung * 30.0 + V{0, 5, 0});
+        WV(kCam + 0xACCu, swungTarget);
+        const V swungRight = Row(RunLookAt(LookAtContext(kCam)), 0);
+        ppc::W32(kCam + 0x24u, 1);
+        ppc::W32(kCam + 0x28u, kTable + 0x204u);
+        CpuContext k1 = LookAtContext(kCam);
+        BasaraTopCam_BeforeLookAt(&k1);
+        if (keepSkills) {
+            const std::array<double, 12> held = RunLookAt(k1);
+            const V kc = Transform(held, centre);
+            Check(k1.gpr[4] == kSp + 0x40u && TopCam::Blend(kCam) == 1.0f, "skill shot: the top-down view stays");
+            Check(Len(Row(held, 0) - rightBefore) < 1e-4, "skill shot: the heading held");
+            Check(Near(kc.x, 0, 1e-2) && Near(kc.y, 0, 1e-2), "skill shot: the character in the middle");
+            Check(TopCam::DistanceWeight(kCam) == 1.0f, "skill shot: the camera distance stays");
+            // Its end: the heading turns to the game's new one over about 0.3 s, no jump.
+            ppc::W32(kCam + 0x24u, 0);
+            CpuContext e1 = LookAtContext(kCam);
+            BasaraTopCam_BeforeLookAt(&e1);
+            Check(Len(Row(RunLookAt(e1), 0) - rightBefore) < 0.2, "after the shot: no jump in heading");
+            Settle(kCam, 16);
+            CpuContext e2 = LookAtContext(kCam);
+            BasaraTopCam_BeforeLookAt(&e2);
+            Check(Len(Row(RunLookAt(e2), 0) - swungRight) < 1e-3, "after the shot: the game's heading again");
+            // Mode 3, one hero's skill camera: kept too.
+            ppc::W32(kCam + 0xC3Cu, 3);
+            CpuContext m3 = LookAtContext(kCam);
+            BasaraTopCam_BeforeLookAt(&m3);
+            Check(m3.gpr[4] == kSp + 0x40u && TopCam::Blend(kCam) == 1.0f, "mode 3: kept");
+            ppc::W32(kCam + 0xC3Cu, 0);
+            Settle(kCam, 16);
+        } else {
+            Check(k1.gpr[4] == kCam + 0xAECu && TopCam::Blend(kCam) == 0.0f,
+                  "BASARA_CAMERA_KEEP_SKILLS=0: a skill shot shows the game's camera");
+        }
+        // The battle end's camera 10: the game's at once.
+        ppc::W32(kCam + 0x24u, 1);
+        ppc::W32(kCam + 0x28u, kTable + 0x304u);
+        CpuContext g1 = LookAtContext(kCam);
+        BasaraTopCam_BeforeLookAt(&g1);
+        Check(g1.gpr[4] == kCam + 0xAECu && TopCam::Blend(kCam) == 0.0f && TopCam::DistanceWeight(kCam) == 0.0f,
+              "camera 10: the game's at once");
+        ppc::W32(kCam + 0x24u, 0);
+        Settle(kCam, 16);
+        // Keep skills turned off in the settings: the skill shot shows the game's camera, as before.
+        if (keepSkills && !keepEnv) {
+            TopCam::SetKeepSkills(false);
+            ppc::W32(kCam + 0x24u, 1);
+            ppc::W32(kCam + 0x28u, kTable + 0x204u);
+            CpuContext o1 = LookAtContext(kCam);
+            BasaraTopCam_BeforeLookAt(&o1);
+            Check(o1.gpr[4] == kCam + 0xAECu && TopCam::Blend(kCam) == 0.0f,
+                  "keep skills off: a skill shot shows the game's camera");
+            ppc::W32(kCam + 0x24u, 0);
+            Settle(kCam, 16);
+            TopCam::SetKeepSkills(true);
+        }
+        WV(kCam + 0xAECu, eye);
+        WV(kCam + 0xACCu, target);
+        Settle(kCam, 16);
+
         // Another caller or another camera: untouched.
         CpuContext o = LookAtContext(kCam);
         o.lr = 0x8004F718u;
@@ -319,8 +400,30 @@ int main(int argc, char** argv) {
             CpuContext x = p;
             x.fpr[1].d = 40.0;
             BasaraCheats_BeforePerspective(&x);
-            Check(Near(x.fpr[1].d, 2.0 * std::atan(2.0 * std::tan(20.0 * kDeg)) / kDeg, 1e-3),
-                  "top-down off: the camera distance widens the view");
+            const double wide = 2.0 * std::atan(2.0 * std::tan(20.0 * kDeg)) / kDeg;
+            Check(Near(x.fpr[1].d, wide, 1e-3), "top-down off: the camera distance widens the view");
+            // Through a skill shot it keeps widening; a scripted event takes the game's view at once, and the
+            // wider view eases back in after it.
+            auto fovNow = [&] {
+                CpuContext l = LookAtContext(kCam);
+                BasaraTopCam_BeforeLookAt(&l);
+                CpuContext y = p;
+                y.fpr[1].d = 40.0;
+                BasaraCheats_BeforePerspective(&y);
+                return y.fpr[1].d;
+            };
+            ppc::W32(kCam + 0x24u, 1);
+            ppc::W32(kCam + 0x28u, kTable + 0x204u);
+            Check(Near(fovNow(), keepSkills ? wide : 40.0, 1e-3), "skill shot: the camera distance as set");
+            ppc::W32(kCam + 0x28u, kTable + 0x3F4u);  // keyframes in no character's table
+            Check(fovNow() == 40.0, "scripted event: the game's view at once");
+            ppc::W32(kCam + 0x24u, 0);
+            Sleep();
+            const double back = fovNow();
+            Check(keepSkills ? back > 40.0 && back < wide - 5.0 : Near(back, wide, 1e-3),
+                  "after an event: the wider view eases back in (at once with keep skills off)");
+            Settle(kCam, 16);
+            Check(Near(fovNow(), wide, 1e-3), "eased back in");
         }
     }
     std::printf("%s (%d failures)\n", g_failures == 0 ? "OK" : "FAILED", g_failures);

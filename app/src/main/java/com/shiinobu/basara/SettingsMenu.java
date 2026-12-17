@@ -163,6 +163,11 @@ final class SettingsMenu {
         if (pendingChanged != null) pendingChanged.run();
     }
 
+    /** Draws `index` again when it is the category on screen (a save state slot changed). */
+    void refresh(int index) {
+        if (section == index && rows.isAttachedToWindow()) show(index);
+    }
+
     /** Runs after each draw: the in-game menu shows the restart-only settings that wait (pendingRestarts). */
     Runnable pendingChanged;
 
@@ -2061,6 +2066,41 @@ final class SettingsMenu {
         }
         if (described) launcherCard(title, value, about, button, null, true);
         else gameCard(title, value, about, null, button, true);
+    }
+
+    /** A button of buttonsRow: gold (the row's main ones), plain, or red (one that removes something). */
+    static final int BUTTON_GOLD = 0, BUTTON_PLAIN = 1, BUTTON_DANGER = 2;
+
+    /**
+     * `value` under the name and small buttons in the order given, beside them while they fit and wrapped
+     * beneath when not (the save state slots: Save, Load, Delete, Rename). A null action leaves its button
+     * dimmed and out of a gamepad's way; each action redraws the rows itself when it changes something.
+     */
+    void buttonsRow(String title, String value, String[] labels, int[] kinds, Runnable[] actions) {
+        final Ui.FlowLayout buttons = new Ui.FlowLayout(activity, dp(6));
+        for (int i = 0; i < labels.length; ++i) {
+            final Runnable action = actions[i];
+            final boolean enabled = action != null;
+            final int kind = kinds[i];
+            final int text = !enabled ? Look.MUTED
+                    : kind == BUTTON_DANGER ? Look.ERROR : kind == BUTTON_GOLD ? Look.GOLD_LIGHT : Look.TEXT2;
+            final int edge = !enabled ? Look.BORDER
+                    : kind == BUTTON_DANGER ? Look.ERROR_EDGE : kind == BUTTON_GOLD ? Look.GOLD : Look.BORDER;
+            final TextView button = Look.small(activity, labels[i], text, edge, enabled ? v -> action.run() : null);
+            // After small()'s background, whose inset took the sides' padding: room around a longer label
+            // ("Ganti Nama"), and four buttons still fit beside the name on a phone.
+            button.setPadding(dp(10), 0, dp(10), 0);
+            button.setMinWidth(dp(52));
+            button.setContentDescription(labels[i] + ", " + title);
+            if (!enabled) {
+                button.setAlpha(0.5f);
+                button.setFocusable(false);
+                button.setClickable(false);
+            }
+            buttons.addView(button);
+        }
+        if (described) launcherCard(title, value, null, buttons, null, true);
+        else gameCard(title, value, null, null, buttons, true);
     }
 
     private int dp(int value) {

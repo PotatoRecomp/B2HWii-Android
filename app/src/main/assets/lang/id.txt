@@ -1162,6 +1162,15 @@ Loading state from slot	Memuat state dari slot
 Another save or load is still running.	Simpan atau muat state lain masih berjalan.
 State saved to slot	State tersimpan di slot
 State loaded from slot	State dimuat dari slot
+Delete	Hapus
+Rename	Ganti Nama
+Delete slot	Hapus slot
+Rename slot	Ganti nama slot
+The save state is removed for good. Your game save stays as it is.	Save state ini dihapus permanen. Save game kamu tetap seperti semula.
+The slot keeps its name.	Slot ini tetap memakai namanya.
+Leave it empty to show the scene and time instead.	Kosongkan untuk menampilkan adegan dan waktunya saja.
+Could not delete the slot.	Slot tidak bisa dihapus.
+Could not rename the slot.	Nama slot tidak bisa diganti.
 Can't save right now (loading, a movie or the game is saving). Try again in a moment.	Belum bisa menyimpan sekarang (loading, video, atau game sedang menyimpan). Coba lagi sebentar lagi.
 Can't load here right now. Try again in a battle, a menu or the title screen.	Belum bisa memuat di sini sekarang. Coba lagi saat pertempuran, di menu, atau di layar judul.
 Save states are off:	Save state mati:

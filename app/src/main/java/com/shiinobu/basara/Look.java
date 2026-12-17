@@ -440,7 +440,12 @@ final class Look {
             if (!(at instanceof ViewGroup) || index >= ((ViewGroup) at).getChildCount()) break;
             at = ((ViewGroup) at).getChildAt(index);
         }
-        at.requestFocus();
+        // A control the change turned off (a save state slot's Delete once it is empty): the nearest one
+        // around it that can take the focus (the first under `root` at worst), so a gamepad keeps its ring.
+        for (View near = at; near != null;
+             near = near != root && near.getParent() instanceof View ? (View) near.getParent() : null) {
+            if (near.requestFocus()) return;
+        }
     }
 
     // --- small views --------------------------------------------------------------------------

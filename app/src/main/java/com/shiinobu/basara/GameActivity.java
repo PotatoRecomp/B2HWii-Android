@@ -916,63 +916,231 @@ public final class GameActivity extends SDLActivity
         }
     }
 
-    /** A filled slot's time and scene (and a note when another patch or app version made it), or null when empty. */
-    private String stateSlotInfo(int slot) {
-        final java.io.File dir = stateDir();
-        final java.io.File json = new java.io.File(dir, "slot" + slot + ".json");
-        if (!json.isFile() || !new java.io.File(dir, "slot" + slot + ".sbs").isFile()) return null;
-        try {
-            final byte[] bytes = java.nio.file.Files.readAllBytes(json.toPath());
-            final org.json.JSONObject o = new org.json.JSONObject(new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
-            final java.util.Date when = new java.util.Date(o.optLong("time") * 1000L);
-            String text = android.text.format.DateFormat.getMediumDateFormat(this).format(when) + " "
-                    + android.text.format.DateFormat.getTimeFormat(this).format(when) + " · " + stateScene(o.optString("scene"));
-            if (!o.optString("patch").equals(statePatch())) text += " · " + Tr.t("other patch");
-            else if (!o.optString("app").equals(BuildConfig.VERSION_NAME)) text += " · " + Tr.t("other app version");
-            return text;
-        } catch (Exception e) {
-            return Tr.t("Unreadable");
+    /** A slot's file: Basara2Heroes/States/slot<N><ext> (.sbs the state, .json its summary). */
+    private java.io.File stateFile(int slot, String ext) {
+        return new java.io.File(stateDir(), "slot" + slot + ext);
+    }
+
+    /** The longest name Rename takes. */
+    private static final int STATE_NAME_MAX = 40;
+
+    /** What a filled slot's summary says (slotN.json: the runtime writes it at each save, Rename adds "name"). */
+    private static final class StateSlot {
+        /** Given with Rename; "" for none (states saved before Rename existed have none). */
+        String name = "";
+        /** The default label: the scene, then the date and time it was saved. */
+        String label;
+        /** Another patch or app version made it; null when this one did. */
+        String note;
+        /** The summary could be read (Rename rewrites it, so it needs one). */
+        boolean readable = true;
+
+        /** The line under the slot's name in the menu. */
+        String shown() {
+            return note == null ? label : label + " · " + note;
+        }
+
+        /** A sheet's subtitle: the name (when there is one) over the label. */
+        String about() {
+            return name.isEmpty() ? shown() : name + "\n" + shown();
         }
     }
 
-    /** Settings > Save State in the game: save the game at this moment into a slot, or load one back. */
+    private static org.json.JSONObject readStateJson(java.io.File json) throws Exception {
+        final byte[] bytes = java.nio.file.Files.readAllBytes(json.toPath());
+        return new org.json.JSONObject(new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    /** Slot `slot`'s summary, or null while it is empty. */
+    private StateSlot stateSlot(int slot) {
+        final java.io.File json = stateFile(slot, ".json");
+        if (!json.isFile() || !stateFile(slot, ".sbs").isFile()) return null;
+        final StateSlot s = new StateSlot();
+        try {
+            final org.json.JSONObject o = readStateJson(json);
+            final java.util.Date when = new java.util.Date(o.optLong("time") * 1000L);
+            s.label = stateScene(o.optString("scene")) + " · "
+                    + android.text.format.DateFormat.getMediumDateFormat(this).format(when) + " "
+                    + android.text.format.DateFormat.getTimeFormat(this).format(when);
+            s.name = cleanStateName(o.optString("name"));
+            if (!o.optString("patch").equals(statePatch())) s.note = Tr.t("other patch");
+            else if (!o.optString("app").equals(BuildConfig.VERSION_NAME)) s.note = Tr.t("other app version");
+        } catch (Exception e) {
+            s.label = Tr.t("Unreadable");
+            s.readable = false;
+        }
+        return s;
+    }
+
+    /** A name as kept: one line, no control characters, at most STATE_NAME_MAX long, trimmed. */
+    private static String cleanStateName(String name) {
+        if (name == null) return "";
+        final StringBuilder out = new StringBuilder();
+        for (int i = 0; i < name.length(); ++i) {
+            final char c = name.charAt(i);
+            out.append(Character.isISOControl(c) ? ' ' : c);
+        }
+        String clean = out.toString().trim();
+        if (clean.length() > STATE_NAME_MAX) clean = clean.substring(0, STATE_NAME_MAX).trim();
+        return clean;
+    }
+
+    /** The menu showing the slots (stateRows), drawn again when a save finishes while it is open. */
+    private SettingsMenu stateMenu;
+    /** The slot a save or load was asked for and not answered yet; 0 for none. */
+    private int stateOpSlot;
+    /** The name the slot had when a save over it was asked for: put back into the new summary once saved. */
+    private String stateOpName = "";
+
+    /**
+     * Settings > Save State in the game: a row a slot, with Save, Load, Delete and Rename. Saving needs no name
+     * (the row shows the scene and time); Rename gives it one afterwards. The note follows the rows, so the
+     * slots stay in view on a short phone.
+     */
     void stateRows(SettingsMenu rows) {
+        stateMenu = rows;
+        final String[] labels = {Tr.t("Save"), Tr.t("Load"), Tr.t("Delete"), Tr.t("Rename")};
+        final int[] kinds = {SettingsMenu.BUTTON_GOLD, SettingsMenu.BUTTON_GOLD, SettingsMenu.BUTTON_DANGER,
+                SettingsMenu.BUTTON_PLAIN};
+        for (int i = 1; i <= 3; ++i) {
+            final int slot = i;
+            final StateSlot s = stateSlot(slot);
+            final String title = Tr.t("Slot") + " " + slot + (s != null && !s.name.isEmpty() ? " · " + s.name : "");
+            rows.buttonsRow(title, s != null ? s.shown() : Tr.t("Empty"), labels, kinds, new Runnable[] {
+                    () -> saveState(slot, s, rows),
+                    s == null ? null : () -> confirmStateLoad(slot, s, rows),
+                    s == null ? null : () -> confirmStateDelete(slot, s, rows),
+                    s == null || !s.readable ? null : () -> renameState(slot, s, rows)});
+        }
         rows.noteRow(Tr.t("(Experimental) A save state keeps the whole game at this moment. It is made or "
                 + "loaded at the game's next frame, not during a loading screen or a movie, and never in a LAN game. "
                 + "Your game save is backed up before every load (Basara2Heroes/States/nand_backup); loading an older "
                 + "state and then saving in the game replaces newer progress. A state loads only in this app "
                 + "version, with the same game file and patch."), Ui.MUTED);
-        rows.heading(Tr.t("Save State"));
-        for (int i = 1; i <= 3; ++i) {
-            final int slot = i;
-            final String info = stateSlotInfo(slot);
-            rows.valueRow(Tr.t("Slot") + " " + slot, info != null ? info : Tr.t("Empty"), Tr.t("Save"), true, () -> {
-                if (info == null) {
-                    startStateOp(1, slot, rows);
-                    return;
-                }
-                new Sheet(this, Tr.t("Overwrite slot") + " " + slot + "?", info)
-                        .action(Tr.t("Save"), null, true, false, () -> startStateOp(1, slot, rows))
-                        .action(Tr.t("Cancel"), null, false, false, null)
-                        .show();
-            });
+    }
+
+    /** Save: at once into an empty slot, after a confirmation over a used one (which keeps its name). */
+    private void saveState(int slot, StateSlot s, SettingsMenu rows) {
+        if (s == null) {
+            startStateOp(1, slot, rows, "");
+            return;
         }
-        rows.heading(Tr.t("Load State"));
-        for (int i = 1; i <= 3; ++i) {
-            final int slot = i;
-            final String info = stateSlotInfo(slot);
-            rows.valueRow(Tr.t("Slot") + " " + slot, info != null ? info : Tr.t("Empty"), Tr.t("Load"), info != null,
-                    () -> new Sheet(this, Tr.t("Load slot") + " " + slot + "?", info)
-                            .paragraph(Tr.t("The game goes back to that moment. Progress since then is lost unless "
-                                    + "you save in the game first."))
-                            .action(Tr.t("Load"), null, true, false, () -> startStateOp(2, slot, rows))
-                            .action(Tr.t("Cancel"), null, false, false, null)
-                            .show());
+        final Sheet sheet = new Sheet(this, Tr.t("Overwrite slot") + " " + slot + "?", s.about());
+        if (!s.name.isEmpty()) sheet.paragraph(Tr.t("The slot keeps its name."));
+        sheet.action(Tr.t("Save"), null, true, false, () -> startStateOp(1, slot, rows, s.name))
+                .action(Tr.t("Cancel"), null, false, false, null)
+                .show();
+    }
+
+    private void confirmStateLoad(int slot, StateSlot s, SettingsMenu rows) {
+        new Sheet(this, Tr.t("Load slot") + " " + slot + "?", s.about())
+                .paragraph(Tr.t("The game goes back to that moment. Progress since then is lost unless "
+                        + "you save in the game first."))
+                .action(Tr.t("Load"), null, true, false, () -> startStateOp(2, slot, rows, ""))
+                .action(Tr.t("Cancel"), null, false, false, null)
+                .show();
+    }
+
+    /** Delete: the slot's state and summary go, after a confirmation; the game's own save is not touched. */
+    private void confirmStateDelete(int slot, StateSlot s, SettingsMenu rows) {
+        new Sheet(this, Tr.t("Delete slot") + " " + slot + "?", s.about())
+                .paragraph(Tr.t("The save state is removed for good. Your game save stays as it is."))
+                .action(Tr.t("Delete"), null, true, true, () -> {
+                    if (stateOpRunning()) return;
+                    if (!deleteState(slot)) {
+                        Toast.makeText(this, Tr.t("Could not delete the slot."), Toast.LENGTH_LONG).show();
+                    }
+                    rows.refresh(SettingsMenu.STATES);
+                })
+                .action(Tr.t("Cancel"), null, false, false, null)
+                .show();
+    }
+
+    /** Removes slot `slot`'s files (and what an interrupted write left); true when it is empty after. */
+    private boolean deleteState(int slot) {
+        for (String ext : new String[] {".sbs", ".json", ".sbs.tmp", ".json.tmp", ".name.tmp"}) {
+            final java.io.File file = stateFile(slot, ext);
+            if (file.exists() && !file.delete()) Log.w(TAG, "save state: could not delete " + file);
+        }
+        final boolean empty = !stateFile(slot, ".sbs").exists() && !stateFile(slot, ".json").exists();
+        Log.i(TAG, "save state: slot " + slot + (empty ? " deleted" : " not deleted"));
+        return empty;
+    }
+
+    /** Rename: a name for a used slot, kept in its summary; an empty one brings the scene and time back. */
+    private void renameState(int slot, StateSlot s, SettingsMenu rows) {
+        if (stateOpRunning()) return;
+        final android.widget.EditText input = new android.widget.EditText(this);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        input.setSingleLine(true);
+        input.setText(s.name);
+        input.setSelectAllOnFocus(true);
+        input.setHint(s.label);
+        input.setTypeface(Look.body(this));
+        input.setTextColor(Look.WASHI);
+        input.setHintTextColor(Look.MUTED);
+        input.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16);
+        input.setBackground(Look.box(this, Look.PANEL_LOW, Look.BORDER));
+        input.setPadding(Look.dp(this, 12), 0, Look.dp(this, 12), 0);
+        input.setMinHeight(Look.dp(this, Look.TOUCH));
+        input.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(STATE_NAME_MAX)});
+        final Runnable save = () -> {
+            if (stateOpRunning()) return;
+            if (!writeStateName(slot, input.getText().toString())) {
+                Toast.makeText(this, Tr.t("Could not rename the slot."), Toast.LENGTH_LONG).show();
+            }
+            rows.refresh(SettingsMenu.STATES);
+        };
+        final Sheet sheet = new Sheet(this, Tr.t("Rename slot") + " " + slot, Tr.t("Leave it empty to show the "
+                + "scene and time instead."))
+                .view(input)
+                .action(Tr.t("Save"), null, true, false, save)
+                .action(Tr.t("Cancel"), null, false, false, null);
+        // The keyboard can cover the Save button on a landscape phone: its Done key saves too.
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId != android.view.inputmethod.EditorInfo.IME_ACTION_DONE) return false;
+            save.run();
+            sheet.dismiss();
+            return true;
+        });
+        sheet.show();
+        input.requestFocus();
+    }
+
+    /** Puts `name` into slot `slot`'s summary ("" takes it out); the runtime never reads that field. */
+    private boolean writeStateName(int slot, String name) {
+        final java.io.File json = stateFile(slot, ".json");
+        final java.io.File tmp = stateFile(slot, ".name.tmp");
+        try {
+            final org.json.JSONObject o = readStateJson(json);
+            final String clean = cleanStateName(name);
+            if (clean.isEmpty()) o.remove("name");
+            else o.put("name", clean);
+            java.nio.file.Files.write(tmp.toPath(), (o.toString() + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            java.nio.file.Files.move(tmp.toPath(), json.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            return true;
+        } catch (Exception e) {
+            Log.w(TAG, "save state: could not name slot " + slot, e);
+            tmp.delete();
+            return false;
         }
     }
 
-    /** Asks the game for it, closes the menu (it is done at the game's next frame) and waits for the answer. */
-    private void startStateOp(int op, int slot, SettingsMenu rows) {
+    /** A save or load is still waiting for its answer: says so, and Delete and Rename wait for it. */
+    private boolean stateOpRunning() {
+        if (stateOpSlot == 0) return false;
+        Toast.makeText(this, Tr.t("Another save or load is still running."), Toast.LENGTH_SHORT).show();
+        return true;
+    }
+
+    /**
+     * Asks the game for it, closes the menu (it is done at the game's next frame) and waits for the answer.
+     * `keepName`: the name a save over a named slot puts back into the new summary.
+     */
+    private void startStateOp(int op, int slot, SettingsMenu rows, String keepName) {
         if (!nativeReady) return;
         boolean accepted;
         try {
@@ -985,9 +1153,12 @@ public final class GameActivity extends SDLActivity
             showStateResult(nativeStateResult());
             return;
         }
+        stateOpSlot = slot;
+        stateOpName = op == 1 && keepName != null ? keepName : "";
         if (rows.resumeGame != null) rows.resumeGame.run();
-        Toast.makeText(this, (op == 1 ? Tr.t("Saving state to slot") : Tr.t("Loading state from slot")) + " " + slot + "…",
-                Toast.LENGTH_SHORT).show();
+        // A load says nothing on screen: the game going back to that moment shows it (the owner's call,
+        // 2026-12-17). A failed or refused load still says why.
+        if (op == 1) Toast.makeText(this, Tr.t("Saving state to slot") + " " + slot + "…", Toast.LENGTH_SHORT).show();
         pollState(0);
     }
 
@@ -999,14 +1170,33 @@ public final class GameActivity extends SDLActivity
             } catch (UnsatisfiedLinkError ignored) {
             }
             if (result == null || result.isEmpty()) {
-                if (tries < 200) pollState(tries + 1);  // 40 s
+                if (tries < 200) {
+                    pollState(tries + 1);  // 40 s
+                } else {
+                    stateOpSlot = 0;
+                    stateOpName = "";
+                }
                 return;
             }
+            finishStateOp(result);
             showStateResult(result);
         }, 200);
     }
 
-    /** The runtime's answer ("saved|slot|size|time", "loaded|slot|scene|time", "fail|slot|why"...) as a toast. */
+    /** The asked save or load answered: a save over a named slot gets its name back; an open menu is redrawn. */
+    private void finishStateOp(String result) {
+        final String keepName = stateOpName;
+        final int slot = stateOpSlot;
+        stateOpSlot = 0;
+        stateOpName = "";
+        if (result.startsWith("saved|") && !keepName.isEmpty() && slot != 0) writeStateName(slot, keepName);
+        if (stateMenu != null) stateMenu.refresh(SettingsMenu.STATES);  // the menu opened again meanwhile
+    }
+
+    /**
+     * The runtime's answer ("saved|slot|size|time", "loaded|slot|scene|time", "fail|slot|why"...) as a toast;
+     * none for a load that worked.
+     */
     private void showStateResult(String result) {
         if (result == null || result.isEmpty()) {
             Toast.makeText(this, Tr.t("Another save or load is still running."), Toast.LENGTH_SHORT).show();
@@ -1016,17 +1206,17 @@ public final class GameActivity extends SDLActivity
         final String kind = part[0];
         final String slot = part.length > 1 ? part[1] : "";
         final String detail = part.length > 2 ? part[2] : "";
+        Log.i(TAG, "save state: " + result);
         String text;
         switch (kind) {
             case "saved": text = Tr.t("State saved to slot") + " " + slot + " (" + detail + ")"; break;
-            case "loaded": text = Tr.t("State loaded from slot") + " " + slot; break;
+            case "loaded": return;
             case "nosave": text = Tr.t("Can't save right now (loading, a movie or the game is saving). Try again in a moment."); break;
             case "noload": text = Tr.t("Can't load here right now. Try again in a battle, a menu or the title screen."); break;
             case "busy": text = Tr.t("Another save or load is still running."); break;
             case "off": text = Tr.t("Save states are off:") + " " + detail; break;
             default: text = Tr.t("Save state failed:") + " " + detail; break;
         }
-        Log.i(TAG, "save state: " + result);
         Toast.makeText(this, text, Toast.LENGTH_LONG).show();
     }
 

@@ -86,10 +86,13 @@ schema 1 are refused by schema 2).
 ## Turning it on and testing
 
 - In the game: Pause > Settings > System > **Save States (Experimental)**. The pause screen then has
-  **Save State**, opening the category with slots 1-3 (Save, Load with a confirmation; scene and time shown).
+  **Save State**, opening the category with slots 1-3: each row has Save, Load, Delete and Rename (a save over a
+  used slot, a load and a delete confirm first; the row shows the scene and time, and the name Rename gave it).
+  A load that works shows no message; a refused or failed one says why.
   Hidden in LAN games. env.txt `BASARA_SAVESTATE=1` shows it whatever the setting says; `BASARA_SAVESTATE=0`
   turns it off in the runtime too.
-- Files: `Basara2Heroes/States/slotN.sbs` (+ `.json` summary), the game save backed up before every load in
+- Files: `Basara2Heroes/States/slotN.sbs` (+ `.json` summary; the app adds `"name"` there on Rename and puts it
+  back after a save over that slot, the runtime never reads it), the game save backed up before every load in
   `States/nand_backup` (last five).
 - Test switches (env.txt): `BASARA_STATE_REQ=/sdcard/Basara2Heroes/state.req` (write `save 1` / `load 1` into
   that file), `BASARA_STATE_SCRIPT=30:save1,60:load1` (seconds from the first frame head),

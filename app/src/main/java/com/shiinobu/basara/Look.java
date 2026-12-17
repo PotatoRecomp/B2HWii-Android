@@ -405,12 +405,8 @@ final class Look {
     static boolean controllerConnected() {
         for (int id : InputDevice.getDeviceIds()) {
             final InputDevice device = InputDevice.getDevice(id);
-            if (device == null || device.isVirtual()) continue;
-            final int sources = device.getSources();
-            if ((sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
-                    || (sources & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK) {
-                return true;
-            }
+            // A keyboard-mode pad (cheap Bluetooth pads, PS3 clones) counts too: the game reads it as one.
+            if (PadLayout.isPad(device)) return true;
         }
         return false;
     }

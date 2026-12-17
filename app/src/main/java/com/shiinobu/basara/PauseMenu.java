@@ -559,7 +559,8 @@ final class PauseMenu {
         final InputDevice device = event.getDevice();
         final int sources = event.getSource() | (device != null ? device.getSources() : 0);
         return (sources & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
-                || (sources & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
+                || (sources & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                || (device != null && org.libsdl.app.SDLControllerManager.isKeyboardOnlyPad(device));
     }
 
     // --- pieces ----------------------------------------------------------------------------------

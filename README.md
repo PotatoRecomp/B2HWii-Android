@@ -17,11 +17,11 @@ Port made by xu@shiinobu, continuing the work of WitherBlitz with the help of Wi
 
 <div align="justify">
 
-**Contents:** [Status](#status) · [Features](#features) · [Getting started](#getting-started) · [Saves and save states](#saves-and-save-states) · [Mods and textures](#mods-and-textures) · [Reporting a problem](#reporting-a-problem) · [Building](#building) · [Credits](#credits) · [License](#license)
+**Contents:** [Status](#status) · [Features](#features) · [Getting started](#getting-started) · [Moving from 1.x to 2.0](#moving-from-1x-to-20) · [Saves and save states](#saves-and-save-states) · [Mods and textures](#mods-and-textures) · [Reporting a problem](#reporting-a-problem) · [Building](#building) · [Credits](#credits) · [License](#license)
 
 ## Status
 
-**Current release: [1.3.0](../../releases/latest)** (December 2026). The whole game is playable on Android and Windows, from boot through Story, Gaiden, Conquest, Tournament and Duel, with sound, saving and loading. 1.3.0 brings save states, mods, many more gamepads, 60 fps movies, a new menu design and faster battles. What changed in each version is on [Releases](../../releases) and in the app under **What's New**.
+**Current release: [2.0](../../releases/latest)** (December 2026). The whole game is playable on Android and Windows, from boot through Story, Gaiden, Conquest, Tournament and Duel, with sound, saving and loading. 2.0 brings save states, mods, many more gamepads, 60 fps movies, a new menu design and faster battles. **2.0 is signed with a new key: coming from 1.x, see [Moving from 1.x to 2.0](#moving-from-1x-to-20).** All changes since 1.2.1-hotfix: [`CHANGELOG.md`](CHANGELOG.md). What changed in each version is on [Releases](../../releases) and in the app under **What's New**.
 
 ### Tested phones
 
@@ -31,29 +31,29 @@ Results from our own phones and from testers' logs (Share Log). "Version" is the
 
 | Phone | Chip / GPU | Android | Battles | Version |
 |---|---|---|---|---|
-| vivo I2405 | Snapdragon 8-class / Adreno 825 | 17 | 60 fps at 3x–4x | 1.3.0 test |
+| vivo I2405 | Snapdragon 8-class / Adreno 825 | 17 | 60 fps at 3x–4x | 2.0 test |
 | RedMagic 8S Pro | Snapdragon 8 Gen 2 / Adreno 740 | 14 | 60 fps | 1.1 |
-| Xiaomi Pad / phone with SD870 | Snapdragon 870 / Adreno 650 | 14 | 60 fps at 3x with FSR | 1.3.0 test |
-| Poco X6 | Snapdragon 7s Gen 2 / Adreno 710 | 16 | 60 fps at 1.5x; title movie 60 fps | 1.3.0 test |
+| Xiaomi Pad / phone with SD870 | Snapdragon 870 / Adreno 650 | 14 | 60 fps at 3x with FSR | 2.0 test |
+| Poco X6 | Snapdragon 7s Gen 2 / Adreno 710 | 16 | 60 fps at 1.5x; title movie 60 fps | 2.0 test |
 | Poco X7 Pro | Dimensity 8400 / Mali-G720 MC7 | | 48–60 fps | 1.0 |
 | Infinix GT30 | Dimensity 7300 / Mali-G615 | | 48–60 fps | 1.0 |
-| Infinix X6837 | Helio G99 / Mali-G57 MC2 (panvk) | 14 | 60 fps with Dynamic Resolution | 1.3.0 test |
+| Infinix X6837 | Helio G99 / Mali-G57 MC2 (panvk) | 14 | 60 fps with Dynamic Resolution | 2.0 test |
 | Redmi Note 12 Pro | Snapdragon 732G / Adreno 618 | | 35–57 fps, about 51 in busy battles | 1.2 |
-| Xiaomi / OPPO with Snapdragon 680 | Snapdragon 680 / Adreno 610 | 15 | 50–60 fps at 1x | 1.3.0 test |
-| Redmi 9 | Helio G80 / Mali-G52 MC2 | | 58–60 fps | 1.3.0 test |
-| Xiaomi with MT6769 | Helio G85-class / Mali-G52 MC2 | 16 | about 58 fps; two-player Duel is CPU-limited (1x, FSR Off advised) | 1.3.0 test |
-| vivo V2109 | Helio G85 / Mali-G52 MC2 | 13 | about 30 fps on the malisx2 driver; use the System driver | 1.3.0 test |
+| Xiaomi / OPPO with Snapdragon 680 | Snapdragon 680 / Adreno 610 | 15 | 50–60 fps at 1x | 2.0 test |
+| Redmi 9 | Helio G80 / Mali-G52 MC2 | | 58–60 fps | 2.0 test |
+| Xiaomi with MT6769 | Helio G85-class / Mali-G52 MC2 | 16 | about 58 fps; two-player Duel is CPU-limited (1x, FSR Off advised) | 2.0 test |
+| vivo V2109 | Helio G85 / Mali-G52 MC2 | 13 | about 30 fps on the malisx2 driver; use the System driver | 2.0 test |
 | realme 5 | Snapdragon 665 / Adreno 610 | 10 | about 30 fps on Vulkan | 1.1 |
 | Redmi Note 7 | Snapdragon 660 / Adreno 512 | 10 | about 22 fps (OpenGL ES, 30 FPS Lock, 0.5x) | 1.1 |
 | itel A666LN | Unisoc T606 / Mali-G57 MP1 | | 23–38 fps, with Ultra Low | 1.2 test |
 
-**PowerVR** (many MediaTek and Unisoc phones): improved in 1.3.0 (faster shaders on B-Series), still less tested. Use **Ultra Low** on the older Rogue GPUs, and send **Share Log** when something goes wrong.
+**PowerVR** (many MediaTek and Unisoc phones): improved in 2.0 (faster shaders on B-Series), still less tested. Use **Ultra Low** on the older Rogue GPUs, and send **Share Log** when something goes wrong.
 
 | Phone | Chip / GPU | Android | Result | Version |
 |---|---|---|---|---|
-| Xiaomi with MT6855 | Dimensity (MT6855) / PowerVR BXM-8-256 | | GPU-limited at 2x; 1x–1.5x advised; faster float shaders in 1.3.0 | 1.3.0 test |
+| Xiaomi with MT6855 | Dimensity (MT6855) / PowerVR BXM-8-256 | | GPU-limited at 2x; 1x–1.5x advised; faster float shaders in 2.0 | 2.0 test |
 | OPPO CPH2209 | Helio P90 / PowerVR GM9446 | 12 | about 30 fps | 1.2 test |
-| OPPO CPH2239 | Helio G35 / PowerVR GE8320 | 11 | plays at 0.5x; CPU-limited (the game wants faster cores) | 1.3.0 test |
+| OPPO CPH2239 | Helio G35 / PowerVR GE8320 | 11 | plays at 0.5x; CPU-limited (the game wants faster cores) | 2.0 test |
 | Samsung SM-A045F | Helio G35-class / PowerVR GE8320 | 14 | runs, about 11 fps: its CPU is below what the game needs | 1.1 |
 
 Your phone is not here, or runs differently? Send a Share Log (see [Reporting a problem](#reporting-a-problem)), working or not: these reports are what fills this list.
@@ -82,7 +82,19 @@ Your phone is not here, or runs differently? Send a Share Log (see [Reporting a 
 4. For Indonesian, open **Translation Patch** on the start screen and install it.
 5. The first start chooses settings for your phone. Change them any time from Settings or the game's pause menu (Back, or the gear).
 
-The app checks this repository for new versions and installs them (Auto Update, or Settings > System > Check for Updates). Installing a new version over the old one keeps your save and settings. Test builds (`1.2.1-opt-…`) are signed differently: uninstall them before installing a release (your save in `Basara2Heroes` stays).
+The app checks this repository for new versions and installs them (Auto Update, or Settings > System > Check for Updates). From 2.0 on, installing a new version over the old one keeps your save and settings. Test builds (`1.2.1-opt-…`) are signed differently: uninstall them before installing a release (your save in `Basara2Heroes` stays).
+
+## Moving from 1.x to 2.0
+
+2.0 is signed with a new release key (agreed with the original developer). Android cannot install it over 1.x, and 1.x cannot update itself to it, so this is needed once:
+
+1. In 1.x: **Settings > Save Data > Back Up**. Your save goes to `Basara2Heroes/Saves` (1.2.1 also copies it to `Basara2Heroes/Saves/Auto` by itself when it has file access).
+2. Uninstall 1.x.
+3. Install 2.0 from the [latest release](../../releases/latest), open it and choose your game file again. **Read directly** plays the ISO/RVZ where it is, without the 4 GB extraction.
+4. The save comes back by itself from `Basara2Heroes/Saves/Auto`; if it does not, use **Settings > Save Data > Import** with the backup.
+5. For Indonesian, install the patch again from **Translation Patch** on the start screen.
+
+What stays: everything in `Basara2Heroes` (save backups, textures, mods, logs, patch files) and your ISO/RVZ. What goes with the old app: the unpacked game in `Android/data`, the installed translation patch and the settings (touch layout included). From 2.0 on, updates install over the app again.
 
 ## Saves and save states
 
@@ -124,8 +136,8 @@ tools\b-android.ps1 -Mode stage
 tools\b-android.ps1 -Mode build -BuildDir generated\android-build10     # libmain10.so (aurora10/, WebGPU 1.0)
 tools\b-android.ps1 -Mode stage10 -BuildDir generated\android-build10
 cd app
-..\third_party\gradle\bin\gradle.bat assembleRelease "-PbasaraVersionName=1.3.0" "-PbasaraVersionCode=60" --no-daemon -q
-# In PowerShell quote each -P...=x.y, or "1.3.0" splits. -PbasaraUnsigned leaves the APK unsigned.
+..\third_party\gradle\bin\gradle.bat assembleRelease "-PbasaraVersionName=2.0" "-PbasaraVersionCode=200" --no-daemon -q
+# In PowerShell quote each -P...=x.y, or "2.0" splits. -PbasaraUnsigned leaves the APK unsigned.
 ```
 
 Optional: `tools\b-pgo.ps1` for a profile-guided (PGO + ThinLTO) Android build. How a release is signed and published: [`tools/b-release.md`](tools/b-release.md).

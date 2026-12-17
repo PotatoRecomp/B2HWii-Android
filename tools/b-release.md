@@ -6,37 +6,36 @@ test builds (`1.2.1-opt-pgoNN`) stay manual installs.
 
 ## Signing key: use this one, and no other
 
-The APK of a release **must** be signed with the certificate the official releases already use, or Android refuses
-to install it over a player's app (signature mismatch) and the updater fails:
+From 2.0 on, releases are signed with the project's own release key (DeZer04, agreed with the original developer):
 
-- SHA-256: `B6:6B:E8:26:4C:A5:60:E9:92:30:21:58:0E:78:71:62:3C:34:6F:94:2E:B7:A1:E6:58:36:0E:B2:22:7B:FD:29`
-- SHA-1: `D7:C6:E4:03:0B:AF:E4:22:C4:78:12:28:B6:8C:40:0A:94:18:8E:A0`
+- Owner `CN=DeZer04, OU=SBH2HEROES-INDO, O=DeZer04, C=ID`, RSA 4096, valid until 2126
+- SHA-256 `11:95:0A:29:E5:FD:FB:5E:19:A2:AC:8A:10:69:3F:22:9D:27:07:38:96:62:8B:94:45:10:D6:F0:8E:EE:63:7F`
+- SHA-1 `1E:46:76:19:54:B9:51:12:DA:59:A6:D4:82:EC:D6:F9:16:A6:55:54`
 
-`v1.2.1-hotfix` (basara2heroes-1.2.1-hotfix-android-arm64.apk) carries it; `apksigner` shows it as an Android
-debug certificate (`CN=Android Debug, O=Android, C=US`), i.e. the debug keystore of the machine that built the
-official releases. The repo holds no keystore and no signing config (`app/build.gradle` signs release builds with
-`signingConfigs.debug`), so the keystore has to come from the owner. Never commit it, and never write its passwords
-into a file.
+Every later release must carry this certificate, or Android refuses to install it over a player's app and the updater
+fails. Keep the keystore and its passwords out of the repository and backed up; losing them means players must
+uninstall again. Releases 1.0 to 1.2.1-hotfix were signed with a different key (SHA-256 `B6:6B:E8:26:…:FD:29`, an
+Android debug certificate), which is why 2.0 cannot install over them.
 
-Before signing, check the keystore you were given:
-
-```
-keytool -list -v -keystore <keystore> -alias <alias>      # asks for the password
-```
-
-Its SHA-256 must equal the one above. A build machine's own `~/.android/debug.keystore` is a different key unless it
-is the machine that built the official releases.
-
-After building, verify the APK itself:
+Sign the unsigned APK (`-PbasaraUnsigned`) with build-tools, then verify:
 
 ```
-apksigner verify --print-certs <apk>                      # build-tools; SHA-256 must be B6:6B:E8:26…
+apksigner sign --ks <release keystore> --ks-key-alias sbh2 --ks-pass env:KSP --key-pass env:KP --out <signed>.apk <unsigned>.apk
+apksigner verify --print-certs <signed>.apk                # SHA-256 must be 11:95:0A:29…63:7F
 ```
+
+(`KSP`/`KP` set from the keystore's properties for that command only; never print or commit them.)
+
+### Asset name
+
+The updater installs the asset whose name ends in `-android-arm64.apk`. **2.0 only** is attached as
+`basara2heroes-2.0-arm64.apk`, without that ending, so 1.x apps (old key) do not download it and fail to install;
+their players follow the release notes instead. From 2.0.1 on, use `basara2heroes-X.Y.Z-android-arm64.apk` again.
 
 ## Build
 
 - Online updates on: package **without** `-PbasaraOfflineUpdates` (the test packaging passes it).
-- `-PbasaraVersionName=<X.Y.Z>`, exactly the tag without the `v` (`Updater.isNewer` compares the tag with the
+- `-PbasaraVersionName=<X.Y.Z>`, exactly the tag without the `v` (2.0: `2.0`, versionCode 200) (`Updater.isNewer` compares the tag with the
   installed versionName).
 - `-PbasaraVersionCode=<N>` above every earlier release (the test builds use 1000; a release must be higher than
   anything a player may have installed from a release).
@@ -44,7 +43,8 @@ apksigner verify --print-certs <apk>                      # build-tools; SHA-256
 
 ## Publish (only when the owner says "rilis")
 
-- GitHub release on `PotatoRecomp/B2HWii-Android`, tag `vX.Y.Z`, not a pre-release.
+- Push the release commit as the branch `release-X.Y.Z` (as release-1.0 … release-1.2.1) and fast-forward `main` to it.
+- GitHub release on `PotatoRecomp/B2HWii-Android`, tag `vX.Y.Z` on that commit, not a pre-release.
 - Attach the APK as `basara2heroes-X.Y.Z-android-arm64.apk` (the updater takes the asset ending in
   `-android-arm64.apk` and checks GitHub's SHA-256 digest of it).
 - Optional: `<!-- basara-min-version: X.Y.Z -->` in the release body makes older versions update first.

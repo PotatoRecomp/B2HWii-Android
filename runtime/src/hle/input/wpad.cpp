@@ -2,9 +2,13 @@
 #include "hle_stubs.h"
 #include "memory.h"
 #include "hle/controller_status_contract.h"
+#include "runtime_log.h"
 #include "wii_remote_input.h"
 
+#include <atomic>
 #include <cstdint>
+
+#include <dolphin/pad.h>
 
 void NandQueueIosCallback(uint32_t callbackPtr, int32_t result, uint32_t callbackArg);
 
@@ -165,10 +169,52 @@ extern "C" int32_t WPADProbe_HLE(uint32_t chan, uint32_t typePtr)
 }
 PPC_NATIVE_OVERRIDE(803D94FC, WPADProbe_HLE, int32_t, (uint32_t chan, uint32_t typePtr), (chan, typePtr));
 
+// Game rumble (Android Settings > Controls > Game Rumble: 0 off, 1 the gamepad; the PC overlay's
+// "Controller vibration" too). The game turns a Wii Remote's motor on and off; the change goes to the
+// controller playing that channel, which is aurora's PAD port of the same number (VirtualRemote): a
+// gamepad's vibrator through SDL (Android: its Vibrator; SDL repeats the request while it is on), or a
+// real Wii Remote's own motor through SDL's Wii driver. As SB3 Utage (WPAD_HLE_* there).
+extern "C" bool PAD_HLE_RumbleEnabled();
+
+namespace {
+std::atomic<uint32_t> g_wpadMotorBits{0};
+std::atomic<int> g_wpadRumbleMode{1};
+}  // namespace
+
+extern "C" uint32_t WPAD_HLE_MotorBits() { return g_wpadMotorBits.load(std::memory_order_relaxed); }
+
+extern "C" void WPAD_HLE_StopMotors() {
+    const uint32_t bits = g_wpadMotorBits.exchange(0, std::memory_order_relaxed);
+    for (uint32_t chan = 0; chan < WpadContract::kChannelCount && chan < PAD_CHANMAX; ++chan) {
+        if ((bits & (1u << chan)) != 0) PADControlMotor(chan, PAD_MOTOR_STOP);
+    }
+}
+
+// Only stores the mode: the motors are driven from the game's thread (WPADControlMotor_HLE), which is
+// where aurora's controller list changes; a motor on when the mode goes to 0 is stopped by the game's next
+// command for it (the game repeats it every frame) or the next one of any channel.
+extern "C" void WPAD_HLE_SetRumbleMode(int mode) {
+    g_wpadRumbleMode.store(mode, std::memory_order_relaxed);
+}
+
 extern "C" void WPADControlMotor_HLE(uint32_t chan, uint32_t command)
 {
-    (void)chan;
-    (void)command;
+    if (chan >= WpadContract::kChannelCount || chan >= PAD_CHANMAX) return;
+    static bool s_logged = false;
+    if (!s_logged && command != 0) {
+        s_logged = true;
+        RT_LOGF(RT_TAG_HLE, "rumble: the game drives the Wii Remote motor (channel %u)\n", chan);
+    }
+    const bool allowed = g_wpadRumbleMode.load(std::memory_order_relaxed) != 0 && PAD_HLE_RumbleEnabled();
+    if (!allowed && g_wpadMotorBits.load(std::memory_order_relaxed) != 0) {
+        WPAD_HLE_StopMotors();  // Game Rumble turned off while a motor ran
+    }
+    const bool on = command != 0 && allowed;
+    const uint32_t bit = 1u << chan;
+    const uint32_t before = on ? g_wpadMotorBits.fetch_or(bit, std::memory_order_relaxed)
+                               : g_wpadMotorBits.fetch_and(~bit, std::memory_order_relaxed);
+    if (((before & bit) != 0) == on) return;  // unchanged: the game repeats its command every frame
+    PADControlMotor(chan, on ? PAD_MOTOR_RUMBLE : PAD_MOTOR_STOP);
 }
 PPC_NATIVE_OVERRIDE(803D9A2C, WPADControlMotor_HLE, void, (uint32_t chan, uint32_t command), (chan, command));
 

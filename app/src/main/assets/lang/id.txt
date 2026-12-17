@@ -1334,3 +1334,24 @@ Your game's %s is damaged.	File %s di game-mu rusak.
 The mods make %s larger than 4 GB.	Mod membuat %s lebih besar dari 4 GB.
 Updated by RecompLauncher	Diupdate lewat RecompLauncher
 RecompLauncher installs each new version of the app itself. Update it there; your settings and saves stay.	RecompLauncher memasang sendiri setiap versi baru aplikasi ini. Update lewat RecompLauncher; setelan dan save tetap aman.
+Gamepad	Gamepad
+Touch	Sentuh
+Controller Test	Tes Kontroler
+Game Rumble	Getar Game
+Button Labels	Label Tombol
+bottom	bawah
+right	kanan
+left	kiri
+top	atas
+left stick press	tekan stik kiri
+right stick press	tekan stik kanan
+Swap A/B and X/Y	Tukar A/B dan X/Y
+For a pad whose A and B (or X and Y) come out the wrong way round in the game.	Untuk gamepad yang A dan B (atau X dan Y)-nya terbalik di game.
+Button names as on a %s pad (Settings > Controls > Button Labels).	Nama tombol seperti pada gamepad %s (Pengaturan > Kontrol > Label Tombol).
+Press buttons and move the sticks: what Android and the game see shows below. Hold START to close.	Tekan tombol dan gerakkan stik: yang dibaca Android dan game tampil di bawah. Tahan START untuk menutup.
+No gamepad connected.	Tidak ada gamepad yang terhubung.
+what the game reads	yang dibaca game
+Start the game and open this test from its menu to see this part.	Mulai game lalu buka tes ini dari menunya untuk melihat bagian ini.
+What Android and the game read from each connected pad, live, with Copy for a report.	Yang dibaca Android dan game dari tiap gamepad yang terhubung, langsung, dengan Salin untuk laporan.
+The letters the menus and Gamepad Buttons use for a pad's buttons. Auto reads them from the pad: a Nintendo pad selects with B, at the bottom.	Huruf yang dipakai menu dan Tombol Gamepad untuk tombol gamepad. Otomatis membacanya dari gamepad: gamepad Nintendo memilih dengan B, di bawah.
+The game's own rumble on a gamepad that can vibrate, or on a real Wii Remote.	Getaran bawaan game pada gamepad yang bisa bergetar, atau pada Wii Remote asli.

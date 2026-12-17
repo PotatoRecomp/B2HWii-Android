@@ -22,11 +22,16 @@
 #include "netplay_start.h"
 #include "netplay_ui.h"
 
+#include <SDL3/SDL_gamepad.h>
+#include <SDL3/SDL_init.h>
+#include <SDL3/SDL_joystick.h>
 #include <SDL3/SDL_system.h>
 #include <jni.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <thread>
 
@@ -151,6 +156,93 @@ JNIEXPORT void JNICALL Java_com_shiinobu_basara_GameActivity_nativeSetDisableFog
 JNIEXPORT void JNICALL Java_com_shiinobu_basara_GameActivity_nativeSetReduceEffects(JNIEnv*, jclass, jboolean on)
 {
     aurora_set_reduce_effects(on == JNI_TRUE);
+}
+
+void WPAD_HLE_SetRumbleMode(int mode);
+
+// GameActivity.nativeSetRumble: Settings > Controls > Game Rumble (0 off, 1 the gamepad; hle/input/wpad.cpp).
+JNIEXPORT void JNICALL Java_com_shiinobu_basara_GameActivity_nativeSetRumble(JNIEnv*, jclass, jint mode)
+{
+    WPAD_HLE_SetRumbleMode(static_cast<int>(mode));
+}
+
+// GameActivity.nativeGamepadReport: Settings > Controls > Controller Test. What SDL made of every pad,
+// a few lines each: name, ids, GUID, the player port (aurora sets it as SDL's player index), whether it is a
+// gamepad and its mapping, and the SDL buttons and sticks held now (what the game reads). Called about ten
+// times a second while the test is open, on the UI thread: SDL's joystick lock is held for the whole read,
+// so the game thread cannot close a pad under it (it holds that lock only briefly since the device listener).
+JNIEXPORT jstring JNICALL Java_com_shiinobu_basara_GameActivity_nativeGamepadReport(JNIEnv* env, jclass)
+{
+    std::string out;
+    if (SDL_WasInit(SDL_INIT_JOYSTICK) != 0) {
+        SDL_LockJoysticks();
+        int count = 0;
+        SDL_JoystickID* ids = SDL_GetJoysticks(&count);
+        char line[256];
+        for (int i = 0; ids != nullptr && i < count; ++i) {
+            const SDL_JoystickID id = ids[i];
+            const char* name = SDL_GetJoystickNameForID(id);
+            char guid[33] = {};
+            SDL_GUIDToString(SDL_GetJoystickGUIDForID(id), guid, sizeof(guid));
+            const int player = SDL_GetJoystickPlayerIndexForID(id);
+            std::snprintf(line, sizeof(line), "%s (%04x:%04x) - %s%s, guid %s\n", name != nullptr ? name : "?",
+                          SDL_GetJoystickVendorForID(id), SDL_GetJoystickProductForID(id),
+                          player >= 0 ? "player " : "no player", player >= 0 ? std::to_string(player + 1).c_str() : "",
+                          guid);
+            out += line;
+            if (!SDL_IsGamepad(id)) {
+                out += "  no gamepad mapping: the game does not read it\n";
+            } else if (char* mapping = SDL_GetGamepadMappingForID(id)) {
+                // "guid,name,bindings": the bindings are what tells a pad's layout apart
+                const char* bindings = mapping;
+                for (int commas = 0; *bindings != '\0' && commas < 2; ++bindings) {
+                    if (*bindings == ',') ++commas;
+                }
+                out += "  mapping: ";
+                out += bindings;
+                out += "\n";
+                SDL_free(mapping);
+            }
+            if (SDL_Gamepad* gamepad = SDL_GetGamepadFromID(id)) {
+                std::string held;
+                for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT; ++b) {
+                    if (SDL_GetGamepadButton(gamepad, static_cast<SDL_GamepadButton>(b))) {
+                        const char* button = SDL_GetGamepadStringForButton(static_cast<SDL_GamepadButton>(b));
+                        held += held.empty() ? "" : " ";
+                        held += button != nullptr ? button : "?";
+                    }
+                }
+                for (int a = 0; a < SDL_GAMEPAD_AXIS_COUNT; ++a) {
+                    const float value = SDL_GetGamepadAxis(gamepad, static_cast<SDL_GamepadAxis>(a)) / 32767.0f;
+                    if (std::fabs(value) >= 0.1f) {
+                        const char* axis = SDL_GetGamepadStringForAxis(static_cast<SDL_GamepadAxis>(a));
+                        std::snprintf(line, sizeof(line), "%s%s=%.2f", held.empty() ? "" : " ", axis != nullptr ? axis : "?",
+                                      value);
+                        held += line;
+                    }
+                }
+                out += "  game sees: ";
+                out += held.empty() ? "-" : held;
+                out += "\n";
+            } else if (SDL_Joystick* joystick = SDL_GetJoystickFromID(id)) {
+                std::string held;
+                for (int b = 0; b < SDL_GetNumJoystickButtons(joystick); ++b) {
+                    if (SDL_GetJoystickButton(joystick, b)) held += (held.empty() ? "b" : " b") + std::to_string(b);
+                }
+                out += "  joystick buttons held: ";
+                out += held.empty() ? "-" : held;
+                out += "\n";
+            }
+        }
+        if (ids == nullptr || count == 0) out += "SDL has no controller\n";
+        SDL_free(ids);
+        SDL_UnlockJoysticks();
+    }
+    // NewStringUTF takes modified UTF-8: anything past ASCII in a pad's name becomes '?'
+    for (char& c : out) {
+        if (static_cast<unsigned char>(c) >= 0x80) c = '?';
+    }
+    return env->NewStringUTF(out.c_str());
 }
 
 // GameActivity.nativeSetGamepadMap: Settings > Controls > Gamepad Buttons (virtual_remote.h).

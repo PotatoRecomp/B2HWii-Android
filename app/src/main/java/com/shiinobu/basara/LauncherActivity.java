@@ -646,7 +646,10 @@ public final class LauncherActivity extends Activity {
         if (hintsShown) {
             final LinearLayout hints = new LinearLayout(this);
             hints.setGravity(Gravity.CENTER);
-            final String[][] keys = {{"A", Tr.t("Choose")}, {"B", Tr.t("Back")}, {"START", Tr.t("Play")}};
+            // The letters on the pad in hand (PadLayout): a Nintendo pad chooses with B, at the bottom.
+            final int labels = PadLayout.current(this);
+            final String[][] keys = {{PadLayout.confirm(labels), Tr.t("Choose")}, {PadLayout.back(labels), Tr.t("Back")},
+                    {"START", Tr.t("Play")}};
             for (String[] key : keys) {
                 final LinearLayout hint = Look.padHint(this, key[0], key[1]);
                 final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(

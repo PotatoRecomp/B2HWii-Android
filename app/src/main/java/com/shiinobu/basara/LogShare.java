@@ -160,7 +160,41 @@ final class LogShare {
                 + "gpu driver: " + (settings.gpuDriver().isEmpty() ? "system" : settings.gpuDriver())
                 + ", renderer " + AppSettings.rendererName(settings.renderer()).toLowerCase(java.util.Locale.ROOT) + "\n"
                 + "translation patch: " + GamePatch.logName(context, settings.activePatch()) + "\n"
-                + "mods: " + Mods.logLine(context, settings) + "\n";
+                + "mods: " + Mods.logLine(context, settings) + "\n"
+                + controllers();
+    }
+
+    /**
+     * The controllers Android sees (SB3 Utage 4bbc0f3), for reports of a gamepad that does nothing in the
+     * game (a PS3 pad, cheap USB and Bluetooth pads): name, vendor:product, what it says it is, whether it has
+     * the gamepad face buttons or only BUTTON_1..16, its axes and the button labels the app shows for it. The
+     * game's log says what SDL made of each ("[android] gamepads:", "joystick added", "controller connected").
+     */
+    static String controllers() {
+        final StringBuilder out = new StringBuilder();
+        for (int id : android.view.InputDevice.getDeviceIds()) {
+            final android.view.InputDevice d = android.view.InputDevice.getDevice(id);
+            if (d == null || d.isVirtual()) continue;
+            final int s = d.getSources();
+            final boolean pad = (s & android.view.InputDevice.SOURCE_GAMEPAD) == android.view.InputDevice.SOURCE_GAMEPAD;
+            final boolean joystick = (s & android.view.InputDevice.SOURCE_JOYSTICK) == android.view.InputDevice.SOURCE_JOYSTICK;
+            final boolean dpad = (s & android.view.InputDevice.SOURCE_DPAD) == android.view.InputDevice.SOURCE_DPAD;
+            final boolean keyboard = (s & android.view.InputDevice.SOURCE_KEYBOARD) == android.view.InputDevice.SOURCE_KEYBOARD;
+            final boolean mouse = (s & android.view.InputDevice.SOURCE_MOUSE) == android.view.InputDevice.SOURCE_MOUSE;
+            // The phone's own keys and touch screen are not external; a pad may report only keyboard or dpad.
+            if (!pad && !joystick && !(d.isExternal() && (dpad || keyboard || mouse))) continue;
+            final boolean[] keys = d.hasKeys(android.view.KeyEvent.KEYCODE_BUTTON_A, android.view.KeyEvent.KEYCODE_BUTTON_1);
+            out.append("controller: ").append(d.getName())
+                    .append(String.format(Locale.ROOT, " (%04x:%04x)", d.getVendorId(), d.getProductId()))
+                    .append(pad ? " gamepad" : "").append(joystick ? " joystick" : "").append(dpad ? " dpad" : "")
+                    .append(keyboard ? " keyboard" : "").append(mouse ? " mouse" : "")
+                    .append(d.isExternal() ? "" : " built-in")
+                    .append(", buttons A/B ").append(keys[0] ? "yes" : "no")
+                    .append(", 1-16 ").append(keys[1] ? "yes" : "no")
+                    .append(", axes ").append(d.getMotionRanges().size())
+                    .append(", labels ").append(PadLayout.name(PadLayout.of(d))).append('\n');
+        }
+        return out.length() > 0 ? out.toString() : "controller: none connected\n";
     }
 
     static void copyDeviceInfo(Context context) {

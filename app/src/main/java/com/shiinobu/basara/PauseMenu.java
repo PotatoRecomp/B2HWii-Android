@@ -169,7 +169,10 @@ final class PauseMenu {
         names.addView(Look.heading(a, Tr.t("Paused"), compact ? 22 : 26));
         header.addView(names, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         if (pad) {
-            header.addView(hints(new String[] {"A", Tr.t("Select")}, new String[] {"B", Tr.t("Resume")},
+            // The letters on the pad in hand (PadLayout): a Nintendo pad selects with B, at the bottom.
+            final int labels = PadLayout.current(a);
+            header.addView(hints(new String[] {PadLayout.confirm(labels), Tr.t("Select")},
+                    new String[] {PadLayout.back(labels), Tr.t("Resume")},
                     new String[] {"L / R", Tr.t("Switch panel")}));
         }
         page.addView(header, Ui.matchWidth(0));
@@ -379,7 +382,8 @@ final class PauseMenu {
             final LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             hintParams.leftMargin = dp(12);
-            header.addView(hints(new String[] {"L / R", Tr.t("Category")}, new String[] {"B", Tr.t("Close")}),
+            header.addView(hints(new String[] {"L / R", Tr.t("Category")},
+                    new String[] {PadLayout.back(PadLayout.current(game)), Tr.t("Close")}),
                     hintParams);
         }
         content.addView(header, Ui.matchWidth(0));

@@ -48,13 +48,23 @@ final class GamepadButtons {
     /** The list of Classic buttons; tapping one asks for its gamepad button. */
     void show() {
         final Map<String, String> map = parse(settings.gamepadMap());
+        layout = PadLayout.current(activity);
         final Sheet sheet = new Sheet(activity, Tr.t("Gamepad Buttons"),
-                Tr.t("Tap a button, then press the gamepad button you want for it."));
+                Tr.t("Tap a button, then press the gamepad button you want for it.") + " "
+                        + Tr.t("Button names as on a %s pad (Settings > Controls > Button Labels).").replace("%s",
+                                PadLayout.name(layout)));
         for (String[] classic : CLASSIC) {
             final String source = map.get(classic[0]);
             sheet.action(title(classic), source == null ? Tr.t("Not on the gamepad") : sourceName(source),
                     false, false, () -> ask(classic));
         }
+        // A pad that sends the letters printed on it instead of positions (some Nintendo-style pads SDL has no
+        // mapping for) has A and B, X and Y the wrong way round in the game: one tap swaps them back.
+        sheet.action(Tr.t("Swap A/B and X/Y"), Tr.t("For a pad whose A and B (or X and Y) come out the wrong way "
+                + "round in the game."), false, false, () -> {
+            swapFaceButtons();
+            show();
+        });
         sheet.action(Tr.t("Reset to Default"), null, false, true, () -> {
             settings.setGamepadMap("");
             changed.run();
@@ -95,6 +105,20 @@ final class GamepadButtons {
         sheet.show();
     }
 
+    /** The labels the button names use (PadLayout), from the pad in hand when the list opened. */
+    private int layout = PadLayout.XBOX;
+
+    /** Classic A takes B's gamepad button and B takes A's; X and Y the same. */
+    private void swapFaceButtons() {
+        final Map<String, String> map = parse(settings.gamepadMap());
+        final String a = map.get("a"), x = map.get("x");
+        map.put("a", map.get("b"));
+        map.put("b", a);
+        map.put("x", map.get("y"));
+        map.put("y", x);
+        save(map);
+    }
+
     /** Gives `key` the gamepad button `source` (null: none); a Classic button that had it gets this one's old one. */
     private void assign(String key, String source) {
         final Map<String, String> map = parse(settings.gamepadMap());
@@ -107,6 +131,10 @@ final class GamepadButtons {
             }
         }
         map.put(key, source);
+        save(map);
+    }
+
+    private void save(Map<String, String> map) {
         final StringBuilder text = new StringBuilder();
         for (String[] classic : CLASSIC) {
             final String value = map.get(classic[0]);
@@ -143,7 +171,7 @@ final class GamepadButtons {
     }
 
     /** Android's gamepad key codes as SDL names them (SDL's Android joystick code maps them the same way). */
-    private static String keySource(int keyCode) {
+    static String keySource(int keyCode) {
         switch (keyCode) {
             case KeyEvent.KEYCODE_BUTTON_A: return "a";
             case KeyEvent.KEYCODE_BUTTON_B: return "b";
@@ -189,21 +217,23 @@ final class GamepadButtons {
         return null;
     }
 
-    private static String sourceName(String source) {
+    /** The gamepad button at SDL's position `source`, as the pad in hand labels it (PadLayout). */
+    private String sourceName(String source) {
+        final String label = PadLayout.label(layout, source);
         switch (source) {
-            case "a": return "A / Cross (bottom)";
-            case "b": return "B / Circle (right)";
-            case "x": return "X / Square (left)";
-            case "y": return "Y / Triangle (top)";
-            case "leftshoulder": return "LB / L1";
-            case "rightshoulder": return "RB / R1";
-            case "lefttrigger": return "LT / L2";
-            case "righttrigger": return "RT / R2";
-            case "leftstick": return "L3 (left stick press)";
-            case "rightstick": return "R3 (right stick press)";
-            case "start": return "Start";
-            case "back": return "Select / Back";
-            case "guide": return "Home / Guide";
+            case "a": return label + " (" + Tr.t("bottom") + ")";
+            case "b": return label + " (" + Tr.t("right") + ")";
+            case "x": return label + " (" + Tr.t("left") + ")";
+            case "y": return label + " (" + Tr.t("top") + ")";
+            case "leftstick": return label + " (" + Tr.t("left stick press") + ")";
+            case "rightstick": return label + " (" + Tr.t("right stick press") + ")";
+            case "leftshoulder":
+            case "rightshoulder":
+            case "lefttrigger":
+            case "righttrigger":
+            case "start":
+            case "back":
+            case "guide": return label;
             case "dpup": return "D-pad Up";
             case "dpdown": return "D-pad Down";
             case "dpleft": return "D-pad Left";

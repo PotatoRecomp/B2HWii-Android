@@ -1406,8 +1406,19 @@ final class SettingsMenu {
     }
 
     private void showControls() {
+        group(Tr.t("Gamepad"));
         actionRow(Tr.t("Gamepad Buttons"), GamepadButtons.summary(settings), Tr.t("Change"),
                 () -> new GamepadButtons(activity, settings, this::changed).show());
+        actionRow(Tr.t("Controller Test"), Tr.t("What Android and the game read from each connected pad, live, "
+                + "with Copy for a report."), Tr.t("Open"), () -> ControllerTest.show(activity));
+        choiceRow(Tr.t("Button Labels"), Tr.t("The letters the menus and Gamepad Buttons use for a pad's buttons. "
+                        + "Auto reads them from the pad: a Nintendo pad selects with B, at the bottom."),
+                new String[] {Tr.t("Auto"), "Xbox", "PlayStation", "Nintendo"}, settings.padLabels() + 1, true,
+                which -> settings.setPadLabels(which - 1));
+        choiceRow(Tr.t("Game Rumble"), Tr.t("The game's own rumble on a gamepad that can vibrate, or on a real "
+                        + "Wii Remote."), new String[] {Tr.t("Off"), Tr.t("Gamepad")}, settings.rumble(), true,
+                which -> settings.setRumble(which));
+        group(Tr.t("Touch"));
         toggleRow(Tr.t("Touch Controls"), Tr.t("The on-screen Classic Controller."), settings.touchControls(),
                 on -> settings.setTouchControls(on));
         // 0% is invisible controls that still work, for a memorised layout. The editor's 5% steps show as

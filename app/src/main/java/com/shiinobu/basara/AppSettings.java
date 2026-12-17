@@ -414,6 +414,12 @@ final class AppSettings {
     /** Settings > Controls > Gamepad Buttons (GamepadButtons): "a=b,b=a,...", "" = the default layout. */
     String gamepadMap() { return prefs.getString("gamepad_map", ""); }
     void setGamepadMap(String map) { prefs.edit().putString("gamepad_map", map).commit(); }
+    /** Settings > Controls > Game Rumble: the game's Wii Remote rumble on the gamepad. 0 off, 1 on (default). */
+    int rumble() { return Math.max(0, Math.min(1, prefs.getInt("rumble", 1))); }
+    void setRumble(int mode) { prefs.edit().putInt("rumble", mode).commit(); }
+    /** Settings > Controls > Button Labels (PadLayout): -1 by the pad (default), else PadLayout.XBOX/PLAYSTATION/NINTENDO. */
+    int padLabels() { return Math.max(-1, Math.min(2, prefs.getInt("pad_labels", -1))); }
+    void setPadLabels(int layout) { prefs.edit().putInt("pad_labels", layout).commit(); }
     /** Off: a drag to the right turns the view to the right. On (default): the scene follows the finger. */
     boolean invertCamera() { return prefs.getBoolean("invert_camera", true); }
     void setInvertCamera(boolean on) { prefs.edit().putBoolean("invert_camera", on).commit(); }

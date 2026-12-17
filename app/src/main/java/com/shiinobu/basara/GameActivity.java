@@ -56,6 +56,10 @@ public final class GameActivity extends SDLActivity
 
     /** Settings > Controls > Gamepad Buttons (GamepadButtons): "a=b,b=a,...", "" = the default layout. */
     static native void nativeSetGamepadMap(String map);
+    /** Settings > Controls > Game Rumble (AppSettings.rumble): 0 off, 1 the game's rumble on the gamepad. */
+    static native void nativeSetRumble(int mode);
+    /** Settings > Controls > Controller Test: what SDL made of each pad, one line each ("" before SDL is up). */
+    static native String nativeGamepadReport();
 
     /** The in-game settings: upscaler (0 off, 1 FSR Light, 2 FSR Full, 3 SGSR), frameskip (0 off, 1 auto, 2 30 FPS lock). */
     static native void nativeApplyLiveSettings(int upscaler, int frameskip);
@@ -1242,6 +1246,11 @@ public final class GameActivity extends SDLActivity
             nativeSetGamepadMap(settings.gamepadMap());
         } catch (UnsatisfiedLinkError e) {
             Log.e(TAG, "gamepad map bridge missing from libmain.so", e);
+        }
+        try {
+            nativeSetRumble(settings.rumble());
+        } catch (UnsatisfiedLinkError e) {
+            Log.e(TAG, "rumble bridge missing from libmain.so", e);
         }
         try {
             nativeApplyLiveSettings(settings.fsr(), settings.fpsLock30() ? 2 : settings.frameskip() ? 1 : 0);

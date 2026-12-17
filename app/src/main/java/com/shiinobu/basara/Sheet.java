@@ -18,8 +18,10 @@ import android.widget.TextView;
  * a button with a line under its name gets a full-width row of its own.
  *
  * On the start screen (LauncherActivity), and over the in-game menu that shares its look, the same sheet
- * takes the launcher's look instead (Look): a bottom sheet with a gold top edge, the title in the heading
- * font and full-width buttons stacked in the order they were added, 48 dp each.
+ * takes the launcher's look instead (Look, docs-ui/DESIGN.md §5): a bottom sheet with a gold top edge on a
+ * portrait screen, a centred card on a landscape one, the title in the heading font. Two or three short
+ * buttons share one row, the first added (the confirm) on the right; longer ones and those with a line
+ * under their name stack full width, 48 dp each.
  */
 final class Sheet {
     private final Activity activity;
@@ -32,10 +34,14 @@ final class Sheet {
     private final LinearLayout inner;
     /** The launcher's look (Look) instead of ImGui's. */
     private final boolean themed;
+    /** A landscape screen: the themed sheet is a centred card instead of a bottom sheet. */
+    private final boolean landscape;
 
     Sheet(Activity activity, String title, String subtitle) {
         this.activity = activity;
         themed = themed(activity);
+        final android.util.DisplayMetrics metrics = activity.getResources().getDisplayMetrics();
+        landscape = metrics.widthPixels > metrics.heightPixels;
         body = new LinearLayout(activity);
         body.setOrientation(LinearLayout.VERTICAL);
         if (subtitle != null) {
@@ -58,7 +64,8 @@ final class Sheet {
         window = new LinearLayout(activity);
         window.setOrientation(LinearLayout.VERTICAL);
         if (themed) {
-            window.setBackground(Look.topEdge(activity, Look.PANEL, Look.GOLD));
+            window.setBackground(landscape ? Look.box(activity, Look.PANEL, Look.GOLD_DIM)
+                    : Look.topEdge(activity, Look.PANEL, Look.GOLD));
             window.addView(themedTitle(title), matchWidth(0));
         } else {
             window.setBackground(Ui.box(activity, Ui.WINDOW, Ui.BORDER, 0));
@@ -75,9 +82,14 @@ final class Sheet {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             final int screen = activity.getResources().getDisplayMetrics().widthPixels;
-            if (themed) {
-                // A bottom sheet across a portrait phone; on a wide screen (a pass-through in landscape)
-                // it stays a readable width.
+            if (themed && landscape) {
+                // A centred card on a landscape screen (the game's menu, a pass-through): a short screen
+                // keeps the content in view instead of a sheet rising from the bottom edge.
+                w.setDimAmount(0.72f);
+                w.setGravity(Gravity.CENTER);
+                w.setLayout(Math.min(Math.round(screen * 0.9f), dp(520)), WindowManager.LayoutParams.WRAP_CONTENT);
+            } else if (themed) {
+                // A bottom sheet across a portrait phone, a readable width on a tablet.
                 w.setDimAmount(0.72f);
                 w.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
                 w.setLayout(Math.min(screen, dp(560)), WindowManager.LayoutParams.WRAP_CONTENT);
@@ -99,13 +111,16 @@ final class Sheet {
     private View themedTitle(String title) {
         final LinearLayout top = new LinearLayout(activity);
         top.setOrientation(LinearLayout.VERTICAL);
-        top.setPadding(dp(24), dp(12), dp(24), dp(10));
-        final View grip = new View(activity);
-        grip.setBackgroundColor(Look.BORDER);
-        final LinearLayout.LayoutParams gripParams = new LinearLayout.LayoutParams(dp(36), dp(4));
-        gripParams.gravity = Gravity.CENTER_HORIZONTAL;
-        gripParams.bottomMargin = dp(12);
-        top.addView(grip, gripParams);
+        top.setPadding(dp(24), dp(landscape ? 18 : 12), dp(24), dp(10));
+        if (!landscape) {
+            // The bottom sheet's grip (a centred card has none).
+            final View grip = new View(activity);
+            grip.setBackgroundColor(Look.BORDER);
+            final LinearLayout.LayoutParams gripParams = new LinearLayout.LayoutParams(dp(36), dp(4));
+            gripParams.gravity = Gravity.CENTER_HORIZONTAL;
+            gripParams.bottomMargin = dp(12);
+            top.addView(grip, gripParams);
+        }
         top.addView(Look.heading(activity, title, 20), matchWidth(0));
         return top;
     }
@@ -332,7 +347,32 @@ final class Sheet {
     }
 
     void show() {
+        if (themed) arrangeBar();
         dialog.show();
+    }
+
+    /**
+     * Two or three short buttons (Cancel / Restart, Open / Cancel): one row in equal shares, the first added
+     * (the confirm, by this class's habit) at the right end where the thumb and the eye end. Longer labels
+     * keep the stacked column.
+     */
+    private void arrangeBar() {
+        if (bar == null || bar.getOrientation() == LinearLayout.HORIZONTAL) return;
+        final int n = bar.getChildCount();
+        if (n < 2 || n > 3) return;
+        final View[] buttons = new View[n];
+        for (int i = 0; i < n; ++i) {
+            buttons[i] = bar.getChildAt(i);
+            if (!(buttons[i] instanceof TextView) || ((TextView) buttons[i]).getText().length() > (n == 2 ? 18 : 11)) return;
+        }
+        bar.removeAllViews();
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = n - 1; i >= 0; --i) {
+            final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            if (bar.getChildCount() > 0) params.leftMargin = dp(10);
+            ((TextView) buttons[i]).setMinHeight(dp(52));
+            bar.addView(buttons[i], params);
+        }
     }
 
     // --- pieces --------------------------------------------------------------------------------

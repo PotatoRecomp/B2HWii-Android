@@ -73,6 +73,8 @@ final class TouchControlsView extends View {
      * memorised layout) and the lowest steps the player still sees what they drag.
      */
     private static final float EDIT_MIN_OPACITY = 0.25f;
+    /** The gear in play, at any opacity (0% included): faint, but there to find. */
+    private static final float GEAR_MIN_OPACITY = 0.3f;
 
     interface Listener {
         void onTouchInput(int buttons);
@@ -106,6 +108,7 @@ final class TouchControlsView extends View {
         final String letter;   // badge, null for none
         final boolean hot, small;
         final float reach;     // hit area as a multiple of the drawn size
+        float minRadius;       // the hit area's least radius in pixels (the gear: 24 dp, a 48 dp target)
         float x, y, r, halfWidth;  // halfWidth > r: a pill (Classic shoulders)
         Button(int bit, String key, Path glyph, String caption, String letter, boolean hot, boolean small, float reach) {
             this.bit = bit;
@@ -118,7 +121,7 @@ final class TouchControlsView extends View {
             this.reach = reach;
         }
         boolean hit(float px, float py) {
-            final float radius = r * reach;
+            final float radius = Math.max(r * reach, minRadius);
             final float dx = Math.max(Math.abs(px - x) - Math.max(0f, halfWidth - r), 0f), dy = py - y;
             return dx * dx + dy * dy <= radius * radius;
         }
@@ -196,6 +199,8 @@ final class TouchControlsView extends View {
             new Button(ZOOM, "zoom", TouchGlyphs.ZOOM, null, null, false, true, 1.3f),
             new Button(SWAP, "swap", TouchGlyphs.SWAP, "SWAP", null, false, false, 1.2f),
         };
+        // The gear is the way to the menu at any size and opacity: never less than 48 dp to touch.
+        button(MENU).minRadius = 24f * density;
     }
 
     void setListener(Listener listener) { this.listener = listener; }
@@ -1097,9 +1102,13 @@ final class TouchControlsView extends View {
             drawButton(canvas, button(MENU));
             return;
         }
-        // 0%: nothing to draw, not even a held control, yet every control still answers: the touch
+        // 0%: nothing drawn but the gear's faint outline, yet every control still answers: the touch
         // handling and the gesture exclusion never look at the opacity.
-        if (!editing && opacity <= 0f) return;
+        if (!editing && opacity <= 0f) {
+            icons.setOpacity(GEAR_MIN_OPACITY);
+            drawButton(canvas, button(MENU));
+            return;
+        }
         if (editing) drawEditBackdrop(canvas);
         icons.setOpacity(editing ? Math.max(opacity, EDIT_MIN_OPACITY) : opacity);
         icons.stick(canvas, leftStick.x, leftStick.y, leftStick.r, leftStick.valueX, leftStick.valueY,
@@ -1111,7 +1120,11 @@ final class TouchControlsView extends View {
         if (style == STYLE_CLASSIC) icons.classicPad(canvas, padX, padY, padR, held & (LEFT | RIGHT | UP | DOWN));
         else icons.pad(canvas, padX, padY, padR, held & (LEFT | RIGHT | UP | DOWN));
         for (Button b : buttons) {
-            if (b.bit != SWAP || swapShown()) drawButton(canvas, b);
+            if (b.bit == SWAP && !swapShown()) continue;
+            // The gear never fades below a faint outline, so the menu stays findable at low opacity.
+            if (b.bit == MENU && !editing) icons.setOpacity(Math.max(opacity, GEAR_MIN_OPACITY));
+            drawButton(canvas, b);
+            if (b.bit == MENU && !editing) icons.setOpacity(opacity);
         }
         if (editing) drawEditMarks(canvas);
     }

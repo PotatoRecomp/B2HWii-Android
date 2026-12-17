@@ -112,4 +112,59 @@ inline bool page_448(float minX, float maxX, float minY, float maxY, bool textur
   return !(maxX - minX > 1.9f && std::fabs(minY + 1.1429f) < 0.02f && std::fabs(maxY - 1.1429f) < 0.02f);
 }
 
+// B2H: the gallery (Galeri: Profil Karakter, Film, Musik, Info Jenderal, Info Pertempuran, Rekor, Gelar) draws its
+// pages (seen: Profil Karakter, Info Jenderal or Film, Info Pertempuran) over the same four slanted strips, taller
+// than the frame: x -1.045..-0.446 (y -1.566..1.111), -0.941..-0.394 (-1.429..1.152), 0.442..0.989 (-1.161..1.420)
+// and 0.468..1.054 (-1.269..1.320). On them go a slanted list of rows (x about -0.56..1.05, 0.18 high), a picture
+// panel at the left (its plain box x -1.0..-0.27, its art, stripes and pieces sliding in from past the side) and,
+// over all that, the page's frame: a textured draw over the whole frame (x and y -1..1, two TEV stages) with windows
+// for the panel and the list. The rules above split the page: the frame, the strips, the panel's sliding pieces and
+// every row reaching past 0.92 (the higher ones, the list slants right) were mapped to the edges, while the panel's
+// box and art and the lower rows kept the squeeze, so the art sat right of its window, the window's left part showed
+// black and blue stripes, and the rows broke ranks (an OPPO's dumps and a Poco's recording, 2026-12-17). One of these
+// strips in a frame makes that frame and the next few a gallery page (command_processor.cpp), whose layers keep the
+// squeeze as the character select's pages do and are cut at the game's side; only the backgrounds still reach the
+// edges (gallery_background).
+inline bool gallery_strip(float minX, float maxX, float minY, float maxY, bool textured) noexcept {
+  if (!textured) {
+    return false;
+  }
+  constexpr float kStrips[4][4] = {{-1.045f, -0.446f, -1.566f, 1.111f},
+                                   {-0.941f, -0.394f, -1.429f, 1.152f},
+                                   {0.442f, 0.989f, -1.161f, 1.420f},
+                                   {0.468f, 1.054f, -1.269f, 1.320f}};
+  for (const auto& b : kStrips) {
+    if (std::fabs(minX - b[0]) < 0.01f && std::fabs(maxX - b[1]) < 0.01f && std::fabs(minY - b[2]) < 0.01f &&
+        std::fabs(maxY - b[3]) < 0.01f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// On a gallery page, a background keeps its own map: a draw across the game's whole width, centred, at least half
+// the frame high (the plain fill before the page and its two halves, the patterned picture over the whole frame, the
+// turned square behind the strips, x -1.814..1.815). The page's frame covers the whole frame too, but it is textured
+// with two TEV stages or more where those backgrounds are plain, one stage, or not the frame's own size.
+inline bool gallery_background(float minX, float maxX, float minY, float maxY, bool textured,
+                               unsigned tevStages) noexcept {
+  if (minX > -0.99f || maxX < 0.99f || std::fabs(minX + maxX) > 0.05f || maxY - minY < 0.95f) {
+    return false;
+  }
+  const bool frame = std::fabs(minX + 1.0f) < 0.01f && std::fabs(maxX - 1.0f) < 0.01f &&
+                     std::fabs(minY + 1.0f) < 0.01f && std::fabs(maxY - 1.0f) < 0.01f;
+  return !(frame && textured && tevStages >= 2);
+}
+
+// A draw on a gallery page: a background as the rules above map it, anything else squeezed and cut at the game's side.
+inline LayerMap gallery_layer(const LayerMap& map, float minX, float maxX, float minY, float maxY, bool textured,
+                              unsigned tevStages, float clipAt) noexcept {
+  if (gallery_background(minX, maxX, minY, maxY, textured, tevStages)) {
+    return map;
+  }
+  LayerMap page;
+  page.clip = minX < -clipAt || maxX > clipAt;
+  return page;
+}
+
 } // namespace aurora::gx::fill2d

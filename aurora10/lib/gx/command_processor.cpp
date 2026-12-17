@@ -2809,6 +2809,45 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
     lm = {};
     lm.clip = minX < -fill2d_clip() || maxX > fill2d_clip();
   }
+  // B2H: a gallery page (fill2d::gallery_strip). One of its slanted strips in this frame or the last three makes every
+  // layer but the backgrounds keep the squeeze, cut at the game's side, the page's frame over the whole frame too, so
+  // the frame's windows stay over the panel and the list drawn under them. By frames: a page draws its strips before
+  // its panel, list and frame, and at most the first three frames of the screen after the gallery are taken for it.
+  // BASARA_FILL2D_GALLERY=0 leaves the page to the rules above.
+  static const bool s_galleryRule = [] {
+    const char* v = std::getenv("BASARA_FILL2D_GALLERY");
+    return v == nullptr || *v != '0';
+  }();
+  bool gallery = false;
+  if (s_galleryRule && !movie && !(efbCopy && s_copies)) {
+    static bool s_gallerySeen = false;
+    static u32 s_galleryFrame = 0;  // gfx::current_frame() at the last strip
+    static bool s_galleryWas = false;
+    static int s_galleryNotes = 0;
+    const u32 frame = gfx::current_frame();
+    if (fill2d::gallery_strip(minX, maxX, minY, maxY, usesTexture)) {
+      s_gallerySeen = true;
+      s_galleryFrame = frame;
+    }
+    gallery = s_gallerySeen && frame - s_galleryFrame <= 3;
+    if (gallery != s_galleryWas) UNLIKELY {
+      s_galleryWas = gallery;
+      if (s_galleryNotes < 32) {
+        ++s_galleryNotes;
+        if (gallery) {
+          Log.info("Fill 2D: gallery page (a strip at x {:.3f}..{:.3f}, y {:.3f}..{:.3f}): its layers keep the "
+                   "squeeze, cut at the game's side, its backgrounds reach the edges",
+                   minX, maxX, minY, maxY);
+        } else {
+          Log.info("Fill 2D: gallery page left, {} frames after its last strip", frame - s_galleryFrame);
+        }
+      }
+    }
+    if (gallery) {
+      lm = fill2d::gallery_layer(lm, minX, maxX, minY, maxY, usesTexture,
+                                 static_cast<unsigned>(g_gxState.numTevStages), fill2d_clip());
+    }
+  }
   Fill2DMap map;
   map.on = lm.on;
   map.scale = lm.scale;
@@ -2893,11 +2932,11 @@ static Fill2DMap fill2d_screen_layer(GXVtxFmt fmt, const u8* vertices, u16 vtxCo
           }
         }
       }
-      Log.info("Fill 2D dump: {} {:.3f}..{:.3f} y {:.3f}..{:.3f} tex {}x{} @{} {}v {}tev b{} map x{:.3f}{:+.3f}{}",
+      Log.info("Fill 2D dump: {} {:.3f}..{:.3f} y {:.3f}..{:.3f} tex {}x{} @{} {}v {}tev b{} map x{:.3f}{:+.3f}{}{}",
                map.on ? "map" : map.clip ? "cut" : movie ? "movie" : efbCopy ? "copy" : "mid", minX, maxX, minY, maxY,
                texW, texH, texData, vtxCount, static_cast<u32>(g_gxState.numTevStages),
                static_cast<u32>(g_gxState.blendMode), map.on ? map.scale : g_fill2DSqueeze, map.on ? map.offset : 0.0f,
-               g_gxState.vtxDesc[GX_VA_CLR0] != GX_NONE ? " colors" : "");
+               g_gxState.vtxDesc[GX_VA_CLR0] != GX_NONE ? " colors" : "", gallery ? " gallery" : "");
     }
   }
   // BASARA_LOG_ORTHO: small draws too, once per kind with the view they use, 192 kinds at most. Under Fill 2D an

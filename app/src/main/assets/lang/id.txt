@@ -1432,3 +1432,95 @@ The touch controls' menu button stays visible and works at 0% opacity.	Tombol me
 Reset and Clear no longer removes the translation patch, mods and Gecko codes.	Reset dan Bersihkan tidak lagi menghapus patch terjemahan, mod dan kode Gecko.
 Save states load best in the same scene they were made in, and are off in LAN games.	Save state paling baik dimuat di adegan tempat dibuat, dan mati di game LAN.
 Updating from a test build: uninstall it first (your save in Basara2Heroes stays).	Update dari build tes: uninstall dulu (save di Basara2Heroes tetap aman).
+Game files	File game
+It isn't installed completely, so the game plays without it.	Belum terpasang lengkap, jadi game berjalan tanpanya.
+Its folder is missing.	Folder-nya hilang.
+%d of its %d files are missing.	%d dari %d file-nya hilang.
+Its files aren't the size they were installed at.	Ukuran file-nya tidak sama dengan saat dipasang.
+Translation patch	Patch terjemahan
+%s can't be read.	%s tidak bisa dibaca.
+Verify Game File	Verifikasi File Game
+The check reads the whole game file, and the game in the background is using it. Progress since your last save is lost.	Pengecekan membaca seluruh file game, dan game yang berjalan di latar belakang sedang memakainya. Progres sejak save terakhir akan hilang.
+Opening the game file…	Membuka file game…
+Reads the whole game (about 4 GB), which takes a few minutes. Keep the app open.	Membaca seluruh game (sekitar 4 GB), butuh beberapa menit. Biarkan aplikasi tetap terbuka.
+ and %d more	 dan %d lainnya
+its data doesn't match the disc's checksums	datanya tidak cocok dengan checksum disc
+the disc's checksums there are damaged	checksum disc di bagian itu rusak
+that part is empty (only zeros)	bagian itu kosong (hanya nol)
+it can't be read	bagian itu tidak bisa dibaca
+it is missing: the file ends before it	bagian itu hilang: file-nya berakhir sebelum bagian itu
+it lies past the end of the disc's data	letaknya melewati akhir data disc
+it is damaged	bagian itu rusak
+Your game file is good	File game-mu baik
+Your game file reads fine	File game-mu terbaca dengan baik
+Changed without new checksums	Diubah tanpa checksum baru
+Your unpacked game is damaged	Game yang sudah diekstrak rusak
+Your game file is damaged	File game-mu rusak
+Your game file is incomplete	File game-mu tidak lengkap
+That is another game	Itu game lain
+The game file can't be read	File game tidak bisa dibaca
+Every file of the unpacked game is the original disc's (RBSJ08) and reads without errors.	Semua file game yang diekstrak sama dengan disc asli (RBSJ08) dan terbaca tanpa error.
+It is the original disc (RBSJ08), unchanged: every part of the game was checked and is undamaged.	Ini disc asli (RBSJ08) tanpa perubahan: semua bagian game sudah dicek dan tidak rusak.
+Every file is there and reads without errors. Some differ from the original disc, for example from a translation patch: that is fine.	Semua file ada dan terbaca tanpa error. Beberapa berbeda dari disc asli, misalnya karena patch terjemahan: itu tidak masalah.
+Every part of the game was checked and is undamaged. It isn't the original disc but a changed one, for example with a translation patch: that is fine.	Semua bagian game sudah dicek dan tidak rusak. Ini bukan disc asli tetapi yang sudah diubah, misalnya dengan patch terjemahan: itu tidak masalah.
+Every file of the game was read without errors. This kind of game file (%s) keeps no checksums, so damage that still reads can't be found: if the game stops or freezes, make the file again.	Semua file game terbaca tanpa error. Jenis file game ini (%s) tidak menyimpan checksum, jadi kerusakan yang masih bisa terbaca tidak dapat ditemukan: kalau game berhenti atau macet, buat ulang file-nya.
+Many parts of the game file differ from its checksums, and nothing else is wrong. Some patch tools change a game this way, and then damage can't be told apart from the changes. If the game runs normally, the file is fine; if it stops or freezes, get the file again.	Banyak bagian file game berbeda dari checksum-nya, dan tidak ada masalah lain. Beberapa alat patch mengubah game dengan cara ini, sehingga kerusakan tidak bisa dibedakan dari perubahannya. Kalau game berjalan normal, file-nya baik; kalau berhenti atau macet, ambil ulang file-nya.
+These files are missing, empty or can't be read: %s.	File ini hilang, kosong, atau tidak bisa dibaca: %s.
+Full storage or a cleaner app can do this. Choose your ISO or RVZ again to unpack the game anew.	Penyimpanan penuh atau aplikasi pembersih bisa menyebabkan ini. Pilih lagi ISO atau RVZ-mu untuk mengekstrak game dari awal.
+%1$s is damaged %2$s into it: %3$s.	%1$s rusak di posisi %2$s: %3$s.
+Part of the game file is damaged:	Sebagian file game rusak:
+It is at %d%% of the file.	Letaknya di %d%% file.
+Damaged:	Rusak:
+It ends too early: it is %1$.2f GB, and the game needs at least %2$.2f GB of it.	File-nya terpotong: ukurannya %1$.2f GB, padahal game butuh setidaknya %2$.2f GB.
+It ends too early.	File-nya terpotong.
+The missing part starts in %s.	Bagian yang hilang dimulai di %s.
+If it is still downloading or copying, wait for it to finish; otherwise download or copy it again.	Kalau masih diunduh atau disalin, tunggu sampai selesai; kalau tidak, unduh atau salin ulang.
+A WBFS split into parts (.wbf1 files next to it) must be joined into one file first (Wii Backup Manager).	WBFS yang terbagi beberapa bagian (ada file .wbf1 di sebelahnya) harus digabung jadi satu file dulu (Wii Backup Manager).
+That is %s, not Sengoku Basara 2 Heroes (RBSJ08). Choose your copy of the Japanese disc.	Itu %s, bukan Sengoku Basara 2 Heroes (RBSJ08). Pilih salinan disc Jepang milikmu.
+The check couldn't finish.	Pengecekan tidak bisa selesai.
+Different from the original disc: 	Berbeda dari disc asli: 
+The translation patch is damaged	Patch terjemahan rusak
+Install it again in Manage Patches.	Pasang ulang di Kelola Patch.
+Translation patch: 	Patch terjemahan: 
+ · its files read fine	 · file-nya terbaca dengan baik
+Your ISO or RVZ, to unpack the game again	ISO atau RVZ-mu, untuk mengekstrak game lagi
+A good copy of your ISO, RVZ or WBFS	Salinan ISO, RVZ, atau WBFS-mu yang baik
+Reinstall Patch	Pasang Ulang Patch
+Manage Patches: install it again	Kelola Patch: pasang ulang
+Checked: 	Dicek: 
+the unpacked game	game yang diekstrak
+the game file	file game
+ files	 file
+ blocks	 blok
+The result is in the log (Share Log).	Hasilnya ada di log (Bagikan Log).
+Good: the original disc	Baik: disc asli
+Good: undamaged, changed (a patch)	Baik: tidak rusak, sudah diubah (patch)
+Reads fine (no checksums)	Terbaca baik (tanpa checksum)
+Changed: can't be checked	Diubah: tidak bisa dicek
+Damaged	Rusak
+Incomplete	Tidak lengkap
+Another game	Game lain
+Can't be read	Tidak bisa dibaca
+patch damaged	patch rusak
+This usually means the download or copy didn't finish or got corrupted. The app can't repair it: download or copy the game file again, then choose the new one.	Biasanya ini karena unduhan atau salinan tidak selesai atau rusak. Aplikasi tidak bisa memperbaikinya: unduh atau salin ulang file game, lalu pilih yang baru.
+The game stopped because it couldn't read this file from your game file (ISO, RVZ or WBFS):	Game berhenti karena tidak bisa membaca file ini dari file game-mu (ISO, RVZ, atau WBFS):
+That part of the game file is damaged or missing.	Bagian file game itu rusak atau hilang.
+Verify Game File checks the whole file and says what is wrong.	Verifikasi File Game mengecek seluruh file dan memberi tahu apa yang salah.
+The game stopped because a file of the translation patch is missing or damaged:	Game berhenti karena sebuah file patch terjemahan hilang atau rusak:
+Install the patch again in Manage Patches.	Pasang ulang patch di Kelola Patch.
+The game stopped because a file a mod uses is missing or damaged:	Game berhenti karena file yang dipakai sebuah mod hilang atau rusak:
+Turn the mods off in Textures and Mods, or add them again.	Matikan mod di Tekstur dan Mod, atau tambahkan lagi.
+The game stopped because one of the game's files on this phone is missing or damaged:	Game berhenti karena salah satu file game di HP ini hilang atau rusak:
+Full storage or a cleaner app can do this. Choose your game file (ISO or RVZ) again, and the app unpacks it anew.	Penyimpanan penuh atau aplikasi pembersih bisa menyebabkan ini. Pilih lagi file game-mu (ISO atau RVZ), dan aplikasi akan mengekstraknya dari awal.
+Your game file (ISO, RVZ or WBFS) is damaged or not complete: part of it can't be read.	File game-mu (ISO, RVZ, atau WBFS) rusak atau tidak lengkap: sebagian isinya tidak bisa dibaca.
+A game file is damaged	Ada file game yang rusak
+Checks the whole game file and says what is wrong	Mengecek seluruh file game dan memberi tahu apa yang salah
+Verify	Verifikasi
+Checks that it is whole and undamaged	Mengecek apakah utuh dan tidak rusak
+Not checked yet	Belum dicek
+Checks that your game file is whole and undamaged, and the translation patch's files. A translated (patched) game file is fine.	Mengecek apakah file game-mu utuh dan tidak rusak, juga file patch terjemahan. File game yang sudah diterjemahkan (di-patch) tidak masalah.
+Check This File	Cek File Ini
+Verify Game File: what is wrong with it, and where	Verifikasi File Game: apa yang salah, dan di mana
+Checks that your game file is whole and undamaged. Runs on the start screen.	Mengecek apakah file game-mu utuh dan tidak rusak. Berjalan di layar awal.
+Verify the game file?	Verifikasi file game?
+The game closes without saving, and the start screen checks the game file (a few minutes).	Game ditutup tanpa menyimpan, lalu layar awal mengecek file game (beberapa menit).

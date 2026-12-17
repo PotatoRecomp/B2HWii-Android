@@ -232,6 +232,21 @@ public class SDLControllerManager
     private static long sLooseAddedAt;
     private static int sLooseFeeder;  // the device that fed the stand-in last
 
+    /**
+     * Basara: one line in logcat and in console.log. The runtime copies the process's stderr (fd 2) into
+     * console.log (main.cpp, the process transcript); Java's System.err goes to logcat instead, so the line
+     * is written to fd 2 itself, in one write under 4 KB, which a pipe never splits or mixes with another.
+     */
+    public static void consoleLine(String line) {
+        Log.i(TAG, line);
+        try {
+            byte[] bytes = (line + "\n").getBytes(StandardCharsets.UTF_8);
+            Os.write(FileDescriptor.err, bytes, 0, bytes.length);
+        } catch (Exception e) {
+            // No console.log in this process (the transcript is not set up): logcat has it
+        }
+    }
+
     /** Whether the stand-in can be fed: before SDL's joysticks are up (the splash) its events are dropped. */
     public static boolean looseAvailable() {
         return sJoysticksUp;
@@ -766,13 +781,7 @@ class SDLJoystickHandler {
             if (line.length() > 1300) {
                 line = line.substring(0, 1300) + "...";
             }
-            Log.i(TAG, line);
-            try {
-                byte[] bytes = (line + "\n").getBytes(StandardCharsets.UTF_8);
-                Os.write(FileDescriptor.err, bytes, 0, bytes.length);
-            } catch (Exception e) {
-                // No console.log in this process (the transcript is not set up): logcat has it
-            }
+            SDLControllerManager.consoleLine(line);
         }
     }
 

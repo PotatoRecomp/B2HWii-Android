@@ -779,10 +779,11 @@ public final class GameActivity extends SDLActivity
         if (!SDLControllerManager.looseAvailable()) return false;
         if (SDLControllerManager.feedLooseGamepad(event.getDeviceId())) {
             final android.view.InputDevice device = event.getDevice();
-            Log.i(TAG, device == null
-                    ? "stand-in gamepad for input with no device (id " + event.getDeviceId() + ", source 0x"
+            SDLControllerManager.consoleLine(device == null
+                    ? "[android] stand-in gamepad for input with no device (id " + event.getDeviceId() + ", source 0x"
                             + Integer.toHexString(event.getSource()) + ")"
-                    : String.format(java.util.Locale.ROOT, "stand-in gamepad for %s (id %d, %04x:%04x, sources 0x%x)",
+                    : String.format(java.util.Locale.ROOT,
+                            "[android] stand-in gamepad for %s (id %d, %04x:%04x, sources 0x%x)",
                             device.getName(), device.getId(), device.getVendorId(), device.getProductId(),
                             device.getSources()));
         }

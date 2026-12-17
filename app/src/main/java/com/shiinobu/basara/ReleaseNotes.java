@@ -35,6 +35,32 @@ final class ReleaseNotes {
     }
 
     private static final Entry[] ALL = {
+        new Entry("1.3.0", "Save states, mods, gamepads and 60 fps movies", "2026-12-17",
+                new String[] {
+                    "Save states (experimental): Save State in the pause menu, three slots with Save, Load, Delete and Rename.",
+                    "Built-in screen recorder: Record in the pause menu saves an MP4 with sound to Movies/Basara2Heroes.",
+                    "Mods: install .b2hmod mods and texture packs from Textures and Mods; texture tools save the textures on screen, reload them and import .zip packs.",
+                    "The Indonesian translation patch installs from the start screen (Translation Patch).",
+                    "WBFS and NKit game files can be played directly.",
+                    "Many more gamepads work: Xbox, PlayStation, Switch Pro, 8BitDo, clip-on pads, pads in keyboard mode and phone game-mode pads; each pad gets its own player, and keeps it when it reconnects.",
+                    "Controller Test, Button Labels (Xbox / PlayStation / Nintendo), Game Rumble and Gamepad Plays Player 2 in Settings > Controls.",
+                    "Tournament played alone with a tag team: a Swap button (and R1 + R2 on a gamepad) changes to your other hero.",
+                    "Camera Distance and the Top-Down Camera stay through the heroes' skills (Keep Camera in Skills).",
+                    "Proportional HUD (Display, off by default): the HUD, text and menus keep their shape on wide screens, enemy gauges and effects stay over their characters, and character select, Gaiden, the loot board and the gallery are laid out for it.",
+                    "New start screen, settings and pause menu: START always in reach, one-line help with ? for the rest, one-tap Save State and Record.",
+                },
+                new String[] {
+                    "The opening and the title screen's movie run at 60 fps: the video decoder now runs natively.",
+                    "Faster battles: character animation, the renderer and the game code (optimised with profiles from four phones) take less time.",
+                    "PowerVR B-Series phones draw with the faster float shaders; the first start after the update builds them one at a time.",
+                    "Less GPU work on every phone: fewer full-screen passes, FSR drawn by the presentation pass, unused depth not stored; a shader cache comes with the app.",
+                    "The touch controls' menu button stays visible and works at 0% opacity.",
+                    "Reset and Clear no longer removes the translation patch, mods and Gecko codes.",
+                },
+                new String[] {
+                    "Save states load best in the same scene they were made in, and are off in LAN games.",
+                    "Updating from a test build: uninstall it first (your save in Basara2Heroes stays).",
+                }),
         new Entry("1.2.1", "Hotfix: smoother menus, cutscenes and ultimates", "2026-11-09",
                 new String[] {
                     "Choose how the game file is used: Extract (as before, about 4 GB) or Read, which plays the ISO or RVZ where it is, without extracting, for phones with little free space.",

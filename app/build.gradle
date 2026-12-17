@@ -51,7 +51,9 @@ android {
         release {
             minifyEnabled false
             // Personal builds: sign with the local debug key so the APK installs directly.
-            signingConfig signingConfigs.debug
+            // -PbasaraUnsigned: no signature (app-release-unsigned.apk), for a release the original developer
+            // signs with the release certificate (tools/b-release.md).
+            signingConfig project.hasProperty('basaraUnsigned') ? null : signingConfigs.debug
         }
     }
 

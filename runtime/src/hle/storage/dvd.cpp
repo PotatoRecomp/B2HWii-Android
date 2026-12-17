@@ -72,6 +72,8 @@ struct ImageFile {
 };
 static std::unique_ptr<disc::GameDisc> g_discImage;
 static std::unordered_map<fs::path::string_type, ImageFile> g_imageFiles;
+// Why this thread's last read of the image failed (the reader's message and trace code), for FailDamagedGameFile.
+static thread_local std::string tl_imageReadError;
 
 static fs::path ImageHostPath(const fs::path& image, const std::string& discPath) {
     return image / fs::path(discPath).make_preferred();
@@ -316,6 +318,7 @@ bool ReadImageFile(const ImageFile& file, uint64_t offset, uint32_t length, std:
     std::string error;
     if (!g_discImage->Read(file.offset + offset, destination.data(), length, &error)) {
         RT_LOGF(RT_TAG_DVD, "ERROR: reading the game file: %s\n", error.c_str());
+        tl_imageReadError = error;
         failure = DvdReadContract::HostReadFailure::ShortRead;
         return false;
     }
@@ -693,6 +696,32 @@ static const fs::path& GetDvdRoot() {
     });
 
     return g_dvdRoot;
+}
+
+// The game's bytes could not be read: the ISO, RVZ or WBFS read in place is damaged or cut short there, or a file
+// of the unpacked game, of the translation patch or of a mod is missing or shorter than listed. The game only got
+// an error back and could retry for ever, a frozen screen (SB3 Utage's Infinix X6728 read a damaged RVZ 44,042
+// times). A note for the launcher, which names the file and offers Verify Game File (BASARA_DAMAGED_FILE_NOTE,
+// DamagedFile.java), then the game ends. As SB3 Utage ef5e0ce.
+[[noreturn]] static void FailDamagedGameFile(const DVDFileEntry& entry, DvdReadContract::HostReadFailure failure) {
+    const bool pieced = FindPiecedFile(entry.hostPath) != nullptr;
+    const bool image = !tl_imageReadError.empty() || (!pieced && FindImageFile(entry.hostPath) != nullptr);
+    const std::string error = !tl_imageReadError.empty() ? tl_imageReadError : std::string(DvdReadContract::Describe(failure));
+    const std::string host = HostPathText(entry.hostPath);
+    RT_LOGF(RT_TAG_DVD, "ERROR: damaged game file %s (%s): %s\n", entry.dvdPath.c_str(), host.c_str(), error.c_str());
+    if (const char* note = std::getenv("BASARA_DAMAGED_FILE_NOTE"); note != nullptr && note[0] != '\0') {
+        if (std::FILE* out = std::fopen(note, "w")) {
+            std::fprintf(out, "file: %s\nhost: %s\nsource: %s\nerror: %s\n", entry.dvdPath.c_str(), host.c_str(),
+                         image ? "image" : pieced ? "mod" : "folder", error.c_str());
+            std::error_code ec;
+            const uintmax_t size = image && g_discImage ? fs::file_size(GetDvdRoot(), ec) : 0;
+            if (image && g_discImage && !ec) {
+                std::fprintf(out, "image size: %llu\n", static_cast<unsigned long long>(size));
+            }
+            std::fclose(out);
+        }
+    }
+    FailDvd("damaged_game_file", "A game file is damaged", entry.dvdPath + ": " + error);
 }
 
 static std::string NormalizePath(const std::string& path);
@@ -1678,8 +1707,8 @@ extern "C" int32_t DVDReadPrio_8015E834(uint32_t fileInfoPtr, uint32_t bufferPtr
     std::vector<uint8_t> tempBuf;
     DvdReadContract::HostReadFailure failure;
     if (!ReadHostFile(entry.hostPath, uOffset, uLength, tempBuf, failure)) {
-        return DvdReadFatal(fileInfoPtr, HostPathText(entry.hostPath), offset, uLength,
-                            DvdReadContract::Describe(failure));
+        ReportDvdReadError(HostPathText(entry.hostPath), offset, uLength, DvdReadContract::Describe(failure));
+        FailDamagedGameFile(entry, failure);
     }
 
     CopyToGuestAsDma(bufferPtr, tempBuf.data(), uLength);
@@ -1749,9 +1778,9 @@ extern "C" int32_t DVD__ReadAbsAsyncPrio_HLE_801628cc(uint32_t cmdBlockPtr,
                                             readInfo.readLength,
                                             tempBuf,
                                             failure)) {
-                bytesRead = DvdReadFatal(cmdBlockPtr, HostPathText(readInfo.entry->hostPath),
-                                         readInfo.fileOffset, readInfo.readLength,
-                                         DvdReadContract::Describe(failure));
+                ReportDvdReadError(HostPathText(readInfo.entry->hostPath), readInfo.fileOffset,
+                                   readInfo.readLength, DvdReadContract::Describe(failure));
+                FailDamagedGameFile(*readInfo.entry, failure);
             } else {
                 CopyToGuestAsDma(bufferPtr, tempBuf.data(), tempBuf.size());
                 bytesRead = static_cast<int32_t>(tempBuf.size());
@@ -1867,7 +1896,7 @@ extern "C" int32_t DVDLowRead_80166330(uint32_t buffer, uint32_t length, uint32_
                                     failure)) {
         ReportDvdReadError(HostPathText(readInfo.entry->hostPath), readInfo.fileOffset,
                            readInfo.readLength, DvdReadContract::Describe(failure));
-        return finish(false);
+        FailDamagedGameFile(*readInfo.entry, failure);
     }
 
     CopyToGuestAsDma(buffer, tempBuf.data(), tempBuf.size());

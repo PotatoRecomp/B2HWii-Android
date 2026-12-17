@@ -79,11 +79,11 @@ final class DamagedFile {
             //noinspection ResultOfMethodCallIgnored
             note.delete();
         }
-        // The patch's files are read over the game's (AppFiles.patchDir), a mod's from its layer (ModLayer); the
-        // rest is the unpacked game.
+        // The patch's files are read over the game's (AppFiles.patchDir), a mod's from its layer (ModLayer: "mod",
+        // a file the mods piece together); the rest is the unpacked game.
         final Source where = source.equals("image") ? Source.IMAGE
-                : host.contains("/patches/") ? Source.PATCH
-                : host.contains("/mod-layers/") ? Source.MOD : Source.GAME_FOLDER;
+                : source.equals("mod") || host.contains("/mod-layers/") ? Source.MOD
+                : host.contains("/patches/") ? Source.PATCH : Source.GAME_FOLDER;
         int percent = -1;
         final Matcher at = AT.matcher(error);
         if (where == Source.IMAGE && size > 0 && at.find()) {

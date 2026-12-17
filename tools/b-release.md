@@ -24,10 +24,8 @@ Before signing, check the keystore you were given:
 keytool -list -v -keystore <keystore> -alias <alias>      # asks for the password
 ```
 
-Its SHA-256 must equal the one above. Keystores on the build PC (2026-12-17) whose fingerprints have not been checked
-(PKCS12; they need their passwords): `F:\basara_work\app\keystore\sbh2-release.jks` (alias `sbh2`),
-`F:\basara_work\apk_work\keys\basara2id-release.jks` (alias `basara2id`). The test builds' key (this PC's
-`~/.android/debug.keystore`, SHA-256 `C0:BE:BD:10:…:25`) is not the release key.
+Its SHA-256 must equal the one above. A build machine's own `~/.android/debug.keystore` is a different key unless it
+is the machine that built the official releases.
 
 After building, verify the APK itself:
 

@@ -1375,3 +1375,22 @@ Tournament played alone with a tag team: swaps to your other hero, as R and ZR p
 Press a gamepad button, or two together	Tekan satu tombol gamepad, atau dua sekaligus
 In a Tournament played alone with a tag team, Swap changes to your other hero, as R and ZR pressed together do.	Di Turnamen yang dimainkan sendiri dengan tim tag, Tukar berganti ke pahlawanmu yang satu lagi, sama seperti menekan R dan ZR bersamaan.
 Optimized Android build by DeZer04: performance work, save states, mods and gamepads, and the Indonesian translation patch.	Build Android teroptimasi oleh DeZer04: peningkatan performa, save state, mod dan gamepad, serta patch terjemahan Indonesia.
+Hide details	Sembunyikan detail
+Show details	Tampilkan detail
+More options	Menu lainnya
+The game closed unexpectedly	Game tertutup tiba-tiba
+Cause: 	Penyebab: 
+Report: 	Laporan: 
+Renderer back to Auto	Renderer kembali ke Auto
+The GPU stopped responding	GPU berhenti merespons
+Low-End preset on	Preset Low-End aktif
+ANR	ANR (tidak merespons)
+Java crash	crash Java
+native crash	crash native
+dependency died	dependensi berhenti
+excessive resource usage	pemakaian sumber daya berlebihan
+initialization failure	gagal memulai
+low memory	memori tidak cukup
+signaled	dihentikan sinyal
+other	lainnya
+unknown	tidak diketahui

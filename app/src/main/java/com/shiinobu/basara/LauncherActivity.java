@@ -159,8 +159,9 @@ public final class LauncherActivity extends Activity {
         if (!settings.firstRunDone() && AppFiles.hasGameData(this)) settings.setFirstRunDone();
         if (lowEnd && settings.firstRunDone()) {
             // A new install sees this on its first-run phone page instead.
-            Toast.makeText(this, Tr.t("This phone now uses the Low-End preset: steadier, a bit blurrier. "
-                    + "Undo it in the game's menu: Performance > Preset."), Toast.LENGTH_LONG).show();
+            addNotice(Look.NOTICE_INFO, Tr.t("Low-End preset on"), Tr.t("This phone now uses the Low-End preset: steadier, a bit blurrier. "
+                    + "Undo it in the game's menu: Performance > Preset."), Tr.t("Settings"),
+                    () -> openSettings(SettingsMenu.PERFORMANCE));
         }
         getWindow().setStatusBarColor(Look.INK);
         getWindow().setNavigationBarColor(Look.INK);
@@ -592,84 +593,6 @@ public final class LauncherActivity extends Activity {
 
     // --- the start screen ------------------------------------------------------------------------
 
-    /** Main.dc.html: the key art, the title, the game file's state, Start, four tiles, the links. */
-    private View homePage() {
-        final LinearLayout page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-
-        final int screenDp = Math.round(getResources().getDisplayMetrics().heightPixels
-                / getResources().getDisplayMetrics().density);
-        final int bannerDp = Math.max(150, Math.min(232, Math.round(screenDp * 0.27f)));
-        page.addView(banner(bannerDp), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(bannerDp)));
-        final View crimson = new View(this);
-        crimson.setBackgroundColor(Look.CRIMSON);
-        page.addView(crimson, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
-        page.addView(Look.rule(this, Look.GOLD));
-
-        final LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(24), dp(20), dp(24), dp(16));
-        page.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        final TextView eyebrow = Look.kanji(this, "戦国BASARA2 英雄外伝", 13, Look.GOLD, false);
-        eyebrow.setLetterSpacing(0.3f);
-        body.addView(eyebrow);
-        final TextView title = Look.heading(this, "Sengoku BASARA 2 Heroes", 28);
-        body.addView(title, Ui.matchWidth(dp(4)));
-        body.addView(Look.text(this, Tr.t("Version ") + versionText(), 12, Look.MUTED), Ui.matchWidth(dp(6)));
-
-        body.addView(statusCard(), Ui.matchWidth(dp(16)));
-        body.addView(patchCard(), Ui.matchWidth(dp(8)));
-        final LinearLayout.LayoutParams startParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(68));
-        startParams.topMargin = dp(16);
-        body.addView(startButton(), startParams);
-
-        final LinearLayout tiles = new LinearLayout(this);
-        tiles.setOrientation(LinearLayout.VERTICAL);
-        tiles.addView(tileRow(
-                tile(Look.Glyph.SLIDERS, Tr.t("Settings"), Tr.t("Graphics, controls and more"),
-                        () -> openSettings(-1)),
-                tile(Look.Glyph.SAVE, Tr.t("Save Data"), Tr.t("Back up and import"),
-                        () -> openSettings(SettingsMenu.SAVE_DATA))));
-        tiles.addView(tileRow(
-                tile(Look.Glyph.IMAGE, Tr.t("Textures and Mods"), Tr.t("Mods and texture packs"), this::openMods),
-                tile(Look.Glyph.LOG, Tr.t("Help and Log"), Tr.t("Send a problem log"), this::openHelp)),
-                Ui.matchWidth(dp(12)));
-        body.addView(tiles, Ui.matchWidth(dp(16)));
-
-        // The links and pad hints sit at the bottom of a tall screen and scroll on a short one.
-        body.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1f));
-        final LinearLayout links = new LinearLayout(this);
-        links.setGravity(Gravity.CENTER);
-        links.addView(Look.link(this, Tr.t("Check for updates"), v -> checkByHand()));
-        links.addView(Look.link(this, Tr.t("What's New"), v -> ReleaseNotes.showAll(this)));
-        links.addView(Look.link(this, Tr.t("Credits"), v -> SettingsMenu.showCredits(this)));
-        body.addView(links, Ui.matchWidth(dp(16)));
-        hintsShown = Look.controllerConnected();
-        if (hintsShown) {
-            final LinearLayout hints = new LinearLayout(this);
-            hints.setGravity(Gravity.CENTER);
-            // The letters on the pad in hand (PadLayout): a Nintendo pad chooses with B, at the bottom.
-            final int labels = PadLayout.current(this);
-            final String[][] keys = {{PadLayout.confirm(labels), Tr.t("Choose")}, {PadLayout.back(labels), Tr.t("Back")},
-                    {"START", Tr.t("Play")}};
-            for (String[] key : keys) {
-                final LinearLayout hint = Look.padHint(this, key[0], key[1]);
-                final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                params.leftMargin = params.rightMargin = dp(9);
-                hints.addView(hint, params);
-            }
-            body.addView(hints, Ui.matchWidth(dp(6)));
-        }
-
-        final ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setVerticalScrollBarEnabled(false);
-        scroll.addView(page);
-        return scroll;
-    }
-
     /** The key art: the icon's Masamune and Yukimura on the panel colour, their kanji faint behind. */
     private View banner(int heightDp) {
         final FrameLayout banner = new FrameLayout(this);
@@ -740,62 +663,234 @@ public final class LauncherActivity extends Activity {
         }
     }
 
-    /** The game file's state in a card; the card is the button to change it. */
-    private View statusCard() {
-        final LinearLayout card = Look.card(this, false);
-        card.setMinimumHeight(dp(64));
-        card.setBackground(Look.touch(this, Look.PANEL, Look.BORDER));
+    /**
+     * The start screen (docs-ui/DESIGN.md §2): the key art, the title, any notice, one card with the game
+     * file and the translation patch, the four pages as tiles and the links, all scrolling; START pinned in
+     * a bar at the bottom, so it is always in reach and nothing (a toast, a short screen) hides it.
+     */
+    private View homePage() {
+        final LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+
+        final LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        final int screenDp = Math.round(getResources().getDisplayMetrics().heightPixels
+                / getResources().getDisplayMetrics().density);
+        final int bannerDp = Math.max(120, Math.min(200, Math.round(screenDp * 0.22f)));
+        page.addView(banner(bannerDp), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(bannerDp)));
+        final View crimson = new View(this);
+        crimson.setBackgroundColor(Look.CRIMSON);
+        page.addView(crimson, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
+        page.addView(Look.rule(this, Look.GOLD));
+
+        final LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(20), dp(16), dp(20), dp(8));
+        page.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        final TextView eyebrow = Look.kanji(this, "戦国BASARA2 英雄外伝", 12, Look.GOLD, false);
+        eyebrow.setLetterSpacing(0.3f);
+        body.addView(eyebrow);
+        final TextView title = Look.heading(this, "Sengoku BASARA 2 Heroes", 26);
+        body.addView(title, Ui.matchWidth(dp(2)));
+        body.addView(Look.text(this, Tr.t("Version ") + versionText(), 12, Look.MUTED), Ui.matchWidth(dp(4)));
+
+        noticeBox = new LinearLayout(this);
+        noticeBox.setOrientation(LinearLayout.VERTICAL);
+        body.addView(noticeBox, Ui.matchWidth(0));
+        renderNotices();
+
+        body.addView(gameCard(), Ui.matchWidth(dp(16)));
+
+        final TextView more = Look.label(this, Tr.t("More options"));
+        body.addView(more, Ui.matchWidth(dp(20)));
+        body.addView(Look.equalRow(this, 10,
+                Look.tile(this, Look.Glyph.SLIDERS, Look.GOLD, Tr.t("Settings"), Tr.t("Graphics, controls and more"),
+                        v -> openSettings(-1)),
+                Look.tile(this, Look.Glyph.SAVE, Look.GOLD, Tr.t("Save Data"), Tr.t("Back up and import"),
+                        v -> openSettings(SettingsMenu.SAVE_DATA))), Ui.matchWidth(dp(8)));
+        body.addView(Look.equalRow(this, 10,
+                Look.tile(this, Look.Glyph.IMAGE, Look.GOLD, Tr.t("Textures and Mods"), Tr.t("Mods and texture packs"),
+                        v -> openMods()),
+                Look.tile(this, Look.Glyph.LOG, Look.GOLD, Tr.t("Help and Log"), Tr.t("Send a problem log"),
+                        v -> openHelp())), Ui.matchWidth(dp(10)));
+
+        // The links sit at the bottom of a tall screen and scroll on a short one.
+        body.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1f));
+        final LinearLayout links = new LinearLayout(this);
+        links.setGravity(Gravity.CENTER);
+        links.addView(Look.link(this, Tr.t("Check for updates"), v -> checkByHand()));
+        links.addView(Look.link(this, Tr.t("What's New"), v -> ReleaseNotes.showAll(this)));
+        links.addView(Look.link(this, Tr.t("Credits"), v -> SettingsMenu.showCredits(this)));
+        body.addView(links, Ui.matchWidth(dp(12)));
+
+        final ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setVerticalFadingEdgeEnabled(true);
+        scroll.setFadingEdgeLength(dp(24));
+        scroll.addView(page);
+        outer.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // The bottom bar: START, and the pad's buttons while one is connected.
+        final LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.VERTICAL);
+        bar.setPadding(dp(20), dp(10), dp(20), dp(12));
+        bar.setBackground(Look.topEdge(this, Look.INK, Look.BORDER));
+        bar.addView(startButton(), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(60)));
+        hintsShown = Look.controllerConnected();
+        if (hintsShown) {
+            final LinearLayout hints = new LinearLayout(this);
+            hints.setGravity(Gravity.CENTER);
+            // The letters on the pad in hand (PadLayout): a Nintendo pad chooses with B, at the bottom.
+            final int labels = PadLayout.current(this);
+            final String[][] keys = {{PadLayout.confirm(labels), Tr.t("Choose")}, {PadLayout.back(labels), Tr.t("Back")},
+                    {"START", Tr.t("Play")}};
+            for (String[] key : keys) {
+                final LinearLayout hint = Look.padHint(this, key[0], key[1]);
+                final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                params.leftMargin = params.rightMargin = dp(9);
+                hints.addView(hint, params);
+            }
+            bar.addView(hints, Ui.matchWidth(dp(8)));
+        }
+        outer.addView(bar, Ui.matchWidth(0));
+        return outer;
+    }
+
+    /** A message for the start screen, shown as a notice under the title until it is closed (no toast). */
+    private static final class Notice {
+        final int kind;
+        final String title, detail, action;
+        final Runnable run;
+
+        Notice(int kind, String title, String detail, String action, Runnable run) {
+            this.kind = kind;
+            this.title = title;
+            this.detail = detail;
+            this.action = action;
+            this.run = run;
+        }
+    }
+
+    private final java.util.List<Notice> notices = new java.util.ArrayList<>();
+    private LinearLayout noticeBox;
+
+    /** Shows `notice` on the start screen (once: the same title again replaces the older one). */
+    void addNotice(int kind, String title, String detail, String action, Runnable run) {
+        for (int i = notices.size() - 1; i >= 0; --i) {
+            if (notices.get(i).title.equals(title)) notices.remove(i);
+        }
+        notices.add(new Notice(kind, title, detail, action, run));
+        renderNotices();
+    }
+
+    private void renderNotices() {
+        if (noticeBox == null) return;
+        noticeBox.removeAllViews();
+        for (Notice n : notices) {
+            final Notice shown = n;
+            noticeBox.addView(Look.notice(this, n.kind, n.title, n.detail, n.action, n.run, () -> {
+                notices.remove(shown);
+                renderNotices();
+            }), Ui.matchWidth(dp(12)));
+        }
+    }
+
+    /** "low memory → /storage/emulated/0/Basara2Heroes/…/last_crash.txt": the cause and the report, in two lines. */
+    private void noticeCrash(String crash) {
+        final int arrow = crash.indexOf(" → ");
+        final String cause = arrow > 0 ? crash.substring(0, arrow) : crash;
+        final String report = arrow > 0 ? crash.substring(arrow + 3).replace("/storage/emulated/0/", "") : null;
+        addNotice(Look.NOTICE_WARNING, Tr.t("The game closed unexpectedly"),
+                Tr.t("Cause: ") + Tr.t(cause) + (report != null ? "\n" + Tr.t("Report: ") + report : ""),
+                AppFiles.hasFileAccess(this) ? Tr.t("Share Log") : null, () -> LogShare.show(this));
+    }
+
+    /**
+     * The game file and the translation patch in one card, each row the button to change it: the state in
+     * a ring (ready, missing, broken, loading), the name and a line, and what a tap does.
+     */
+    private View gameCard() {
+        final LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(Look.box(this, Look.PANEL, Look.BORDER));
+        card.setPadding(dp(1), dp(1), dp(1), dp(1));
+
+        final LinearLayout game = cardRow();
         final FrameLayout ring = new FrameLayout(this);
         statusRing = ring;
         statusIcon = new Look.Glyph(this, Look.Glyph.CHECK, Look.OK, 2.5f);
         ring.addView(statusIcon, new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER));
-        card.addView(ring, new LinearLayout.LayoutParams(dp(28), dp(28)));
+        game.addView(ring, new LinearLayout.LayoutParams(dp(32), dp(32)));
         final LinearLayout words = new LinearLayout(this);
         words.setOrientation(LinearLayout.VERTICAL);
         statusTitle = Look.bold(this, "", 15, Look.WASHI);
         words.addView(statusTitle);
         statusLine = Look.text(this, "", 12, Look.MUTED);
+        statusLine.setMaxLines(2);
+        statusLine.setEllipsize(android.text.TextUtils.TruncateAt.END);
         words.addView(statusLine);
-        final LinearLayout.LayoutParams wordsParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        wordsParams.leftMargin = dp(12);
-        wordsParams.rightMargin = dp(10);
-        card.addView(words, wordsParams);
-        statusAction = Look.text(this, Tr.t("Change"), 12, Look.TEXT2);
-        statusAction.setGravity(Gravity.CENTER);
-        statusAction.setPadding(dp(12), 0, dp(12), 0);
-        statusAction.setBackground(Look.box(this, android.graphics.Color.TRANSPARENT, Look.BORDER));
-        card.addView(statusAction, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
-        return Look.focusable(card, v -> {
+        game.addView(words, cardWords());
+        statusAction = cardAction();
+        game.addView(statusAction);
+        card.addView(Look.focusable(game, v -> {
             if (!importing) pickDisc();
-        });
+        }), Ui.matchWidth(0));
+
+        final View rule = Look.rule(this, Look.RULE);
+        ((LinearLayout.LayoutParams) rule.getLayoutParams()).leftMargin = dp(60);
+        card.addView(rule);
+
+        final LinearLayout patch = cardRow();
+        final FrameLayout mark = new FrameLayout(this);
+        mark.addView(new Look.Glyph(this, Look.Glyph.LANGUAGE, Look.GOLD, 1.75f),
+                new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+        patch.addView(mark, new LinearLayout.LayoutParams(dp(32), dp(32)));
+        final LinearLayout patchWords = new LinearLayout(this);
+        patchWords.setOrientation(LinearLayout.VERTICAL);
+        patchWords.addView(Look.bold(this, Tr.t("Translation Patch"), 15, Look.WASHI));
+        patchLine = Look.text(this, "", 12, Look.MUTED);
+        patchLine.setMaxLines(2);
+        patchLine.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        patchWords.addView(patchLine);
+        patch.addView(patchWords, cardWords());
+        patchAction = cardAction();
+        patch.addView(patchAction);
+        card.addView(Look.focusable(patch, v -> {
+            if (!importing) openPatches();
+        }), Ui.matchWidth(0));
+        return card;
     }
 
-    /**
-     * The translation patch in use, under the game file's card (Utage shows it on its first page too); the
-     * card opens Translation Patch.
-     */
-    private View patchCard() {
-        final LinearLayout card = Look.card(this, false);
-        card.setMinimumHeight(dp(56));
-        card.setBackground(Look.touch(this, Look.PANEL, Look.BORDER));
-        card.addView(new Look.Glyph(this, Look.Glyph.LANGUAGE, Look.GOLD, 1.75f), new LinearLayout.LayoutParams(dp(22), dp(22)));
-        final LinearLayout words = new LinearLayout(this);
-        words.setOrientation(LinearLayout.VERTICAL);
-        words.addView(Look.bold(this, Tr.t("Translation Patch"), 14, Look.WASHI));
-        patchLine = Look.text(this, "", 12, Look.MUTED);
-        words.addView(patchLine);
-        final LinearLayout.LayoutParams wordsParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        wordsParams.leftMargin = dp(15);
-        wordsParams.rightMargin = dp(10);
-        card.addView(words, wordsParams);
-        patchAction = Look.text(this, "", 12, Look.TEXT2);
-        patchAction.setGravity(Gravity.CENTER);
-        patchAction.setPadding(dp(12), 0, dp(12), 0);
-        patchAction.setBackground(Look.box(this, android.graphics.Color.TRANSPARENT, Look.BORDER));
-        card.addView(patchAction, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
-        return Look.focusable(card, v -> {
-            if (!importing) openPatches();
-        });
+    private LinearLayout cardRow() {
+        final LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(64));
+        row.setPadding(dp(14), dp(10), dp(10), dp(10));
+        row.setBackground(Look.touch(this, Look.PANEL, 0));
+        return row;
+    }
+
+    private LinearLayout.LayoutParams cardWords() {
+        final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        params.leftMargin = dp(14);
+        params.rightMargin = dp(8);
+        return params;
+    }
+
+    /** What a tap on a card row does ("Change"), drawn as a small gold-edged button; the row takes the tap. */
+    private TextView cardAction() {
+        final TextView action = Look.bold(this, "", 12, Look.GOLD_LIGHT);
+        action.setGravity(Gravity.CENTER);
+        action.setSingleLine(true);
+        action.setPadding(dp(12), 0, dp(12), 0);
+        action.setMinWidth(dp(64));
+        action.setBackground(Look.box(this, android.graphics.Color.TRANSPARENT, Look.GOLD_DIM));
+        action.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
+        action.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return action;
     }
 
     /**
@@ -821,48 +916,23 @@ public final class LauncherActivity extends Activity {
         }, "patch-update-check").start();
     }
 
-    /** 出陣 START: the crimson button with the gold edge. */
+    /** 出陣 START: the crimson button with the gold edge, the one thing to press here. */
     private View startButton() {
         final LinearLayout button = new LinearLayout(this);
         startButton = button;
         button.setGravity(Gravity.CENTER);
         button.setBackground(Look.touch(this, Look.CRIMSON, Look.GOLD));
-        startKanji = Look.kanji(this, "出陣", 30, Look.GOLD_LIGHT, true);
+        startKanji = Look.kanji(this, "出陣", 28, Look.GOLD_LIGHT, true);
         button.addView(startKanji);
         startLabel = Look.bold(this, "", 18, Look.WASHI);
         startLabel.setLetterSpacing(0.08f);
+        startLabel.setSingleLine(true);
+        startLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
         final LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         labelParams.leftMargin = dp(14);
         button.addView(startLabel, labelParams);
         return Look.focusable(button, v -> requestStart());
-    }
-
-    private LinearLayout tileRow(View left, View right) {
-        final LinearLayout row = new LinearLayout(this);
-        final LinearLayout.LayoutParams leftParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-        row.addView(left, leftParams);
-        final LinearLayout.LayoutParams rightParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-        rightParams.leftMargin = dp(12);
-        row.addView(right, rightParams);
-        return row;
-    }
-
-    /** One of the four tiles: a gold line icon, the name, a line under it. */
-    private View tile(String glyph, String name, String about, Runnable open) {
-        final LinearLayout tile = new LinearLayout(this);
-        tile.setOrientation(LinearLayout.VERTICAL);
-        tile.setGravity(Gravity.CENTER_VERTICAL);
-        tile.setPadding(dp(14), dp(12), dp(14), dp(12));
-        tile.setMinimumHeight(dp(88));
-        tile.setBackground(Look.touch(this, Look.PANEL, Look.BORDER));
-        tile.addView(new Look.Glyph(this, glyph, Look.GOLD, 1.75f), new LinearLayout.LayoutParams(dp(22), dp(22)));
-        final TextView title = Look.bold(this, name, 14, Look.WASHI);
-        title.setPadding(0, dp(4), 0, 0);
-        tile.addView(title);
-        tile.addView(Look.text(this, about, 12, Look.MUTED));
-        tile.setContentDescription(name + ". " + about);
-        return Look.focusable(tile, v -> open.run());
     }
 
     /** "Check for updates" on the start screen and in System: by hand, with an answer either way. */
@@ -1029,18 +1099,20 @@ public final class LauncherActivity extends Activity {
         DevTools.checkExpired(this);
         // The game died (maybe before its own log opened): say why and where the report is.
         final String crash = CrashReport.checkLastGameExit(this);
-        if (crash != null) {
-            Toast.makeText(this, "The game closed unexpectedly: " + crash, Toast.LENGTH_LONG).show();
-        }
+        // A notice on the start screen rather than a toast over its buttons.
+        if (crash != null) noticeCrash(crash);
         // A Renderer or custom GPU driver that failed or crashed the last start is switched back.
         if (gameProcess() == 0) {
             final AppSettings fresh = new AppSettings(this);
             final String renderer = GpuDrivers.checkRendererLastStart(fresh, this);
-            if (renderer != null) Toast.makeText(this, renderer, Toast.LENGTH_LONG).show();
+            if (renderer != null) addNotice(Look.NOTICE_WARNING, Tr.t("Renderer back to Auto"), renderer, null, null);
             final GpuDrivers.Failure failure = GpuDrivers.checkDriverLastStart(this, fresh);
             if (failure != null) GpuDriverPage.showFailure(this, failure);
             final String lost = GpuDrivers.checkGpuLost(this, fresh);
-            if (lost != null) Toast.makeText(this, lost, Toast.LENGTH_LONG).show();
+            if (lost != null) {
+                addNotice(Look.NOTICE_WARNING, Tr.t("The GPU stopped responding"), lost, Tr.t("Settings"),
+                        () -> openSettings(SettingsMenu.DISPLAY));
+            }
         }
         // Back from "Allow from this source": carry on with the update that was waiting for it.
         if (waitingUpdate != null && Updater.canInstall(this)) {

@@ -552,7 +552,7 @@ final class Look {
         mark.setPadding(0, 0, 0, 0);
         mark.setMinWidth(dp(context, 40));
         mark.setMinHeight(dp(context, 44));
-        mark.setContentDescription(Tr.t(open ? "Less" : "More"));
+        mark.setContentDescription(Tr.t(open ? "Hide details" : "Show details"));
     }
 
     /** "Step 2 of 4" with the step's kanji, and the four bars under it. */

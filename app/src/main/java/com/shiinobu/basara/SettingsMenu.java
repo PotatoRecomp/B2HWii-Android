@@ -238,7 +238,7 @@ final class SettingsMenu {
                     PENDING.clear();
                     changed();  // drawn again in the new language
                     if (languageChanged != null) languageChanged.run();  // the tabs, title and buttons too
-                });
+                }, false);
         choiceRow(Tr.t("Aspect Ratio"), Tr.t("The shape of the picture."),
                 new String[] {Tr.t("Original 4:3"), "16:9", Tr.t("Fill Screen")}, settings.aspectMode(), true,
                 which -> settings.setAspectMode(which));
@@ -279,7 +279,8 @@ final class SettingsMenu {
         lit[6] = settings.frameGraph();
         multiRow(Tr.t("Overlay Items"), settings.showFps()
                         ? Tr.t("Tap to show or hide each one. FPS counts the frames the game really draws a second. "
-                                + "CPU is how busy the game's thread is: near 100% means the phone's CPU is the limit.")
+                                + "CPU is how busy the game's thread is: near 100% means the phone's CPU is the limit. "
+                                + "Temperature adds °C to CPU, GPU and Battery.")
                         : Tr.t("Turn Performance Overlay on to choose."),
                 items, lit, settings.showFps(), which -> {
                     if (which == 6) settings.setFrameGraph(!settings.frameGraph());
@@ -359,7 +360,7 @@ final class SettingsMenu {
         }
         final DisplayMetrics m = screenMetrics(activity);
         final int shortSide = Math.min(m.widthPixels, m.heightPixels);
-        restart(null);
+        // Applied while playing too: the surface is resized at once (GameActivity.applyDisplayResolution).
         choiceRow(Tr.t("Display Resolution"), held("display_lines", Tr.t("The picture the game sends to the screen, which stretches it "
                         + "for free. Lower takes GPU work off every frame, menus too: steadier fps on a slow "
                         + "phone, blurrier picture. This screen: ") + Math.max(m.widthPixels, m.heightPixels)
@@ -406,7 +407,7 @@ final class SettingsMenu {
         choiceRow(Tr.t("Renderer"), Tr.t("Auto picks one for this phone (the Vulkan renderer on most). Vulkan: the game talks to the "
                         + "Vulkan driver directly. WebGPU 1.2: the WebGPU (Dawn) renderer of this version. WebGPU 1.0: "
                         + "the renderer of version 1.0, which some phones run smoother; it has none of the renderer "
-                        + "changes made after 1.0, so Graphics Compatibility and the GPU-time Dynamic Resolution do "
+                        + "changes made after 1.0, so the GPU-time Dynamic Resolution does "
                         + "nothing there (not on PowerVR, Adreno 5xx or Android 10: they use Auto). OpenGL ES "
                         + "(Experimental): WebGPU on OpenGL ES, for phones whose Vulkan driver shows a black screen or "
                         + "closes the game.")
@@ -444,9 +445,10 @@ final class SettingsMenu {
     }
 
     void recordingAudioRow() {
+        restart(null);  // read once as the game starts (its audio path)
         toggleRow(Tr.t("Recording-Friendly Audio"), Tr.t("For screen recordings: some phones play the game's sound "
                         + "on a fast path that recordings miss, so the video comes out silent. On keeps the sound on "
-                        + "the regular path, with a little more delay. Applies when the game starts again."),
+                        + "the regular path, with a little more delay."),
                 settings.recordingAudio(), on -> settings.setRecordingAudio(on));
     }
 
@@ -976,7 +978,7 @@ final class SettingsMenu {
         final String folder = folderName("Textures");
         restart(null);
         toggleRow(Tr.t("Dump Textures"), settings.customTextures()
-                        ? Tr.t("Saves each texture the game uses to ") + folder + Tr.t("/dump, named the way its "
+                        ? Tr.t("Saves each texture the game uses to ") + folder + Tr.t("/Dump, named the way its "
                                 + "replacement must be: edit one and put it in ") + folder + Tr.t(". Slows loading and fills "
                                 + "storage: turn it off when done.")
                         : Tr.t("Turn Custom Textures on to choose."),
@@ -1094,7 +1096,8 @@ final class SettingsMenu {
                 settings.reduceEffects(), on -> settings.setReduceEffects(on));
         restart(null);
         toggleRow(Tr.t("GX Thread"), Tr.t("Runs the graphics work on its own CPU core, so busy battles run faster on "
-                        + "slower phones."),
+                        + "slower phones.") + (settings.gxThreadAtStart() && !settings.gxThread()
+                        ? "\n" + Tr.t("On anyway while Ultra Low and the 30 FPS Lock are both on.") : ""),
                 settings.gxThread(), true, on -> {
                     settings.setGxThread(on);
                     confirmRestart(Tr.t("GX Thread"), on ? "on" : "off", on ? "off" : "on",
@@ -1139,17 +1142,18 @@ final class SettingsMenu {
                         + Tr.t("Render Resolution") + " " + render + "\n• " + Tr.t("Texture Detail") + " "
                         + Tr.t("Original") + "\n• " + Tr.t("Upscaler") + " " + Tr.t("Off") + "\n• "
                         + Tr.t("Frameskip") + " " + Tr.t("Auto") + "\n• " + Tr.t("Dynamic Resolution") + " "
-                        + Tr.t("On") + "\n• " + Tr.t("HD Textures") + " " + Tr.t("Off") + "\n"
+                        + Tr.t("On") + "\n• " + Tr.t("HD Textures") + " " + Tr.t("Off") + "\n• "
+                        + Tr.t("Performance Overlay") + ": " + Tr.t("FPS") + "\n"
                         + Tr.t("Ultra Low: the same, with Display Resolution 360p, Render Resolution ") + ultraRender
                         + Tr.t(" and the 30 FPS Lock with GX Thread, for a phone that drops in the heaviest effects.") + "\n"
-                        + Tr.t("Off puts back the settings from "
-                        + "before it. Applies when the game starts again."),
+                        + Tr.t("Off puts back the settings from before it. Applies at once; HD Textures and "
+                        + "Ultra Low's GX Thread from the next start."),
                 options, settings.lowEndLevel(), true, which -> {
                     if (which == settings.lowEndLevel()) return;
                     settings.undoLowEnd();  // a switch between levels keeps the backup from before either
                     if (which > 0) settings.applyLowEnd(DeviceProfile.lowEndValues(gpu, which), which);
                     changed();
-                });
+                }, false);
     }
 
     private void showSaveData() {
@@ -1253,7 +1257,12 @@ final class SettingsMenu {
                 which -> settings.setCheatMoney(which));
         valueRow(Tr.t("Money Amount"), amount,
                 money != AppSettings.MONEY_OFF ? Tr.t("Change") : null, this::askMoneyAmount);
-        if (money == AppSettings.MONEY_ONCE) {
+        if (money == AppSettings.MONEY_ONCE && !inGame && activity instanceof LauncherActivity
+                && ((LauncherActivity) activity).gameProcess() == 0) {
+            // No game running: a number set now would be taken as the old one when the game starts.
+            valueRow(Tr.t("Set Money Now"), null, Tr.t("Start the game and load your save first, then come back "
+                    + "here or use the game's menu."), Tr.t("Set Now"), false, null);
+        } else if (money == AppSettings.MONEY_ONCE) {
             actionRow(Tr.t("Set Money Now"), inGame
                             ? Tr.t("With your save loaded, tap Set Now: the money becomes ") + amount + "."
                             : Tr.t("Load your save in the game first, then tap Set Now and go back "

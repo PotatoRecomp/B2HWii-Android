@@ -331,10 +331,13 @@ final class DevTools {
     // --- reset and clear --------------------------------------------------------------------------
 
     /**
-     * Kept through Reset All Settings: the language, the ended-Beta notice, and that the start screen's
-     * first-run pages are done (a reset from Help and Log must not send the player back through them).
+     * Kept through Reset All Settings: the language, the ended-Beta notice, that the start screen's
+     * first-run pages are done (a reset from Help and Log must not send the player back through them), and
+     * what the player installed or typed rather than set: the translation patch in use (else the game
+     * went back to Japanese), the mods and texture mods ticked, and the Gecko code list.
      */
-    private static final String[] KEEP = {"language", "beta_ended", "beta_ended_code", "first_run_done"};
+    private static final String[] KEEP = {"language", "beta_ended", "beta_ended_code", "first_run_done",
+        "active_patch", "mods", "texture_packs", "gecko_ini"};
 
     /** One sheet: tick what to reset or clear, then do it all at once. */
     static void showReset(Activity activity, boolean gameRunning, Runnable after) {
@@ -342,7 +345,7 @@ final class DevTools {
             Tr.t("Clear shader cache"), Tr.t("Clear testing options (env.txt)"), Tr.t("Delete logs")};
         final String[] abouts = {
             Tr.t("Every setting back to its default for this phone, touch layout too. The language, game "
-                    + "file, saves and installed GPU drivers stay."),
+                    + "file, translation patch, mods, Gecko codes, saves and installed GPU drivers stay."),
             Tr.t("The sharper HD textures are made again while you play."),
             Tr.t("The first battles stutter a little while it is built again. Try it when graphics look broken "
                     + "after an update."),

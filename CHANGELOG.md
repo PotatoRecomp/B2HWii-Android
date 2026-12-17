@@ -4,9 +4,11 @@
 
 ### Fixed
 - The start screen and the launcher's pages turn with the phone: portrait or landscape, following Auto-rotate. When the game only passes through (Restart, an update check, a save import) the screen stays landscape.
+- PowerVR Rogue phones (Helio P22, P35, G35 and others): the touch controls and the game's menus are drawn without the GPU, after the phone's GPU driver crashed while drawing them in a long session.
 
 ### Diperbaiki
 - Layar awal dan halaman launcher mengikuti rotasi HP: portrait atau landscape, sesuai Rotasi Otomatis. Saat game hanya lewat sebentar (Restart, cek update, impor save) layar tetap landscape.
+- HP PowerVR Rogue (Helio P22, P35, G35 dan lainnya): tombol sentuh dan menu game digambar tanpa GPU, setelah driver GPU HP crash saat menggambarnya di sesi yang lama.
 
 ## 2.0 (2026-12-17)
 

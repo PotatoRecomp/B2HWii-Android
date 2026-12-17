@@ -178,6 +178,11 @@ final class DeviceProfile {
         return gpu != null && gpu.toLowerCase(Locale.ROOT).contains("powervr");
     }
 
+    /** The older PowerVR GPUs (Rogue: GE8320, GM9446 ...), not the B-Series. */
+    static boolean powerVrRogue(String gpu) {
+        return powerVr(gpu) && gpu.toLowerCase(Locale.ROOT).contains("rogue");
+    }
+
     /** Render scale for a GL_RENDERER string; 1x when the GPU is unknown. */
     static float scaleFor(String gpu) {
         final String g = gpu == null ? "" : gpu.toLowerCase(Locale.ROOT);

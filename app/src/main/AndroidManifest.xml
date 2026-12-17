@@ -59,6 +59,7 @@
             android:name=".GameActivity"
             android:exported="false"
             android:process=":game"
+            android:hardwareAccelerated="false"
             android:launchMode="singleTask"
             android:screenOrientation="sensorLandscape"
             android:resizeableActivity="false"

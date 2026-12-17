@@ -329,6 +329,13 @@ public final class GameActivity extends SDLActivity
             Log.e(TAG, "could not prepare the game's files", e);
             Toast.makeText(this, "Could not prepare the game's files: " + e.getMessage(), Toast.LENGTH_LONG).show();
         }
+        // Android draws the touch controls and menus on the GPU (the manifest leaves it off here), except
+        // on PowerVR Rogue: its GLES driver aborted in that drawing beside the game's Vulkan after a long
+        // session (vivo 1901, GE8320, 2026-12-17 tester log), so there they are drawn on the CPU.
+        if (!DeviceProfile.powerVrRogue(settings.gpuName())) {
+            getWindow().setFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                    WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
+        }
         super.onCreate(savedInstanceState);
         applyDisplayResolution();
         nativeReady = !SDLActivity.mBrokenLibraries;

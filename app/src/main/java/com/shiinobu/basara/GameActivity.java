@@ -86,6 +86,8 @@ public final class GameActivity extends SDLActivity
     static native void nativePointer(float x, float y, boolean held);
     /** Whether a menu that taps drive is up (the remote is hidden then). */
     static native boolean nativeTapScreen();
+    /** Whether the game is set for a one-player Tournament tag team (the touch Swap button shows then). */
+    static native boolean nativeTagBattle();
     /** {render scale, show FPS, aspect} after the game's own settings window changed them, else null. */
     static native float[] nativeTakeSettings();
     /**
@@ -453,6 +455,7 @@ public final class GameActivity extends SDLActivity
     private long lastTapScreen;
     private long lastBattery = -100000;
     private boolean menuOpen;
+    private boolean tagBridge = true;  // nativeTagBattle is in libmain.so (an older one lacks it)
     private LayoutEditor layoutEditor;
 
     private void setMenuPause(boolean paused) {
@@ -503,6 +506,14 @@ public final class GameActivity extends SDLActivity
                 touch.setMenuMode(true);
             } else if (now - lastTapScreen > 600) {
                 touch.setMenuMode(false);
+            }
+            if (nativeReady && tagBridge) {
+                try {
+                    touch.setTagBattle(nativeTagBattle());
+                } catch (UnsatisfiedLinkError e) {
+                    tagBridge = false;
+                    Log.e(TAG, "tag battle bridge missing from libmain.so", e);
+                }
             }
             menuPoll.postDelayed(this, 100);
         }
@@ -668,8 +679,7 @@ public final class GameActivity extends SDLActivity
         // L3 (the left stick's click; a Classic Controller has none): the camera zoom, unless the
         // player gave it to a Classic button in Gamepad Buttons.
         if (event.getKeyCode() == android.view.KeyEvent.KEYCODE_BUTTON_THUMBL
-                && !(settings.gamepadMap().isEmpty() ? GamepadButtons.DEFAULT : settings.gamepadMap())
-                        .contains("=leftstick")) {
+                && !GamepadButtons.usesSource(settings, "leftstick")) {
             if (event.getAction() == android.view.KeyEvent.ACTION_UP && !event.isCanceled()) onZoom();
             return true;
         }
@@ -1397,6 +1407,7 @@ public final class GameActivity extends SDLActivity
         touch.setStyle(TouchControlsView.STYLE_MODERN);  // one look only, from PR #3
         touch.setInvertCamera(settings.invertCamera());
         touch.setCameraSensitivity(settings.touchCameraSensitivity());
+        touch.setSwapMode(settings.swapButton());
         if (layoutEditor != null && layoutEditor.isOpen()) return;  // the editor holds unsaved changes
         touch.setOpacity(settings.touchOpacity());
         touch.setFixedStick(settings.fixedStick());

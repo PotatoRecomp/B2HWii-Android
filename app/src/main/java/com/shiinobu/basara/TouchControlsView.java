@@ -18,7 +18,8 @@ import android.view.WindowInsets;
  * The on-screen Classic Controller, laid out like the Classic Controller Pro: left stick and face
  * buttons on the outside under the thumbs, D-pad and right stick further in, the four shoulder
  * buttons along the top corners, -, the menu gear, Home and + at the bottom centre, and the camera
- * zoom right of +.
+ * zoom right of +. Swap, the hero swap of a one-player Tournament tag team, sits inward of ZR and
+ * shows in those battles (Settings > Controls > Swap Button).
  *
  * <p>Every finger is tracked on its own and stays live wherever it slides:
  * <ul>
@@ -38,7 +39,12 @@ final class TouchControlsView extends View {
     static final int LEFT = 0x0001, RIGHT = 0x0002, UP = 0x0004, DOWN = 0x0008;
     static final int B = 0x0010, A = 0x0020, X = 0x0040, PLUS = 0x0080, MINUS = 0x0100;
     static final int Y = 0x0200, L = 0x0400, R = 0x0800, ZL = 0x1000, ZR = 0x2000, HOME = 0x4000;
-    private static final int NATIVE_MASK = 0x7FFF;
+    /**
+     * Swap: no Classic button. The native side swaps heroes in a one-player Tournament tag team with it, by
+     * pressing the game's R1 and R2 buttons (R and ZR unless its button config moved them) together.
+     */
+    static final int SWAP = 0x20000;
+    private static final int NATIVE_MASK = 0x7FFF | SWAP;
     /** The settings gear: never sent to the game, opens the in-game menu when lifted on it. */
     static final int MENU = 0x8000;
     /** Camera zoom: never sent to the game either; steps Camera Distance when lifted on it. */
@@ -147,7 +153,7 @@ final class TouchControlsView extends View {
     // centre ("-" when saved) keeps the element in its default place, only resized, so it follows the
     // default when that moves. "face" (all four face buttons together) is only read from older layouts.
     static final String[] ELEMENTS = {"lstick", "rstick", "pad", "A", "B", "X", "Y", "L", "ZL", "R", "ZR",
-        "minus", "menu", "home", "plus", "zoom"};
+        "minus", "menu", "home", "plus", "zoom", "swap"};
     private final java.util.HashMap<String, float[]> custom = new java.util.HashMap<>();
     private boolean editing;
     private String selected;
@@ -188,6 +194,7 @@ final class TouchControlsView extends View {
             new Button(HOME, "home", TouchGlyphs.HOME, null, null, false, true, 1.25f),
             new Button(PLUS, "plus", TouchGlyphs.PLUS, null, "+", false, true, 1.25f),
             new Button(ZOOM, "zoom", TouchGlyphs.ZOOM, null, null, false, true, 1.3f),
+            new Button(SWAP, "swap", TouchGlyphs.SWAP, "SWAP", null, false, false, 1.2f),
         };
     }
 
@@ -240,6 +247,48 @@ final class TouchControlsView extends View {
     }
 
     private boolean rightStickShown() { return !touchCamera; }
+
+    /** Settings > Controls > Swap Button: in tag battles only (the default), always, or never. */
+    static final int SWAP_AUTO = 0, SWAP_ALWAYS = 1, SWAP_OFF = 2;
+    private int swapMode = SWAP_AUTO;
+    private boolean tagBattle;  // the game is set for a one-player Tournament tag team (nativeTagBattle)
+
+    void setSwapMode(int mode) {
+        if (swapMode == mode) return;
+        swapMode = mode;
+        if (!swapShown()) dropSwap();
+        invalidate();
+    }
+
+    void setTagBattle(boolean on) {
+        if (tagBattle == on) return;
+        tagBattle = on;
+        if (!swapShown()) dropSwap();
+        invalidate();
+    }
+
+    /** The Swap button is drawn and answers: by the setting, and in the editor unless it is Off. */
+    private boolean swapShown() {
+        return swapMode != SWAP_OFF && (editing || swapMode == SWAP_ALWAYS || tagBattle);
+    }
+
+    /** The element `key` is on screen now (the right stick and Swap come and go). */
+    private boolean elementShown(String key) {
+        if (key.equals("rstick")) return rightStickShown();
+        if (key.equals("swap")) return swapShown();
+        return true;
+    }
+
+    /** Swap was hidden while a finger held it: let go of it. */
+    private void dropSwap() {
+        int combined = 0;
+        for (int i = 0; i < pointerBits.size(); ++i) {
+            final int bits = pointerBits.valueAt(i) & ~SWAP;
+            pointerBits.setValueAt(i, bits);
+            combined |= bits;
+        }
+        update(combined);
+    }
 
     void setControlsVisible(boolean visible) {
         controlsVisible = visible;
@@ -413,6 +462,15 @@ final class TouchControlsView extends View {
             place(R, rightEdge - 0.01f * u - shoulderR, shoulderY, shoulderR);
             place(ZR, rightEdge - 0.01f * u - 3 * shoulderR - shoulderGap, shoulderY, shoulderR);
         }
+        // Swap (tag battles), by the R and ZR it presses: one step inward of ZR on the shoulder row. Under 1.75:1
+        // the top-centre row reaches there, so it goes below ZR instead, inward, clear of X's reach.
+        final Button zr = button(ZR);
+        final float swapR = 0.05f * u;
+        if ((w - left - right) / u >= 1.75f) {
+            place(SWAP, zr.x - zr.halfWidth - 0.04f * u - swapR, zr.y, swapR);
+        } else {
+            place(SWAP, zr.x - 0.07f * u, zr.y + zr.r + 0.03f * u + swapR, swapR);
+        }
 
         // -, the gear, Home and + in one row at the top centre, under the performance bar (0.053 of the height
         // on a 2400x1080 Poco shot); the camera zoom one step right of +. At the bottom centre the row sat on the
@@ -495,6 +553,7 @@ final class TouchControlsView extends View {
             case "plus": return PLUS;
             case "menu": return MENU;
             case "zoom": return ZOOM;
+            case "swap": return SWAP;
             default: return 0;
         }
     }
@@ -549,6 +608,7 @@ final class TouchControlsView extends View {
             case "plus": return "+";
             case "home": return "HOME";
             case "zoom": return Tr.t("Camera zoom");
+            case "swap": return Tr.t("Swap") + " · R+ZR";
             default: return Tr.t("Menu");
         }
     }
@@ -589,7 +649,7 @@ final class TouchControlsView extends View {
         String best = null;
         float bestDistance = Float.MAX_VALUE;
         for (String key : ELEMENTS) {
-            if (key.equals("rstick") && !rightStickShown()) continue;
+            if (!elementShown(key)) continue;
             final float[] b = bounds(key);
             final float reach = Math.max(b[2] * 1.15f, 0.06f * getHeight());  // small ones stay easy to grab
             final float d = (float) Math.hypot(x - b[0], y - b[1]);
@@ -694,7 +754,7 @@ final class TouchControlsView extends View {
             if (Math.abs(x - getWidth() / 2f) < bestX) { bestX = Math.abs(x - getWidth() / 2f); guideX = getWidth() / 2f; }
             if (Math.abs(y - getHeight() / 2f) < bestY) { bestY = Math.abs(y - getHeight() / 2f); guideY = getHeight() / 2f; }
             for (String key : ELEMENTS) {
-                if (key.equals(selected)) continue;
+                if (key.equals(selected) || !elementShown(key)) continue;
                 final float[] o = bounds(key);
                 if (Math.abs(x - o[0]) < bestX) { bestX = Math.abs(x - o[0]); guideX = o[0]; }
                 if (Math.abs(y - o[1]) < bestY) { bestY = Math.abs(y - o[1]); guideY = o[1]; }
@@ -1000,7 +1060,7 @@ final class TouchControlsView extends View {
         if (!showsControls()) return 0;
         int bits = 0;
         for (Button b : buttons) {
-            if (b.bit != MENU && b.bit != ZOOM && b.hit(x, y)) bits |= b.bit;
+            if (b.bit != MENU && b.bit != ZOOM && (b.bit != SWAP || swapShown()) && b.hit(x, y)) bits |= b.bit;
         }
         return bits;
     }
@@ -1050,7 +1110,9 @@ final class TouchControlsView extends View {
         }
         if (style == STYLE_CLASSIC) icons.classicPad(canvas, padX, padY, padR, held & (LEFT | RIGHT | UP | DOWN));
         else icons.pad(canvas, padX, padY, padR, held & (LEFT | RIGHT | UP | DOWN));
-        for (Button b : buttons) drawButton(canvas, b);
+        for (Button b : buttons) {
+            if (b.bit != SWAP || swapShown()) drawButton(canvas, b);
+        }
         if (editing) drawEditMarks(canvas);
     }
 
@@ -1061,9 +1123,9 @@ final class TouchControlsView extends View {
             icons.button(canvas, b.bit, b.glyph, b.caption, b.letter, b.x, b.y, b.r, down, b.hot, b.small);
         } else if (b.halfWidth > b.r * 1.01f) {
             icons.classicPill(canvas, b.bit, b.letter, b.caption, b.x, b.y, b.halfWidth, b.r, down, b.hot);
-        } else if (b.small) {
-            icons.classicSystem(canvas, b.bit, b.letter, b.bit == MENU || b.bit == ZOOM ? b.glyph : null, b.x, b.y,
-                    b.r, down);
+        } else if (b.small || b.bit == SWAP) {
+            icons.classicSystem(canvas, b.bit, b.letter, b.bit == MENU || b.bit == ZOOM || b.bit == SWAP ? b.glyph : null,
+                    b.x, b.y, b.r, down);
         } else {
             final int seal = b.bit == A ? 1 : b.bit == B ? 2 : b.bit == X ? 3 : b.bit == Y ? 4 : 0;
             icons.classic(canvas, b.bit, b.letter, b.caption, b.x, b.y, b.r, down, b.hot, seal);
@@ -1093,7 +1155,7 @@ final class TouchControlsView extends View {
         stroke.setStrokeWidth(1.2f * density);
         stroke.setColor(Color.argb(90, 255, 255, 255));
         for (String key : ELEMENTS) {
-            if (key.equals(selected) || (key.equals("rstick") && !rightStickShown())) continue;
+            if (key.equals(selected) || !elementShown(key)) continue;
             final float[] b = bounds(key);
             canvas.drawCircle(b[0], b[1], b[2] * 1.12f, stroke);
         }

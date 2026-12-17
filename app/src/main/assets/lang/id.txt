@@ -1368,3 +1368,9 @@ The letters the menus and Gamepad Buttons use for a pad's buttons. Auto reads th
 The game's own rumble on a gamepad that can vibrate, or on a real Wii Remote.	Getaran bawaan game pada gamepad yang bisa bergetar, atau pada Wii Remote asli.
 Gamepad Plays Player 2	Gamepad Jadi Pemain 2
 The touch controls play player 1 and the first gamepad player 2 (a second one player 3), for the game's two-player modes on one phone. Off: the first gamepad plays player 1 with the touch controls and a second gamepad player 2.	Kontrol sentuh memainkan pemain 1 dan gamepad pertama pemain 2 (gamepad kedua pemain 3), untuk mode dua pemain di satu HP. Mati: gamepad pertama memainkan pemain 1 bersama kontrol sentuh dan gamepad kedua pemain 2.
+Swap	Tukar
+Swap Button	Tombol Tukar
+Always	Selalu
+Tournament played alone with a tag team: swaps to your other hero, as R and ZR pressed together do. Auto shows it only in those battles. Move it with Edit Controls Layout.	Turnamen yang dimainkan sendiri dengan tim tag: berganti ke pahlawanmu yang satu lagi, sama seperti menekan R dan ZR bersamaan. Otomatis hanya menampilkannya di pertarungan itu. Pindahkan lewat Tata Letak Kontrol.
+Press a gamepad button, or two together	Tekan satu tombol gamepad, atau dua sekaligus
+In a Tournament played alone with a tag team, Swap changes to your other hero, as R and ZR pressed together do.	Di Turnamen yang dimainkan sendiri dengan tim tag, Tukar berganti ke pahlawanmu yang satu lagi, sama seperti menekan R dan ZR bersamaan.

@@ -1445,6 +1445,10 @@ final class SettingsMenu {
         toggleRow(Tr.t("Fixed Left Stick"), Tr.t("On: the stick moves only when touched where it is drawn. "
                         + "Off: a thumb anywhere on the empty left side grabs it."),
                 settings.fixedStick(), on -> settings.setFixedStick(on));
+        choiceRow(Tr.t("Swap Button"), Tr.t("Tournament played alone with a tag team: swaps to your other hero, as "
+                        + "R and ZR pressed together do. Auto shows it only in those battles. Move it with Edit "
+                        + "Controls Layout."), new String[] {Tr.t("Auto"), Tr.t("Always"), Tr.t("Off")},
+                settings.swapButton(), settings.touchControls(), which -> settings.setSwapButton(which));
         toggleRow(Tr.t("Vibration"), Tr.t("A short buzz when a touch button is pressed."), settings.haptics(),
                 on -> settings.setHaptics(on));
         toggleRow(Tr.t("Tilt"), Tr.t("Turn the phone like a steering wheel."), settings.motionTilt(),

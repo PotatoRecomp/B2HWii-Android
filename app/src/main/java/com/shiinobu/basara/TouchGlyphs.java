@@ -73,6 +73,10 @@ final class TouchGlyphs {
             + "A 120 120 0 0 0 364.8 306.7 Z");
     static final Path CAMERA = SWITCH;
 
+    /** Tag swap: two arrows passing each other, the upper one right, the lower one left (drawn for this app). */
+    static final Path SWAP = TouchIcons.svg("M 96 150 L 340 150 L 340 96 L 448 178 L 340 260 L 340 206 L 96 206 Z "
+            + "M 416 306 L 172 306 L 172 252 L 64 334 L 172 416 L 172 362 L 416 362 Z");
+
     /** Guard / Shield (Clean heraldic knight shield with inner crest). */
     static final Path GUARD = TouchIcons.svg("M 256 80 L 396 120 L 396 264 C 396 364 300 426 256 444 "
             + "C 212 426 116 364 116 264 L 116 120 Z "

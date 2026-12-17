@@ -426,6 +426,9 @@ final class AppSettings {
     /** Settings > Controls > Gamepad Plays Player 2: touch plays player 1, the gamepads players 2-4. */
     boolean touchPlusPad() { return prefs.getBoolean("touch_plus_pad", false); }
     void setTouchPlusPad(boolean on) { prefs.edit().putBoolean("touch_plus_pad", on).commit(); }
+    /** Settings > Controls > Swap Button (TouchControlsView.SWAP_*): 0 in tag battles only (default), 1 always, 2 off. */
+    int swapButton() { return Math.max(0, Math.min(2, prefs.getInt("swap_button", 0))); }
+    void setSwapButton(int mode) { prefs.edit().putInt("swap_button", mode).commit(); }
     /** Settings > Controls > Button Labels (PadLayout): -1 by the pad (default), else PadLayout.XBOX/PLAYSTATION/NINTENDO. */
     int padLabels() { return Math.max(-1, Math.min(2, prefs.getInt("pad_labels", -1))); }
     void setPadLabels(int layout) { prefs.edit().putInt("pad_labels", layout).commit(); }

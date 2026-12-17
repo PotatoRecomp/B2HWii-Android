@@ -39,7 +39,7 @@ import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * The app's entry, in landscape like the game: the start screen (Beranda) with the game file's state, Start, and the
+ * The app's entry, turning with the phone: the start screen (Beranda) with the game file's state, Start, and the
  * way into every setting, the save tools, texture mods, the GPU drivers and the logs. A new install
  * first goes through four pages (FirstRunPages): file access, the game file, the settings picked for the
  * phone, and Ready. What must come first still comes first: a Beta that has ended, a required update,
@@ -149,12 +149,13 @@ public final class LauncherActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // Landscape like the game (the manifest's sensorLandscape), so the screen never turns on the way in
-        // or out; the game only passing through here (Restart, update check, save import) gets a plain page.
+        // The start screen turns with the phone (the manifest's "user"); landscape when the game only passes
+        // through here (Restart, update check, save import), so the screen does not turn.
         final Intent start = getIntent();
         final boolean passing = start != null && (start.getBooleanExtra(EXTRA_RESTART_GAME, false)
                 || ACTION_UPDATE.equals(start.getStringExtra(EXTRA_ACTION))
                 || ACTION_IMPORT_SAVE.equals(start.getStringExtra(EXTRA_ACTION)));
+        if (passing) setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         CrashReport.installLauncherHandler(this);
         settings = new AppSettings(this);
         Tr.init(this);
@@ -177,6 +178,7 @@ public final class LauncherActivity extends Activity {
             return SystemBars.consumed(insets);
         });
         setContentView(root);
+        drawnOrientation = getResources().getConfiguration().orientation;
         firstRunStep = AppFiles.hasFileAccess(this) ? 2 : 1;
 
         if (savedInstanceState != null) {
@@ -228,11 +230,13 @@ public final class LauncherActivity extends Activity {
         if (ACTION_DISC.equals(action)) {
             warned = false;
             endGame();
+            followPhone();
             showHome();
             pickDisc();
         } else if (ACTION_PATCHES.equals(action)) {
             warned = false;
             endGame();  // the patch files can't change under a game reading them
+            followPhone();
             showHome();
             openPatches();
         } else if (ACTION_IMPORT_SAVE.equals(action)) {
@@ -257,6 +261,7 @@ public final class LauncherActivity extends Activity {
         } else if (ACTION_VERIFY.equals(action)) {
             warned = false;
             endGame();  // it reads the file the game plays from
+            followPhone();
             showHome();
             GameCheck.start(this, null);
         }
@@ -396,6 +401,34 @@ public final class LauncherActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         pageView = view;
         root.requestApplyInsets();
+    }
+
+    /** The launcher turns with the phone again (after the game passed through in landscape). */
+    private void followPhone() {
+        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_USER);
+    }
+
+    /** The orientation the screens were drawn for. */
+    private int drawnOrientation;
+
+    /**
+     * The phone turned (the activity is kept, see the manifest's configChanges): the start screen and
+     * settings, laid out by orientation, are drawn again; the one-column pages follow by themselves.
+     */
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        if (config.orientation == drawnOrientation) return;
+        drawnOrientation = config.orientation;
+        if (screen == HOME && !launched) {
+            setScreen(HOME, homePage());
+            refresh();
+        } else if (screen == SETTINGS && settingsPage != null) {
+            settingsPage = settingsPage.turned();
+            setScreen(SETTINGS, settingsPage.view());
+        } else if (screen == FIRST_RUN && firstRun != null) {
+            showFirstRun(firstRunStep);
+        }
     }
 
     /** The widest a one-column page grows. */
@@ -551,6 +584,7 @@ public final class LauncherActivity extends Activity {
         playParams.topMargin = dp(18);
         page.addView(transitPlay, playParams);
         transitHome = Look.link(this, Tr.t("Start screen"), v -> {
+            followPhone();
             showHome();
             next();
         });
@@ -572,6 +606,7 @@ public final class LauncherActivity extends Activity {
             startRequested = true;
             next();
         } else {
+            followPhone();
             showHome();
             pickDisc();
         }

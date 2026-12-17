@@ -67,11 +67,16 @@ final class SettingsPage {
 
     /** `section` below 0: the list first (a phone), the first category beside it (a wide screen). */
     SettingsPage(LauncherActivity activity, int section, boolean help, SettingsMenu.SystemRows systemRows, Runnable back) {
+        this(activity, section, help, systemRows, back, section >= 0 && !help);
+    }
+
+    private SettingsPage(LauncherActivity activity, int section, boolean help, SettingsMenu.SystemRows systemRows,
+            Runnable back, boolean direct) {
         a = activity;
         this.help = help;
         this.back = back;
         wide = !help && Look.wide(activity);
-        direct = section >= 0 && !help;
+        this.direct = direct;
         // Every category the game's menu has; Cheats only in a build with them (the game greys it out).
         sections = BuildConfig.CHEATS
                 ? new int[] {SettingsMenu.DISPLAY, SettingsMenu.GRAPHICS, SettingsMenu.PERFORMANCE, SettingsMenu.CONTROLS,
@@ -108,6 +113,11 @@ final class SettingsPage {
 
     View view() {
         return view;
+    }
+
+    /** The same page for a screen that turned (two panes or one): on the same category, or on the list. */
+    SettingsPage turned() {
+        return new SettingsPage(a, listShown ? -1 : menu.section(), help, menu.systemRows, back, direct);
     }
 
     /** Draws the open category again (a value changed elsewhere: a driver, an import). */

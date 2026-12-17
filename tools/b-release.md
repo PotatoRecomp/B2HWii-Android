@@ -32,6 +32,10 @@ The updater installs the asset whose name ends in `-android-arm64.apk`. **2.0 on
 `basara2heroes-2.0-arm64.apk`, without that ending, so 1.x apps (old key) do not download it and fail to install;
 their players follow the release notes instead. From 2.0.1 on, use `basara2heroes-X.Y.Z-android-arm64.apk` again.
 
+1.x and 2.0 have the same updater, so a 1.x app still installed will download such a release and fail to install
+it (different key) with a toast. Keep the "Moving from 1.x" notice at the top of those release notes while 1.x is
+around, and never add `basara-min-version` then: it would make that failing update required for 1.x.
+
 ## Build
 
 - Online updates on: package **without** `-PbasaraOfflineUpdates` (the test packaging passes it).

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.1 (unreleased)
+
+### Fixed
+- The start screen and the launcher's pages turn with the phone: portrait or landscape, following Auto-rotate. When the game only passes through (Restart, an update check, a save import) the screen stays landscape.
+
+### Diperbaiki
+- Layar awal dan halaman launcher mengikuti rotasi HP: portrait atau landscape, sesuai Rotasi Otomatis. Saat game hanya lewat sebentar (Restart, cek update, impor save) layar tetap landscape.
+
 ## 2.0 (2026-12-17)
 
 > [!IMPORTANT]

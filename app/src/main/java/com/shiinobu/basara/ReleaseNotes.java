@@ -35,6 +35,12 @@ final class ReleaseNotes {
     }
 
     private static final Entry[] ALL = {
+        new Entry("2.0.1", "The launcher turns with the phone", "2026-12-17",
+                new String[] {},
+                new String[] {
+                    "The start screen and the launcher's pages turn with the phone: portrait or landscape, following Auto-rotate. When the game only passes through (Restart, an update check, a save import) the screen stays landscape.",
+                },
+                new String[] {}),
         new Entry("2.0", "New signing key, save states, gamepads, mods and 60 fps movies", "2026-12-17",
                 new String[] {
                     "Save states (experimental): Save State in the pause menu, three slots with Save, Load, Delete and Rename.",

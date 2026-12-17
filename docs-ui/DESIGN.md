@@ -32,7 +32,7 @@ Rules
   (detail -> list -> start screen; settings -> pause -> game).
 - Messages that matter stay on screen as an inline notice (no toast over the main actions).
 
-## 2. Launcher (the app is landscape: the banner, title and START form a left column, the rest scrolls on the right; the portrait stack below is the order)
+## 2. Launcher (turns with the phone: in landscape the banner, title and START form a left column and the rest scrolls on the right; portrait is the stack below)
 
 ```
 +--------------------------------------+

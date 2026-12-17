@@ -531,12 +531,7 @@ void GXCopyDisp(void* dest, GXBool clear) {
       std::max<u32>(g_gxState.dispCopyDstHeight != 0 ? g_gxState.dispCopyDstHeight : static_cast<u32>(g_gxState.dispCopySrc.height), 1);
   const auto [dstWidth, dstHeight] = scale_copy_dst(logicalDstWidth, logicalDstHeight);
 
-  if (!g_gxState.displayCopyTexture || g_gxState.displayCopyWidth != dstWidth ||
-      g_gxState.displayCopyHeight != dstHeight) {
-    g_gxState.displayCopyTexture = aurora::gfx::new_render_texture(dstWidth, dstHeight, GX_TF_RGBA8, "Display Copy");
-    g_gxState.displayCopyWidth = dstWidth;
-    g_gxState.displayCopyHeight = dstHeight;
-  }
+  aurora::gx::prepare_display_copy_texture(dstWidth, dstHeight);
 
   const auto clearState = get_copy_clear_state(clear);
   auto copyFilter = combined_copy_filter_coefficients(g_gxState.copyFilterVFilter);

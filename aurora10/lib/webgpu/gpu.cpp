@@ -107,6 +107,7 @@ static wgpu::BindGroup g_presentSourceOverrideBindGroup;
 static wgpu::Texture g_presentSourceOverrideTexture;
 static wgpu::Extent3D g_presentSourceOverrideSize{};
 static wgpu::TextureFormat g_presentSourceOverrideFormat = wgpu::TextureFormat::Undefined;
+static std::shared_ptr<const void> g_presentSourceOverrideLease;
 
 static wgpu::Adapter g_adapter;
 wgpu::Instance g_instance;
@@ -409,6 +410,7 @@ PresentSource current_present_source() noexcept {
         .texture = g_presentSourceOverrideTexture,
         .size = g_presentSourceOverrideSize,
         .format = g_presentSourceOverrideFormat,
+        .lease = g_presentSourceOverrideLease,
     };
   }
 
@@ -421,7 +423,8 @@ PresentSource current_present_source() noexcept {
 }
 
 void set_present_source_override(wgpu::BindGroup bindGroup, wgpu::Texture texture, wgpu::Extent3D size,
-                                 wgpu::TextureFormat format) noexcept {
+                                 wgpu::TextureFormat format, std::shared_ptr<const void> lease) noexcept {
+  g_presentSourceOverrideLease = std::move(lease);
   g_presentSourceOverrideBindGroup = std::move(bindGroup);
   g_presentSourceOverrideTexture = std::move(texture);
   g_presentSourceOverrideSize = size;
@@ -431,6 +434,7 @@ void set_present_source_override(wgpu::BindGroup bindGroup, wgpu::Texture textur
 
 void clear_present_source_override() noexcept {
   g_presentSourceOverrideActive = false;
+  g_presentSourceOverrideLease = {};
   g_presentSourceOverrideBindGroup = {};
   g_presentSourceOverrideTexture = {};
   g_presentSourceOverrideSize = {};

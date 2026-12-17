@@ -468,6 +468,9 @@ void initialize() noexcept;
 void shutdown() noexcept;
 void clear_copy_texture_cache() noexcept;
 void clear_display_copy_cache() noexcept;
+// GXCopyDisp's destination for a width x height copy, made g_gxState.displayCopyTexture
+// (AURORA_PRESENT_DIRECT: one of a few textures, each written only once nobody holds its lease).
+void prepare_display_copy_texture(uint32_t width, uint32_t height) noexcept;
 void set_display_copy_present_source() noexcept;
 void evict_copy_texture(const void* dest) noexcept;
 // NSMBW: the cached static textures whose RAM holds `dest` (a copy patching part of a texture).

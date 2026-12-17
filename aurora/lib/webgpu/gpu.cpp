@@ -163,6 +163,7 @@ static wgpu::BindGroup g_presentSourceOverrideBindGroup;
 static wgpu::Texture g_presentSourceOverrideTexture;
 static wgpu::Extent3D g_presentSourceOverrideSize{};
 static wgpu::TextureFormat g_presentSourceOverrideFormat = wgpu::TextureFormat::Undefined;
+static std::shared_ptr<const void> g_presentSourceOverrideLease;
 
 static wgpu::Adapter g_adapter;
 wgpu::Instance g_instance;
@@ -664,6 +665,7 @@ PresentSource current_present_source() noexcept {
           .texture = g_presentSourceOverrideTexture,
           .size = g_presentSourceOverrideSize,
           .format = g_presentSourceOverrideFormat,
+          .lease = g_presentSourceOverrideLease,
       };
     }
   }
@@ -677,14 +679,16 @@ PresentSource current_present_source() noexcept {
 }
 
 void set_present_source_override(wgpu::BindGroup bindGroup, wgpu::Texture texture, wgpu::Extent3D size,
-                                 wgpu::TextureFormat format) noexcept {
+                                 wgpu::TextureFormat format, std::shared_ptr<const void> lease) noexcept {
   // The handles they replace are released after the lock (a last release frees GPU objects).
   wgpu::BindGroup oldBindGroup;
   wgpu::Texture oldTexture;
+  std::shared_ptr<const void> oldLease;
   {
     std::lock_guard lock(g_presentSourceOverrideMutex);
     oldBindGroup = std::exchange(g_presentSourceOverrideBindGroup, std::move(bindGroup));
     oldTexture = std::exchange(g_presentSourceOverrideTexture, std::move(texture));
+    oldLease = std::exchange(g_presentSourceOverrideLease, std::move(lease));
     g_presentSourceOverrideSize = size;
     g_presentSourceOverrideFormat = format;
     g_presentSourceOverrideActive = true;
@@ -694,11 +698,13 @@ void set_present_source_override(wgpu::BindGroup bindGroup, wgpu::Texture textur
 void clear_present_source_override() noexcept {
   wgpu::BindGroup oldBindGroup;
   wgpu::Texture oldTexture;
+  std::shared_ptr<const void> oldLease;
   {
     std::lock_guard lock(g_presentSourceOverrideMutex);
     g_presentSourceOverrideActive = false;
     oldBindGroup = std::exchange(g_presentSourceOverrideBindGroup, {});
     oldTexture = std::exchange(g_presentSourceOverrideTexture, {});
+    oldLease = std::exchange(g_presentSourceOverrideLease, {});
     g_presentSourceOverrideSize = {};
     g_presentSourceOverrideFormat = wgpu::TextureFormat::Undefined;
   }

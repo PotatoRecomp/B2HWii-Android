@@ -949,6 +949,9 @@ struct PresentationJob {
   // picture's place size (Full); `fsrParams` holds that output size. Null: the plain bilinear picture.
   wgpu::BindGroup fsrParams;
   bool fsrSampled = false;
+  // AURORA_PRESENT_DIRECT: `image` is the display copy itself, kept from being written again while
+  // this is held (gx display copy slots).
+  std::shared_ptr<const void> sourceLease;
 };
 
 std::array<std::vector<std::shared_ptr<PresentationImage>>, gx::MaxInterpolatedFrames + 1>
@@ -1667,6 +1670,11 @@ bool encode_presentation_lite(wgpu::CommandEncoder& encoder, const webgpu::Prese
   }
   bool fsrLite = false;
   const bool fsr = fsrOn && webgpu::fsr::plan_present(presentSource.size, viewport, fsrLite);
+  // AURORA_PRESENT_DIRECT: a display copy that nothing writes again while its lease is held is drawn
+  // where it is. Nothing is copied first, so the picture's size no longer matters: at or above the
+  // screen's resolution the full-size snapshot goes too (Poco X6 at 2133x960 into 1600x720: the
+  // snapshot 0.75-0.89 ms; Adreno 610 at 1600x720: 0.73 ms).
+  const bool direct = presentSource.lease != nullptr;
   if (!fsr) {
     // FSR on without enlarging this picture draws it as the plain copy: the plain rules.
     if (fsrOn && !present_lite_enabled()) {
@@ -1674,7 +1682,8 @@ bool encode_presentation_lite(wgpu::CommandEncoder& encoder, const webgpu::Prese
     }
     // The copy at the picture's size has to cost less than the snapshot it replaces: a picture as large
     // as its place on screen (internal resolution at the screen's) gains nothing.
-    if (static_cast<double>(sourceWidth) * sourceHeight >= static_cast<double>(viewport.width) * viewport.height) {
+    if (!direct &&
+        static_cast<double>(sourceWidth) * sourceHeight >= static_cast<double>(viewport.width) * viewport.height) {
       return false;
     }
   }
@@ -1708,6 +1717,19 @@ bool encode_presentation_lite(wgpu::CommandEncoder& encoder, const webgpu::Prese
   if (fsr && !fsrLite) {
     picture = acquire_pooled_image(g_fsrUpscaledImages, fsrWidth, fsrHeight, webgpu::fsr::create_present_target);
     webgpu::fsr::encode_easu(encoder, presentSource.bindGroup, picture->texture.view, fsrParams);
+  } else if (direct) {
+    picture = std::make_shared<PresentationImage>();
+    picture->texture.texture = presentSource.texture;
+    picture->texture.size = presentSource.size;
+    picture->texture.format = presentSource.format;
+    picture->bindGroup = presentSource.bindGroup;
+    job.sourceLease = presentSource.lease;
+    static std::atomic<bool> s_loggedDirect{false};
+    if (!s_loggedDirect.exchange(true, std::memory_order_relaxed)) {
+      Log.info("Presentation: the {}x{} display copy is drawn by the presentation pass where it is, not copied "
+               "first (AURORA_PRESENT_DIRECT=0 copies it)",
+               sourceWidth, sourceHeight);
+    }
   } else {
     picture = acquire_pooled_image(g_litePictureImages, sourceWidth, sourceHeight);
     const wgpu::RenderPassColorAttachment attachment{

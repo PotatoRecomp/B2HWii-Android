@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 
 struct SDL_Window;
 
@@ -30,6 +31,9 @@ struct PresentSource {
   wgpu::Texture texture;
   wgpu::Extent3D size;
   wgpu::TextureFormat format;
+  // AURORA_PRESENT_DIRECT (gx display copy slots): nothing writes `texture` again while anyone holds
+  // this, so a presentation job holding it may sample it later, on the presenter, without a copy.
+  std::shared_ptr<const void> lease;
 };
 struct Viewport {
   float left;
@@ -108,7 +112,7 @@ TextureWithSampler create_render_texture(uint32_t width, uint32_t height, bool m
 const TextureWithSampler& present_source() noexcept;
 PresentSource current_present_source() noexcept;
 void set_present_source_override(wgpu::BindGroup bindGroup, wgpu::Texture texture, wgpu::Extent3D size,
-                                 wgpu::TextureFormat format) noexcept;
+                                 wgpu::TextureFormat format, std::shared_ptr<const void> lease = {}) noexcept;
 void clear_present_source_override() noexcept;
 wgpu::BindGroup create_copy_bind_group(const TextureWithSampler& source);
 wgpu::BindGroup create_copy_bind_group(wgpu::TextureView sourceView, wgpu::Sampler sampler);

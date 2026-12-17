@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <utility>
@@ -1413,15 +1414,113 @@ void clear_copy_texture_cache() noexcept {
   }
 }
 
+// AURORA_PRESENT_DIRECT (default on; =0 keeps one display copy texture, copied for every presentation):
+// GXCopyDisp resolves into one of a few textures. Each has a lease, held by the present source override,
+// by the frame the render worker latched from it and by that frame's presentation job, and a texture is
+// written again only once nobody holds its lease, which is after the presenter has submitted the pass
+// that reads it. So the presentation pass may sample the display copy where it is (aurora.cpp
+// encode_presentation_lite) instead of the frame worker copying it first into the full-size snapshot
+// (internal resolution at or above the screen's) or into a source-size picture (below it).
+namespace {
+struct DisplayCopySlot {
+  gfx::TextureHandle texture;
+  uint32_t width = 0;
+  uint32_t height = 0;
+  wgpu::BindGroup bindGroup;
+  std::shared_ptr<const void> lease;
+};
+std::vector<DisplayCopySlot> s_displayCopySlots;
+// The slot the last GXCopyDisp resolved into; SIZE_MAX for the shared texture.
+size_t s_displayCopySlot = SIZE_MAX;
+// The single texture of AURORA_PRESENT_DIRECT=0, and the fallback while every slot is held.
+gfx::TextureHandle s_sharedDisplayCopy;
+uint32_t s_sharedDisplayCopyWidth = 0;
+uint32_t s_sharedDisplayCopyHeight = 0;
+// A frame being recorded, one latched and encoding, one waiting for the presenter, and one more for a
+// presenter running behind. A backlog deeper than that falls back to the shared texture, copied.
+constexpr size_t kMaxDisplayCopySlots = 4;
+
+bool present_direct_enabled() noexcept {
+  static const bool enabled = [] {
+    const char* v = std::getenv("AURORA_PRESENT_DIRECT");
+    return v == nullptr || v[0] != '0';
+  }();
+  return enabled;
+}
+} // namespace
+
 void clear_display_copy_cache() noexcept {
   g_gxState.displayCopyTexture.reset();
   g_gxState.displayCopyBindGroup = {};
   g_gxState.displayCopyWidth = 0;
   g_gxState.displayCopyHeight = 0;
+  s_displayCopySlots.clear();
+  s_displayCopySlot = SIZE_MAX;
+  s_sharedDisplayCopy.reset();
+  s_sharedDisplayCopyWidth = 0;
+  s_sharedDisplayCopyHeight = 0;
+}
+
+void prepare_display_copy_texture(uint32_t width, uint32_t height) noexcept {
+  g_gxState.displayCopyWidth = width;
+  g_gxState.displayCopyHeight = height;
+  if (present_direct_enabled()) {
+    // Slots of another size go once nobody holds them.
+    std::erase_if(s_displayCopySlots, [&](const DisplayCopySlot& slot) {
+      return (slot.width != width || slot.height != height) && slot.lease.use_count() == 1;
+    });
+    size_t pick = SIZE_MAX;
+    for (size_t i = 0; i < s_displayCopySlots.size(); ++i) {
+      const auto& slot = s_displayCopySlots[i];
+      if (slot.width == width && slot.height == height && slot.lease.use_count() == 1) {
+        pick = i;
+        break;
+      }
+    }
+    if (pick == SIZE_MAX && s_displayCopySlots.size() < kMaxDisplayCopySlots) {
+      s_displayCopySlots.push_back(DisplayCopySlot{
+          .texture = gfx::new_render_texture(width, height, GX_TF_RGBA8, "Display Copy"),
+          .width = width,
+          .height = height,
+          .lease = std::make_shared<const int>(0),
+      });
+      pick = s_displayCopySlots.size() - 1;
+    }
+    if (pick != SIZE_MAX) {
+      s_displayCopySlot = pick;
+      s_sharedDisplayCopy.reset();
+      g_gxState.displayCopyTexture = s_displayCopySlots[pick].texture;
+      return;
+    }
+    static bool s_logged = false;
+    if (!s_logged) {
+      s_logged = true;
+      Log.info("Display copy: all {} textures still held by pending presentations; this one is copied "
+               "(AURORA_PRESENT_DIRECT)", kMaxDisplayCopySlots);
+    }
+  }
+  s_displayCopySlot = SIZE_MAX;
+  if (!s_sharedDisplayCopy || s_sharedDisplayCopyWidth != width || s_sharedDisplayCopyHeight != height) {
+    s_sharedDisplayCopy = gfx::new_render_texture(width, height, GX_TF_RGBA8, "Display Copy");
+    s_sharedDisplayCopyWidth = width;
+    s_sharedDisplayCopyHeight = height;
+  }
+  g_gxState.displayCopyTexture = s_sharedDisplayCopy;
 }
 
 void set_display_copy_present_source() noexcept {
   if (!g_gxState.displayCopyTexture) {
+    return;
+  }
+  if (s_displayCopySlot < s_displayCopySlots.size() &&
+      s_displayCopySlots[s_displayCopySlot].texture == g_gxState.displayCopyTexture) {
+    auto& slot = s_displayCopySlots[s_displayCopySlot];
+    if (!slot.bindGroup) {
+      slot.bindGroup = webgpu::create_copy_bind_group(slot.texture->sampleTextureView, webgpu::present_source().sampler);
+    }
+    g_gxState.displayCopyBindGroup = slot.bindGroup;
+    webgpu::set_present_source_override(slot.bindGroup, slot.texture->texture, slot.texture->size,
+                                        slot.texture->format, slot.lease);
     return;
   }
 

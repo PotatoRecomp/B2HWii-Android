@@ -654,7 +654,9 @@ private:
                 } catch (const Failure& failure) {
                     Fault fault;
                     fault.block = (file.offset + pos) / kBlockData;
-                    fault.level = report_.imageSize != 0 && failure.at != ~u64{0} && failure.at >= report_.imageSize && !wbfs_
+                    // A read that would end past the file's end: the file is cut short there.
+                    fault.level = report_.imageSize != 0 && failure.at != ~u64{0} && failure.at + take > report_.imageSize &&
+                                          !wbfs_
                                       ? kMissing : kRead;
                     fault.image = failure.at;
                     fault.message = Describe(failure);

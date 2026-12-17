@@ -488,8 +488,16 @@ final class PatchPage {
                 reload();
                 a.refresh();
                 if (error != null) {
-                    a.message(Tr.t("The patch couldn't be installed"),
-                            error + Tr.t("\n\nWhat was done is kept: Install again carries on from there."), null);
+                    // A damaged or short ISO/RVZ fails at the same file every time: "Install again" only sent players
+                    // round (SB3 Utage 2d88d10). Verify Game File says what is wrong with it instead.
+                    final boolean image = DamagedFile.readProblem(error);
+                    final Sheet failed = new Sheet(a, Tr.t("The patch couldn't be installed"), image ? DamagedFile.explain(error)
+                            : error + Tr.t("\n\nWhat was done is kept: Install again carries on from there."));
+                    if (image) {
+                        failed.action(Tr.t("Verify Game File"), Tr.t("Checks the whole game file and says what is wrong"),
+                                true, false, () -> GameCheck.start(a, null));
+                    }
+                    failed.action(Tr.t("OK"), null, !image, false, null).show();
                 } else if (cancel.get()) {
                     Toast.makeText(a, Tr.t("Stopped. Install again to carry on."), Toast.LENGTH_LONG).show();
                 } else if (done != null) {

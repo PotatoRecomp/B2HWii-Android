@@ -62,6 +62,8 @@ public final class LauncherActivity extends Activity {
     static final String ACTION_PATCHES = "patches";
     /** Check for updates by hand; the game waits in the background. */
     static final String ACTION_UPDATE = "update";
+    /** Verify Game File; the running game is ended first (the check reads the file it plays). */
+    static final String ACTION_VERIFY = "verify";
     /** Replace the save with EXTRA_FILE (a backup), or undo the last import when there is none. */
     static final String ACTION_IMPORT_SAVE = "importSave";
     static final String EXTRA_FILE = "file";
@@ -131,6 +133,9 @@ public final class LauncherActivity extends Activity {
     private LinearLayout startButton;
     private TextView startKanji, startLabel;
     private TextView patchLine, patchAction;
+    /** The card's Verify Game File row (shown while there is a game) and its line: the last result. */
+    private View verifyRow, verifyRule;
+    private TextView verifyLine;
     /** A newer version of the patch in use (PatchCatalog.updateFor), once the releases answered; else null. */
     private String patchUpdate;
     private boolean patchChecked;
@@ -252,6 +257,12 @@ public final class LauncherActivity extends Activity {
             refresh();
             afterCheck = this::launch;
             checkForUpdates(false);
+        } else if (ACTION_VERIFY.equals(action)) {
+            warned = false;
+            endGame();  // it reads the file the game plays from
+            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            showHome();
+            GameCheck.start(this, null);
         }
         return true;
     }
@@ -798,6 +809,25 @@ public final class LauncherActivity extends Activity {
         }
     }
 
+    /** The game ended on a file it couldn't read (DamagedFile): which, what to do, and Verify Game File. */
+    private void showDamage(DamagedFile.Damage damage) {
+        android.util.Log.w("Basara", "damaged game file: " + damage.file + "\n" + DamagedFile.detail(damage));
+        final Sheet sheet = new Sheet(this, Tr.t("A game file is damaged"), DamagedFile.body(damage));
+        if (damage.source == DamagedFile.Source.MOD) {
+            sheet.action(Tr.t("Textures and Mods"), null, true, false, this::openMods);
+        } else {
+            sheet.action(Tr.t("Verify Game File"), Tr.t("Checks the whole game file and says what is wrong"), true, false,
+                    () -> GameCheck.start(this, null));
+            if (damage.source == DamagedFile.Source.PATCH) {
+                sheet.action(Tr.t("Manage Patches"), null, false, false, this::openPatches);
+            } else {
+                sheet.action(Tr.t("Choose Game File"), null, false, false, this::pickDisc);
+            }
+        }
+        sheet.action(Tr.t("Close"), null, false, false, null);
+        sheet.show();
+    }
+
     /** "low memory → /storage/emulated/0/Basara2Heroes/…/last_crash.txt": the cause and the report, in two lines. */
     private void noticeCrash(String crash) {
         final int arrow = crash.indexOf(" → ");
@@ -861,6 +891,31 @@ public final class LauncherActivity extends Activity {
         card.addView(Look.focusable(patch, v -> {
             if (!importing) openPatches();
         }), Ui.matchWidth(0));
+
+        // Verify Game File: whether the game file (and the patch) is whole and undamaged, its last result under it.
+        verifyRule = Look.rule(this, Look.RULE);
+        ((LinearLayout.LayoutParams) verifyRule.getLayoutParams()).leftMargin = dp(60);
+        card.addView(verifyRule);
+        final LinearLayout check = cardRow();
+        final FrameLayout disc = new FrameLayout(this);
+        disc.addView(new Look.Glyph(this, Look.Glyph.DISC, Look.GOLD, 1.75f),
+                new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+        check.addView(disc, new LinearLayout.LayoutParams(dp(32), dp(32)));
+        final LinearLayout checkWords = new LinearLayout(this);
+        checkWords.setOrientation(LinearLayout.VERTICAL);
+        checkWords.addView(Look.bold(this, Tr.t("Verify Game File"), 15, Look.WASHI));
+        verifyLine = Look.text(this, "", 12, Look.MUTED);
+        verifyLine.setMaxLines(2);
+        verifyLine.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        checkWords.addView(verifyLine);
+        check.addView(checkWords, cardWords());
+        final TextView checkAction = cardAction();
+        checkAction.setText(Tr.t("Verify"));
+        check.addView(checkAction);
+        verifyRow = Look.focusable(check, v -> {
+            if (!importing) GameCheck.start(this, null);
+        });
+        card.addView(verifyRow, Ui.matchWidth(0));
         return card;
     }
 
@@ -998,6 +1053,14 @@ public final class LauncherActivity extends Activity {
             patchLine.setTextColor(update ? Look.GOLD_LIGHT : Look.MUTED);
             patchAction.setText(update ? Tr.t("Update") : patch != null ? Tr.t("Change") : Tr.t("Install"));
         }
+        if (verifyRow != null) {
+            final int shown = present && !importing ? View.VISIBLE : View.GONE;
+            verifyRow.setVisibility(shown);
+            verifyRule.setVisibility(shown);
+            final String last = shown == View.VISIBLE ? GameCheck.lastLine(this) : null;
+            verifyLine.setText(last != null ? last : Tr.t("Checks that it is whole and undamaged"));
+            verifyLine.setTextColor(last != null && GameCheck.lastFoundProblem(this) ? Look.ERROR : Look.MUTED);
+        }
         final boolean busy = launched || importing || (startRequested && !checked);
         startButton.setEnabled(!busy);
         startButton.setAlpha(busy ? 0.7f : 1f);
@@ -1041,6 +1104,11 @@ public final class LauncherActivity extends Activity {
                         : AppFiles.discDifferences(this) != null ? Tr.t("RBSJ08, changed") : "RBSJ08",
                 Tr.t("Your own ISO or RVZ: unpacked once, or played straight from the file."),
                 Tr.t("Change"), !importing, this::pickDisc);
+        final String checked = present ? GameCheck.lastLine(this) : null;
+        rows.valueRow(Tr.t("Verify Game File"), checked != null ? checked : present ? Tr.t("Not checked yet") : null,
+                Tr.t("Checks that your game file is whole and undamaged, and the translation patch's files. "
+                        + "A translated (patched) game file is fine."),
+                Tr.t("Verify"), present && !importing, () -> GameCheck.start(this, null));
         final GamePatch.Info patch = GamePatch.installed(this, settings.activePatch());
         rows.valueRow(Tr.t("Translation Patch"), patch != null ? GamePatch.label(patch) : Tr.t("None (Japanese)"),
                 Tr.t("Indonesian, laid over your game file: install, update, switch or remove it."),
@@ -1097,10 +1165,13 @@ public final class LauncherActivity extends Activity {
         super.onResume();
         showBetaEnded();
         DevTools.checkExpired(this);
+        // The game couldn't read its files: which one and what to do, in place of "closed unexpectedly".
+        final DamagedFile.Damage damage = DamagedFile.take(this);
         // The game died (maybe before its own log opened): say why and where the report is.
         final String crash = CrashReport.checkLastGameExit(this);
         // A notice on the start screen rather than a toast over its buttons.
-        if (crash != null) noticeCrash(crash);
+        if (damage != null) showDamage(damage);
+        else if (crash != null) noticeCrash(crash);
         // A Renderer or custom GPU driver that failed or crashed the last start is switched back.
         if (gameProcess() == 0) {
             final AppSettings fresh = new AppSettings(this);
@@ -1778,7 +1849,7 @@ public final class LauncherActivity extends Activity {
                 dialog.dismiss();
                 refresh();
                 if (failure != null) {
-                    message(Tr.t("Couldn't load the game"), failure + Tr.t("\n\nNothing was changed."), null);
+                    loadFailed(disc, failure);
                 } else {
                     gameLoaded();
                 }
@@ -1857,13 +1928,27 @@ public final class LauncherActivity extends Activity {
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 refresh();
                 if (failure != null && !failure.equals(DiscImport.CANCELLED)) {
-                    message(Tr.t("Couldn't load the game"), failure + Tr.t("\n\nNothing was changed."), null);
+                    loadFailed(disc, failure);
                 } else if (failure == null) {
                     // A new game file: its notices again, then the game.
                     gameLoaded();
                 }
             });
         }, "game-import").start();
+    }
+
+    /** A game file that couldn't be loaded; one the reader found damaged or short can be checked (Verify Game File). */
+    private void loadFailed(Uri disc, String failure) {
+        final boolean read = DamagedFile.readProblem(failure);
+        final Sheet sheet = new Sheet(this, Tr.t("Couldn't load the game"), DamagedFile.explain(failure)
+                + Tr.t("\n\nNothing was changed."));
+        if (read) {
+            sheet.action(Tr.t("Check This File"), Tr.t("Verify Game File: what is wrong with it, and where"), true, false,
+                    () -> GameCheck.start(this, disc));
+            sheet.action(Tr.t("Choose Another File"), null, false, false, this::pickDisc);
+        }
+        sheet.action(Tr.t("OK"), null, !read, false, null);
+        sheet.show();
     }
 
     private File stagingDir() { return new File(AppFiles.dataDir(this), "game.importing"); }

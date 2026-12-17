@@ -246,6 +246,11 @@ public final class GameActivity extends SDLActivity
             }
             // Written by the Vulkan renderer when the GPU stops responding (GpuDrivers.checkGpuLost).
             Os.setenv("AURORA_GPU_LOST_FILE", GpuDrivers.gpuLostFile(this).getAbsolutePath(), true);
+            // Written by the runtime when the game's files can't be read (DamagedFile). One from an earlier run was
+            // the launcher's to show before this start.
+            //noinspection ResultOfMethodCallIgnored
+            DamagedFile.note(this).delete();
+            Os.setenv("BASARA_DAMAGED_FILE_NOTE", DamagedFile.note(this).getAbsolutePath(), true);
             if (logs != null) Os.setenv("BASARA_LOG_DIR", logs.getAbsolutePath(), true);
             // Named in the native crash record (crash/crash_native.txt) with libmain's build id.
             Os.setenv("BASARA_APP_VERSION", BuildConfig.VERSION_NAME, true);
@@ -1239,6 +1244,14 @@ public final class GameActivity extends SDLActivity
                 new Sheet(this, Tr.t("Choose another game file?"), Tr.t("The game closes without saving; it "
                         + "starts again from the new file."))
                         .action(Tr.t("Choose"), null, true, false, () -> toLauncher(LauncherActivity.ACTION_DISC, null))
+                        .action(Tr.t("Cancel"), null, false, false, null)
+                        .show());
+        // The check reads the whole file the game plays from: on the start screen, with the game ended.
+        rows.actionRow(Tr.t("Verify Game File"), Tr.t("Checks that your game file is whole and undamaged. Runs on the "
+                + "start screen."), Tr.t("Verify"), () ->
+                new Sheet(this, Tr.t("Verify the game file?"), Tr.t("The game closes without saving, and the start "
+                        + "screen checks the game file (a few minutes)."))
+                        .action(Tr.t("Verify"), null, true, false, () -> toLauncher(LauncherActivity.ACTION_VERIFY, null))
                         .action(Tr.t("Cancel"), null, false, false, null)
                         .show());
         // The installed patches and the original Japanese game: switching needs no new install (Utage's row).

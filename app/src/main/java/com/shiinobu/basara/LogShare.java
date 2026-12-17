@@ -161,6 +161,7 @@ final class LogShare {
                 + ", renderer " + AppSettings.rendererName(settings.renderer()).toLowerCase(java.util.Locale.ROOT) + "\n"
                 + "translation patch: " + GamePatch.logName(context, settings.activePatch()) + "\n"
                 + "mods: " + Mods.logLine(context, settings) + "\n"
+                + "game file check: " + GameCheck.logLine(context) + "\n"
                 + controllers();
     }
 
@@ -313,6 +314,9 @@ final class LogShare {
             put(out, "device.txt", deviceInfo(context).getBytes(StandardCharsets.UTF_8));
             final File config = new File(AppFiles.dataDir(context), "Config.toml");
             if (config.isFile()) addFile(out, config, "Config.toml", skipped);
+            // The last Verify Game File (GameCheck): whether the game file is whole, in full.
+            final File check = GameCheck.logFile(context);
+            if (check.isFile()) addFile(out, check, check.getName(), skipped);
             for (Run run : runs) addTree(out, run.dir, run.dir.getName(), skipped);
             if (skipped.length() > 0) put(out, "skipped.txt", skipped.toString().getBytes(StandardCharsets.UTF_8));
         }

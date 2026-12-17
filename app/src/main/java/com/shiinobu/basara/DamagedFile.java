@@ -146,6 +146,15 @@ final class DamagedFile {
         return message != null && message.contains(READER_DAMAGED);
     }
 
+    /**
+     * Whether `message` is the disc reader's about the image's own bytes: damaged, unreadable or ending early
+     * (its words are never translated, so this holds in any language). Install Again or Try Again won't help there.
+     */
+    static boolean readProblem(String message) {
+        return message != null && (message.contains(READER_DAMAGED) || message.contains("Couldn't read all of that file")
+                || message.contains("file is incomplete"));
+    }
+
     /** `message` with the disc reader's "looks damaged" line in plain words, in the player's language. */
     static String explain(String message) {
         if (message == null || !message.contains(READER_DAMAGED)) return message;

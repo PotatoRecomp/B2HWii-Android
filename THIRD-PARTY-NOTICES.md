@@ -150,6 +150,14 @@ Taken from <https://github.com/google/fonts> (`ofl/` folders) and subset with fo
 the start screen draws (Latin text and a few decorative kanji), hinting removed; these are Modified Versions
 under the OFL. None of the three declares a Reserved Font Name.
 
+### SDL_GameControllerDB - zlib
+
+`app/src/main/assets/runtime/gamecontrollerdb.txt` (shipped as `assets/runtime/gamecontrollerdb.txt`) holds
+the Android mappings (`platform:Android` lines, unmodified) of SDL_GameControllerDB,
+<https://github.com/mdqinc/SDL_GameControllerDB>, commit 01af257a606ebec9b932f274129c383873bbda67, under the
+zlib license (Copyright (C) 1997-2025 Sam Lantinga and contributors). SDL reads it when the game starts its
+gamepads, so pads without a built-in SDL entry get their buttons and sticks named.
+
 ---
 
 ## Fetched at build time and redistributed in release builds

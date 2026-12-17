@@ -17,6 +17,7 @@ import android.view.WindowManager;
 import android.widget.Toast;
 
 import org.libsdl.app.SDLActivity;
+import org.libsdl.app.SDLControllerManager;
 
 /**
  * The game: SDL's activity running libmain.so (the translated game, its runtime, SDL and Dawn,
@@ -290,6 +291,19 @@ public final class GameActivity extends SDLActivity
             // next frame runs while the GX thread still draws the last), so it keeps the 1.1 sync: the
             // frame waits for the GX thread at its top. env.txt wins.
             if (GpuDrivers.useRenderer10(this, settings)) Os.setenv("BASARA_GX_FRAME_SYNC", "2", false);
+            // SDL_GameControllerDB's Android mappings (assets/runtime/gamecontrollerdb.txt, copied with the
+            // runtime): SDL reads it when it starts its gamepads, so pads it has no built-in entry for (PS3
+            // clones, cheap Bluetooth pads, 8BitDo modes) get their buttons and sticks named.
+            Os.setenv("SDL_GAMECONTROLLERCONFIG_FILE",
+                    new java.io.File(AppFiles.runtimeDir(this), "gamecontrollerdb.txt").getAbsolutePath(), true);
+            // SDL's own USB drivers (HIDAPI) off, but the Wii Remote and GameCube adapter ones (wii_remote_input.cpp):
+            // a HIDAPI driver that knows a pad's USB ids (Xbox-mode pads, USB-C clip-ons) takes it and SDL then
+            // drops the Android device, while without USB permission HIDAPI never opens it either, so the game
+            // saw no gamepad (RE4Wii-Android #19/#22, SB3 Utage 1.0.7.2, the same SDL 3.4.4). Android reads
+            // those pads itself. env.txt wins.
+            Os.setenv("SDL_JOYSTICK_HIDAPI", "0", true);
+            Os.setenv("SDL_JOYSTICK_HIDAPI_WII", "1", true);
+            Os.setenv("SDL_JOYSTICK_HIDAPI_GAMECUBE", "1", true);
             try {
                 // For the log's device line: the screen's refresh rate.
                 Os.setenv("BASARA_DISPLAY_HZ", String.valueOf(Math.round((android.os.Build.VERSION.SDK_INT >= 30 ? getDisplay()
@@ -306,6 +320,8 @@ public final class GameActivity extends SDLActivity
         if (nativeReady) {
             nativeSetDeviceName(deviceName());
         }
+        final android.hardware.input.InputManager inputManager = getSystemService(android.hardware.input.InputManager.class);
+        if (inputManager != null) inputManager.registerInputDeviceListener(loosePadListener, null);
         // LAN rooms are found with broadcasts, which many Wi-Fi drivers drop unless an app holds this.
         final WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
         if (wifi != null) {
@@ -610,7 +626,11 @@ public final class GameActivity extends SDLActivity
      */
     private final Runnable startHeld = () -> {
         if (menuOpen || isFinishing() || startPress == null) return;
-        super.dispatchKeyEvent(android.view.KeyEvent.changeAction(startPress, android.view.KeyEvent.ACTION_UP));
+        if (fromLoosePad(startPress)) {
+            SDLControllerManager.loosePadUp(android.view.KeyEvent.KEYCODE_BUTTON_START);  // the stand-in's START
+        } else {
+            super.dispatchKeyEvent(android.view.KeyEvent.changeAction(startPress, android.view.KeyEvent.ACTION_UP));
+        }
         startPress = null;
         openMenu(true);
     };
@@ -645,8 +665,140 @@ public final class GameActivity extends SDLActivity
             if (event.getAction() == android.view.KeyEvent.ACTION_UP && !event.isCanceled()) onZoom();
             return true;
         }
+        // A pad SDL never made a joystick: its buttons and D-pad go to the stand-in gamepad (toLoosePad).
+        final int code = event.getKeyCode();
+        if ((android.view.KeyEvent.isGamepadButton(code)
+                || (code >= android.view.KeyEvent.KEYCODE_DPAD_UP && code <= android.view.KeyEvent.KEYCODE_DPAD_RIGHT))
+                && fromLoosePad(event)) {
+            if (event.getRepeatCount() == 0 && toLoosePad(event)) {
+                if (event.getAction() == android.view.KeyEvent.ACTION_DOWN) {
+                    SDLControllerManager.loosePadDown(code);
+                } else if (event.getAction() == android.view.KeyEvent.ACTION_UP) {
+                    SDLControllerManager.loosePadUp(code);
+                }
+            }
+            return true;
+        }
         return super.dispatchKeyEvent(event);
     }
+
+    // A PlayStation pad's touchpad (DualShock 4, DualSense): Android reports its click as a mouse click at the
+    // pointer, from the pad's own input device (merged with it on a Poco X6, Android 16) or from a "... Touchpad"
+    // one beside it, so it was no gamepad button and could tap the touch controls. The click is that pad's START,
+    // as Options is (SB3 Utage 932fafe); the pointer's moves and taps stay out of the game.
+    private int touchpadStartPad = -1;  // the pad whose START the touchpad holds down, -1 none
+
+    /** The pad (SDL device id) whose touchpad sent `event`, or -1 when it came from no pad's touchpad. */
+    private static int padOfTouchpad(android.view.MotionEvent event) {
+        if (!event.isFromSource(android.view.InputDevice.SOURCE_MOUSE)
+                && !event.isFromSource(android.view.InputDevice.SOURCE_TOUCHPAD)) return -1;
+        final android.view.InputDevice device = event.getDevice();
+        if (device == null) return -1;
+        final int gamepad = android.view.InputDevice.SOURCE_GAMEPAD;
+        if ((device.getSources() & gamepad) == gamepad) return device.getId();
+        if (device.getVendorId() != 0x054c) return -1;  // Sony: its pad listed apart from the touchpad
+        for (int id : android.view.InputDevice.getDeviceIds()) {
+            final android.view.InputDevice pad = android.view.InputDevice.getDevice(id);
+            if (pad != null && (pad.getSources() & gamepad) == gamepad && pad.getVendorId() == device.getVendorId()
+                    && pad.getProductId() == device.getProductId()) return id;
+        }
+        return -1;
+    }
+
+    /** True when `event` was a pad touchpad's: its click pressed or let go of START, the rest is dropped. */
+    private boolean padTouchpad(android.view.MotionEvent event) {
+        final int pad = padOfTouchpad(event);
+        if (pad < 0) return false;
+        final boolean pressed = (event.getButtonState() & android.view.MotionEvent.BUTTON_PRIMARY) != 0
+                && event.getActionMasked() != android.view.MotionEvent.ACTION_CANCEL;
+        if (pressed && touchpadStartPad < 0) {
+            touchpadStartPad = pad;
+            SDLControllerManager.onNativePadDown(pad, android.view.KeyEvent.KEYCODE_BUTTON_START);
+        } else if (!pressed && touchpadStartPad >= 0) {
+            SDLControllerManager.onNativePadUp(touchpadStartPad, android.view.KeyEvent.KEYCODE_BUTTON_START);
+            touchpadStartPad = -1;
+        }
+        return true;
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        if (padTouchpad(event)) return true;
+        return super.dispatchTouchEvent(event);
+    }
+
+    /** The sticks, triggers and hat of a pad SDL never made a joystick: to the stand-in gamepad (toLoosePad). */
+    @Override
+    public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
+        if (padTouchpad(event)) return true;
+        if (event.isFromSource(android.view.InputDevice.SOURCE_JOYSTICK)
+                && event.getActionMasked() == android.view.MotionEvent.ACTION_MOVE
+                && !SDLControllerManager.isDeviceSDLJoystick(event.getDeviceId())) {
+            if (toLoosePad(event)) {
+                SDLControllerManager.looseAxes(
+                        event.getAxisValue(android.view.MotionEvent.AXIS_X),
+                        event.getAxisValue(android.view.MotionEvent.AXIS_Y),
+                        event.getAxisValue(android.view.MotionEvent.AXIS_Z),
+                        event.getAxisValue(android.view.MotionEvent.AXIS_RZ),
+                        Math.max(event.getAxisValue(android.view.MotionEvent.AXIS_LTRIGGER),
+                                event.getAxisValue(android.view.MotionEvent.AXIS_BRAKE)),
+                        Math.max(event.getAxisValue(android.view.MotionEvent.AXIS_RTRIGGER),
+                                event.getAxisValue(android.view.MotionEvent.AXIS_GAS)));
+                SDLControllerManager.looseHat(Math.round(event.getAxisValue(android.view.MotionEvent.AXIS_HAT_X)),
+                        Math.round(event.getAxisValue(android.view.MotionEvent.AXIS_HAT_Y)));
+            }
+            return true;
+        }
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    /**
+     * Gamepad keys from a device SDL never made a joystick: no device behind them (a phone's game mode or a
+     * key-mapping app passing a pad on) or one SDLControllerManager.isDeviceSDLJoystick turns down. Such a
+     * pad worked in Gamepad Buttons, which reads these key events itself, and did nothing in the game.
+     */
+    private static boolean fromLoosePad(android.view.KeyEvent event) {
+        final int source = event.getSource();
+        return ((source & android.view.InputDevice.SOURCE_GAMEPAD) == android.view.InputDevice.SOURCE_GAMEPAD
+                || (source & android.view.InputDevice.SOURCE_JOYSTICK) == android.view.InputDevice.SOURCE_JOYSTICK)
+                && !SDLControllerManager.isDeviceSDLJoystick(event.getDeviceId());
+    }
+
+    /**
+     * Such input feeds a stand-in gamepad inside SDL (SDLControllerManager.LOOSE_ID), as NFS MW Android's
+     * loose controller and RE4Wii-Android's virtual pad take a pad SDL rejected, so SDL's mapping and the
+     * Gamepad Buttons map apply to it as to any pad. False (the event is dropped) before SDL is up.
+     */
+    private boolean toLoosePad(android.view.InputEvent event) {
+        if (!SDLControllerManager.looseAvailable()) return false;
+        if (SDLControllerManager.feedLooseGamepad(event.getDeviceId())) {
+            final android.view.InputDevice device = event.getDevice();
+            Log.i(TAG, device == null
+                    ? "stand-in gamepad for input with no device (id " + event.getDeviceId() + ", source 0x"
+                            + Integer.toHexString(event.getSource()) + ")"
+                    : String.format(java.util.Locale.ROOT, "stand-in gamepad for %s (id %d, %04x:%04x, sources 0x%x)",
+                            device.getName(), device.getId(), device.getVendorId(), device.getProductId(),
+                            device.getSources()));
+        }
+        return true;
+    }
+
+    /** The stand-in gamepad goes when the device that fed it does. */
+    private final android.hardware.input.InputManager.InputDeviceListener loosePadListener =
+            new android.hardware.input.InputManager.InputDeviceListener() {
+                @Override
+                public void onInputDeviceAdded(int deviceId) {
+                }
+
+                @Override
+                public void onInputDeviceRemoved(int deviceId) {
+                    SDLControllerManager.looseDeviceRemoved(deviceId);
+                }
+
+                @Override
+                public void onInputDeviceChanged(int deviceId) {
+                }
+            };
 
     /**
      * What this process cannot do itself (LauncherActivity.ACTION_*): a new game file, an update check,
@@ -992,6 +1144,8 @@ public final class GameActivity extends SDLActivity
         if (multicastLock != null && multicastLock.isHeld()) {
             multicastLock.release();
         }
+        final android.hardware.input.InputManager inputManager = getSystemService(android.hardware.input.InputManager.class);
+        if (inputManager != null) inputManager.unregisterInputDeviceListener(loosePadListener);
         super.onDestroy();
         if (isFinishing()) {
             GpuDrivers.endedOnPurpose(this);

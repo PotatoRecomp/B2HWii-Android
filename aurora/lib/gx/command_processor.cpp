@@ -2365,6 +2365,8 @@ struct CachedPipelineState {
   ShaderInfo shaderInfo{};
   // Set for vertex-input pipelines: decodes this format's stream into the native layout.
   VertexDecoder decoder{};
+  // Z compare or Z update on (DrawData::usesDepth).
+  bool usesDepth = true;
 };
 
 static const CachedPipelineState& cached_pipeline_state(const PipelineConfig& config) {
@@ -2390,6 +2392,7 @@ static const CachedPipelineState& cached_pipeline_state(const PipelineConfig& co
       .configHash = hash,
       .dstAlpha = config.dstAlpha,
       .shaderInfo = build_shader_info(config.shaderConfig),
+      .usesDepth = config.depthCompare || config.depthUpdate,
   };
   if (config.shaderConfig.vtxInput) {
     build_vertex_decoder(entry.state.decoder, config.shaderConfig, native_vertex_layout(config.shaderConfig));
@@ -3335,6 +3338,7 @@ static void handle_draw_unmerged(const CachedPipelineState& pipelineState, GXPri
       .bindGroups = bindGroups,
       .dstAlpha = pipelineState.dstAlpha,
       .vtxStride = nativeStride,
+      .usesDepth = pipelineState.usesDepth,
   });
   g_gxState.stateDirty = false;
 }

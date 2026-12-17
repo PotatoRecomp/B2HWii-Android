@@ -149,5 +149,9 @@ void vulkan_clear_attachments(const wgpu::RenderPassEncoder& pass, bool clearCol
 wgpu::RenderPassEncoder begin_render_pass_in_area(const wgpu::CommandEncoder& encoder,
                                                   const wgpu::RenderPassDescriptor& descriptor, uint32_t x,
                                                   uint32_t y, uint32_t width, uint32_t height) noexcept;
+// The next render pass this thread begins does not need its depth attachment's contents: the Vulkan
+// backend opens it with depth (and stencil) load op DONT_CARE instead of LOAD; nothing elsewhere
+// (AURORA_DEPTH_DISCARD, gfx/common.cpp render_impl). Call it right before BeginRenderPass.
+void set_next_pass_depth_dont_care() noexcept;
 
 } // namespace aurora::webgpu

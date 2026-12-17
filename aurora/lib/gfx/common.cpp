@@ -1661,6 +1661,35 @@ static bool clear_only_pass(const RenderPass& pass) noexcept {
   return true;
 }
 
+// AURORA_DEPTH_DISCARD (render_impl): =0 stores and loads the EFB depth around every pass as before, on by
+// default.
+static bool depth_discard_enabled() noexcept {
+  static const bool enabled = [] {
+    const char* v = std::getenv("AURORA_DEPTH_DISCARD");
+    return v == nullptr || v[0] != '0';
+  }();
+  return enabled;
+}
+
+// Whether a pass reads the depth its attachment holds when it begins (AURORA_DEPTH_DISCARD): a GX draw
+// with Z compare or Z update on, a clear draw that clears depth (a scissored one keeps the rest), an EFB
+// depth copy after it. A pass of 2D draws with Z off neither reads nor changes it.
+static bool pass_reads_depth(const RenderPass& pass) noexcept {
+  if (pass.resolveTarget && gx::is_depth_format(pass.resolveFormat)) {
+    return true;
+  }
+  for (const auto& cmd : pass.commands) {
+    if (cmd.type != CommandType::Draw) {
+      continue;
+    }
+    const auto& draw = cmd.data.draw;
+    if (draw.type == ShaderType::GX ? draw.gx.usesDepth : draw.type != ShaderType::Clear || draw.clear.clearDepth) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // AURORA_PASS_AREA (render_impl): =0 opens every EFB pass on its whole target, on by default.
 static bool pass_area_enabled() noexcept {
   static const bool enabled = [] {
@@ -1794,6 +1823,38 @@ static void render_impl(std::vector<RenderPass>& renderPasses, wgpu::CommandEnco
     const char* v = std::getenv("AURORA_EFB_DISCARD");
     return v == nullptr || v[0] != '0';
   }();
+  // AURORA_DEPTH_DISCARD: whether the depth that pass k's depth attachment holds when it begins is never read
+  // again. The passes after it on the same depth view are looked at in order: one that clears it ends the
+  // search (nothing read it before), one that reads it (pass_reads_depth), the frame's last pass in the final
+  // render (its depth may go to the depth peek) or an MSAA pass ends it the other way. At the end of a whole
+  // frame the EFB depth is dead, as the next frame's first pass clears it (begin_frame); a mid-frame batch
+  // (frameEnd false) goes on with it. In battle the scene pass ends at the screen effect's EFB copy and the
+  // passes after it (the blur corner, the HUD) draw with Z off: their depth loads and the scene pass's depth
+  // store move the whole depth buffer through memory for nothing on a tile-based GPU (4 MB a frame at
+  // 1070x480, 16 MB at 2133x960).
+  const auto efbDepthView = renderPasses.empty() ? nullptr : renderPasses[0].depthView.Get();
+  const auto depthDeadFrom = [&](u32 k, WGPUTextureView view) {
+    if (view == nullptr) {
+      return false;
+    }
+    for (u32 j = k; j < renderPasses.size(); ++j) {
+      if (!passRuns(j) || renderPasses[j].depthView.Get() != view) {
+        continue;
+      }
+      const auto& p = renderPasses[j];
+      if (p.msaaSamples > 1) {
+        return false;
+      }
+      if (p.clearDepth) {
+        return true;
+      }
+      if (pass_reads_depth(p) || (finalize && j == renderPasses.size() - 1)) {
+        return false;
+      }
+    }
+    return frameEnd && view == efbDepthView;
+  };
+  const bool depthDiscard = discardEnabled && depth_discard_enabled();
   for (u32 i = 0; i < renderPasses.size(); ++i) {
     const auto& passInfo = renderPasses[i];
     if (encodeTextureBakes) {
@@ -1829,6 +1890,24 @@ static void render_impl(std::vector<RenderPass>& renderPasses, wgpu::CommandEnco
         }
         break;
       }
+    }
+    // AURORA_DEPTH_DISCARD: the depth this pass leaves is read by nothing later (depthDeadFrom) nor by its own
+    // EFB copy, so it is not stored; and when this pass does not read the depth it begins with either, the
+    // Vulkan backend does not load it (DONT_CARE). The frame's last pass keeps both: the depth peek may read
+    // it after the pass.
+    bool depthDontCare = false;
+    if (depthDiscard && passInfo.msaaSamples <= 1 && i + 1 < renderPasses.size()) {
+      const auto view = passInfo.depthView.Get();
+      const bool copyReadsDepth = passInfo.resolveTarget && gx::is_depth_format(passInfo.resolveFormat);
+      if (depthStore == wgpu::StoreOp::Store && !copyReadsDepth && depthDeadFrom(i + 1, view)) {
+        depthStore = wgpu::StoreOp::Discard;
+        static std::atomic<bool> s_logged{false};
+        if (!s_logged.exchange(true, std::memory_order_relaxed)) {
+          Log.info("EFB: depth that no later draw reads is not stored after its pass, nor loaded by passes of "
+                   "Z-off draws (AURORA_DEPTH_DISCARD=0 keeps it)");
+        }
+      }
+      depthDontCare = !passInfo.clearDepth && depthDeadFrom(i, view);
     }
     const std::array attachments{
         wgpu::RenderPassColorAttachment{
@@ -1910,6 +1989,9 @@ static void render_impl(std::vector<RenderPass>& renderPasses, wgpu::CommandEnco
                    "(AURORA_PASS_AREA=0 opens the whole target)",
                    area->width, area->height, passInfo.targetSize.width, passInfo.targetSize.height);
         }
+      }
+      if (depthDontCare) {
+        webgpu::set_next_pass_depth_dont_care();
       }
       auto pass = area ? webgpu::begin_render_pass_in_area(cmd, renderPassDescriptor, static_cast<uint32_t>(area->x),
                                                            static_cast<uint32_t>(area->y),

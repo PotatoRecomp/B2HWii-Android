@@ -18,6 +18,9 @@ struct DrawData {
   uint32_t dstAlpha;
   // Native vertex stride when the draw's attributes come through vertex inputs; 0 for vertex pulling.
   uint32_t vtxStride = 0;
+  // The draw tests or writes depth (GX Z compare or Z update on). False lets render_impl (gfx/common.cpp,
+  // AURORA_DEPTH_DISCARD) know a pass of such draws neither needs nor changes the EFB depth.
+  bool usesDepth = true;
 };
 
 constexpr uint32_t GXPipelineConfigVersion = 20;

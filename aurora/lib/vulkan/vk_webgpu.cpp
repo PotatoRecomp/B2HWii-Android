@@ -4715,6 +4715,9 @@ namespace {
 // wgpuCommandEncoderBeginRenderPass, which takes it. WebGPU has no render area of its own.
 thread_local bool t_nextPassAreaSet = false;
 thread_local VkRect2D t_nextPassArea{};
+// AURORA_DEPTH_DISCARD: the next render pass begun on this thread opens its depth/stencil attachment with
+// load op DONT_CARE (aurora_vk_set_next_pass_depth_dont_care).
+thread_local bool t_nextPassDepthDontCare = false;
 
 // Tiles are this size or smaller on the GPUs the area is for (Mali 16x16, PowerVR 32x32, Adreno bins
 // are aligned to 32 or less); tier 0 also honours the driver's own granularity.
@@ -4762,6 +4765,7 @@ WGPURenderPassEncoder wgpuCommandEncoderBeginRenderPass(WGPUCommandEncoder encod
   // Taken whether or not this pass can use it, so it never reaches a later pass.
   const bool areaRequested = std::exchange(t_nextPassAreaSet, false);
   const VkRect2D requestedArea = t_nextPassArea;
+  const bool depthDontCare = std::exchange(t_nextPassDepthDontCare, false);
   const VkImageLayout colorLayout = OpLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
   VkImageLayout depthLayout = VK_IMAGE_LAYOUT_GENERAL;
   if (const auto* d = descriptor->depthStencilAttachment) {
@@ -4859,6 +4863,18 @@ WGPURenderPassEncoder wgpuCommandEncoderBeginRenderPass(WGPUCommandEncoder encod
                       : d->stencilStoreOp == WGPUStoreOp_Discard ? VK_ATTACHMENT_STORE_OP_DONT_CARE
                                                                   : VK_ATTACHMENT_STORE_OP_STORE;
     stencil.clearValue.depthStencil.stencil = d->stencilClearValue;
+    // AURORA_DEPTH_DISCARD: nothing reads the depth this pass begins with (gfx/common.cpp render_impl), so
+    // a tile-based GPU need not fetch it from memory. Not where every pass must load alike (PowerVR Rogue,
+    // clearByAttachments). Inside a render area (AURORA_PASS_AREA) only that part is undefined, as a load
+    // op of DONT_CARE is no clear.
+    if (depthDontCare && !encoder->dev->clearByAttachments) {
+      if (depth.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD) {
+        depth.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+      }
+      if (stencil.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD) {
+        stencil.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+      }
+    }
     // Mali corrupts a packed depth/stencil attachment whose two aspects load differently (ARMSX2,
     // from PPSSPP). Today's depth is Depth32Float with no stencil; keep a future packed one safe.
     if (hasDepth && hasStencil && stencil.loadOp != depth.loadOp) {
@@ -5927,6 +5943,10 @@ void aurora_vk_set_next_pass_area(uint32_t x, uint32_t y, uint32_t width, uint32
   t_nextPassArea = VkRect2D{{static_cast<int32_t>(x), static_cast<int32_t>(y)}, {width, height}};
   t_nextPassAreaSet = true;
 }
+
+// AURORA_DEPTH_DISCARD: the next render pass this thread begins loads its depth/stencil attachment with
+// DONT_CARE (webgpu/gpu.cpp set_next_pass_depth_dont_care, just before wgpuCommandEncoderBeginRenderPass).
+void aurora_vk_set_next_pass_depth_dont_care() { t_nextPassDepthDontCare = true; }
 
 // One pipeline build in the driver at a time from now on (webgpu/gpu.cpp: PowerVR with the float TEV forms),
 // before the first pipeline is built. AURORA_VK_SERIAL_PIPELINES=1/0 forces it on/off whatever is asked.

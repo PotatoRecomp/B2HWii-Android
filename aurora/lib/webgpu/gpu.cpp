@@ -74,6 +74,7 @@ extern "C" void aurora_vk_clear_attachments(WGPURenderPassEncoder pass, bool cle
                                             uint32_t height);
 extern "C" void aurora_vk_set_next_pass_area(uint32_t x, uint32_t y, uint32_t width, uint32_t height);
 extern "C" void aurora_vk_set_serial_pipeline_builds(bool on);
+extern "C" void aurora_vk_set_next_pass_depth_dont_care();
 static void set_serial_pipeline_builds(bool on) { aurora_vk_set_serial_pipeline_builds(on); }
 bool vulkan_backend_active() noexcept { return aurora_wgpu_vk; }
 static void set_vulkan_backend(bool on) { aurora_wgpu_vk = on; }
@@ -110,6 +111,11 @@ wgpu::RenderPassEncoder begin_render_pass_in_area(const wgpu::CommandEncoder& en
   }
   return encoder.BeginRenderPass(&descriptor);
 }
+void set_next_pass_depth_dont_care() noexcept {
+  if (aurora_wgpu_vk) {
+    aurora_vk_set_next_pass_depth_dont_care();
+  }
+}
 #else
 static void set_serial_pipeline_builds(bool) {}
 bool vulkan_backend_active() noexcept { return false; }
@@ -127,6 +133,7 @@ wgpu::RenderPassEncoder begin_render_pass_in_area(const wgpu::CommandEncoder& en
                                                   uint32_t, uint32_t) noexcept {
   return encoder.BeginRenderPass(&descriptor);
 }
+void set_next_pass_depth_dont_care() noexcept {}
 #endif
 
 wgpu::Device g_device;

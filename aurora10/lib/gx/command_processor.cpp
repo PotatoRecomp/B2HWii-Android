@@ -2311,6 +2311,8 @@ struct CachedPipelineState {
   // Carried here so the draw can be recorded without keeping the PipelineConfig that produced it alive; it is the only field of the config the draw itself still needs.
   u32 dstAlpha = UINT32_MAX;
   ShaderInfo shaderInfo{};
+  // Z compare or Z update on (DrawData::usesDepth).
+  bool usesDepth = true;
 };
 
 static const CachedPipelineState& cached_pipeline_state(const PipelineConfig& config) {
@@ -2336,6 +2338,7 @@ static const CachedPipelineState& cached_pipeline_state(const PipelineConfig& co
       .configHash = hash,
       .dstAlpha = config.dstAlpha,
       .shaderInfo = build_shader_info(config.shaderConfig),
+      .usesDepth = config.depthCompare || config.depthUpdate,
   };
   return entry.state;
 }
@@ -3240,6 +3243,7 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
       .expandedPrimitive = prim == GX_LINES || prim == GX_LINESTRIP || prim == GX_POINTS,
       .bindGroups = bindGroups,
       .dstAlpha = pipelineState.dstAlpha,
+      .usesDepth = pipelineState.usesDepth,
   });
   g_gxState.stateDirty = false;
 }

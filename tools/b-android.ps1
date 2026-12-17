@@ -71,6 +71,22 @@ if ($Mode -eq 'stage') {
         $src = Join-Path $bd $f
         if (Test-Path $src) { Copy-Item $src $assets } else { "missing: $f" }
     }
+    # The bundled shader list (tools/b-pipeline-seed.py, as Utage ships one): aurora merges it into the
+    # player's own at every start (initial_pipeline_cache.db in the unpacked runtime folder), each row fitted
+    # to the phone (vertex loader or pulling, Disable Fog), so a new install builds the known shaders on the
+    # Preparing shaders screen instead of mid-battle. Rows of another config version would be skipped on the
+    # phone without a word: stop here. The list is not in git (/assets/); without it the APK ships none.
+    $seed = Join-Path $root 'assets\pipeline\initial_pipeline_cache.db'
+    if (Test-Path $seed) {
+        # Whichever Python this shell has (the build may run without python on PATH).
+        $py = (Get-Command python, python3, py -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+        if (-not $py -and (Test-Path 'C:\laragon\bin\python\python-3.13\python.exe')) { $py = 'C:\laragon\bin\python\python-3.13\python.exe' }
+        if (-not $py) { throw 'no Python for the initial_pipeline_cache.db check' }
+        & $py -I (Join-Path $PSScriptRoot 'b-pipeline-seed.py') --check $seed
+        if ($LASTEXITCODE -ne 0) { throw 'initial_pipeline_cache.db does not match this aurora' }
+        Copy-Item $seed $assets
+        'bundled initial_pipeline_cache.db'
+    } else { 'no assets\pipeline\initial_pipeline_cache.db: no bundled shader list' }
     # libadrenotools hooks: loaded from a folder at run time, so they ship as assets (the app copies
     # runtime/ out of the APK) instead of jniLibs, which are not extracted.
     $hookOut = Join-Path $assets 'gpu_hooks'

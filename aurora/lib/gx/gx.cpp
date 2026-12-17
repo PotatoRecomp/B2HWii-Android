@@ -2361,6 +2361,25 @@ void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXV
   config.colorUpdate = g_gxState.colorUpdate;
 }
 
+bool project_pipeline_config(PipelineConfig& config) noexcept {
+  auto& shader = config.shaderConfig;
+  bool changed = false;
+  // A seed made with fog cannot give back fog a Disable Fog recording lost (tools/b-pipeline-seed.py
+  // refuses such a source), but fog can be taken away.
+  if (g_disableFog.load(std::memory_order_relaxed) && (shader.fogType != GX_FOG_NONE || shader.fogRangeAdjust)) {
+    shader.fogType = static_cast<u8>(GX_FOG_NONE);
+    shader.fogRangeAdjust = 0;
+    changed = true;
+  }
+  const bool vtxInput =
+      webgpu::g_vertexLoader && shader.lineMode == 0 && native_vertex_layout(shader).valid;
+  if (shader.vtxInput != vtxInput) {
+    shader.vtxInput = vtxInput;
+    changed = true;
+  }
+  return changed;
+}
+
 static TextureBindGroupCacheKey make_texture_bind_group_cache_key(const ShaderInfo& info) noexcept {
   TextureBindGroupCacheKey key{
       .sampledTextures = info.sampledTextures.to_ullong(),

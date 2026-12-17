@@ -64,6 +64,11 @@ inline bool valid_pipeline_config(const PipelineConfig& config) noexcept {
          in_range(config.blendOp, GX_LO_SET) && in_range(config.pixelFmt, GX_PF_YUV420);
 }
 
+// A recorded pipeline (a row of the shipped initial_pipeline_cache.db, made on another phone) as this
+// device and the player's settings would have made it (populate_pipeline_config): Disable Fog. The rest of the
+// key is the game's own state. True when the config changed.
+bool project_pipeline_config(PipelineConfig& config) noexcept;
+
 wgpu::RenderPipeline create_pipeline([[maybe_unused]] const PipelineConfig& config);
 void clear_shader_module_cache();
 

@@ -1,6 +1,7 @@
 #include "pipeline_cache.hpp"
 
 #include "clear.hpp"
+#include <aurora/gfx.h>
 #include "../gx/pipeline.hpp"
 #include "../fs_helper.hpp"
 #include "../sqlite_utils.hpp"
@@ -626,6 +627,49 @@ static sqlite3* open_pipeline_cache_seed_db(const std::string& path) {
   return seedDb;
 }
 
+struct SeedRowCounts {
+  uint32_t otherVersion = 0;
+  uint32_t badHash = 0;
+  uint32_t invalid = 0;
+  uint32_t projected = 0;
+};
+
+// A shipped seed row (tools/b-pipeline-seed.py) as this device would have recorded it. The seed comes
+// from one phone, so what in a key depends on the phone or the player's settings instead of the game
+// (gx::project_pipeline_config) is set to this device's, and the content hash is made again; a row left
+// on another phone's variant would build a pipeline nothing here asks for. False: a row this aurora
+// would not load (another config version or size, a hash that does not match its bytes, an invalid
+// config). Rows of a newer version were merged before and never pruned (only older ones are).
+template <typename PipelineConfig>
+static bool fit_seed_row(PipelineCacheWrite& write, uint32_t configVersion, SeedRowCounts& counts) {
+  if (write.configVersion != configVersion || write.config.size() != sizeof(PipelineConfig)) {
+    ++counts.otherVersion;
+    return false;
+  }
+  if (xxh3_hash_s(write.config.data(), write.config.size(), static_cast<HashType>(write.type)) != write.hash) {
+    ++counts.badHash;
+    return false;
+  }
+  PipelineConfig config;
+  std::memcpy(&config, write.config.data(), sizeof(config));
+  if (config.version != configVersion) {
+    ++counts.otherVersion;
+    return false;
+  }
+  if constexpr (std::is_same_v<PipelineConfig, gx::PipelineConfig>) {
+    if (!gx::valid_pipeline_config(config)) {
+      ++counts.invalid;
+      return false;
+    }
+    if (gx::project_pipeline_config(config)) {
+      std::memcpy(write.config.data(), &config, sizeof(config));
+      write.hash = static_cast<PipelineRef>(xxh3_hash(config, static_cast<HashType>(write.type)));
+      ++counts.projected;
+    }
+  }
+  return true;
+}
+
 static void seed_pipeline_cache() {
   if (g_pipelineCacheBroken || g_pipelineCacheDb == nullptr || g_pipelineCacheUpsertStmt == nullptr) {
     return;
@@ -660,6 +704,7 @@ static void seed_pipeline_cache() {
   bool readFailed = false;
   uint32_t mergedRows = 0;
   uint32_t skippedRows = 0;
+  SeedRowCounts counts;
   {
     sqlite::Transaction tx(g_pipelineCacheDb, Log, true);
     if (!tx) {
@@ -695,6 +740,13 @@ static void seed_pipeline_cache() {
       if (configBlobSize > 0) {
         std::memcpy(write.config.data(), configBlob, static_cast<size_t>(configBlobSize));
       }
+      const bool fits = write.type == ShaderType::GX
+                            ? fit_seed_row<gx::PipelineConfig>(write, gx::GXPipelineConfigVersion, counts)
+                            : fit_seed_row<clear::PipelineConfig>(write, clear::ClearPipelineConfigVersion, counts);
+      if (!fits) {
+        ++skippedRows;
+        continue;
+      }
 
       if (!write_pipeline_cache_record(write)) {
         writeFailed = true;
@@ -721,8 +773,11 @@ static void seed_pipeline_cache() {
   }
 
   if (!readFailed) {
-    Log.info("Seeded pipeline cache from '{}' ({} rows merged, {} rows skipped)", seedPath, mergedRows,
-             skippedRows);
+    Log.info("Seeded pipeline cache from '{}' ({} rows merged, {} of them changed to fit this device: {}, Disable "
+             "Fog {}; {} rows skipped: {} of another version, {} with a wrong hash, {} invalid)",
+             seedPath, mergedRows, counts.projected, webgpu::g_vertexLoader ? "vertex loader" : "vertex pulling",
+             aurora_get_disable_fog() ? "on" : "off", skippedRows, counts.otherVersion, counts.badHash,
+             counts.invalid);
   }
 }
 

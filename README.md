@@ -1,33 +1,60 @@
 # Sengoku Basara 2 Heroes for Android
 
-<div align="justify">
+**English** · [Bahasa Indonesia](#bahasa-indonesia)
 
-An unofficial port of *Sengoku Basara 2 Heroes* (Wii, NTSC-J, `RBSJ08`) to Android (arm64) and Windows.
+An unofficial port of *Sengoku Basara 2 Heroes* (Wii, NTSC-J, `RBSJ08`) to Android (arm64) and Windows. The game's PowerPC code is recompiled to C++ ahead of time and built into a native app, with a runtime that stands in for the Wii's system software and a GX renderer on Vulkan. Nothing is emulated on the phone.
 
-The game's PowerPC code is recompiled to C++ ahead of time on a PC and built into a native app, together with a runtime that stands in for the Wii's system software and a GX renderer on Vulkan. Nothing is emulated on the phone.
-
-Port made by xu@shiinobu, continuing the work of WitherBlitz with the help of WiiCompiled's code, and entirely coded by Claude Opus 5.5. Optimized Android build (performance, save states, mods, gamepads, the new menus) and the Indonesian translation patch by DeZer04. Based on [NSMB-Wii-Multiplayer-Recompilation](https://github.com/WitherBlitz/NSMB-Wii-Multiplayer-Recompilation) and [WiiCompiled](https://github.com/patchzyy/Wiicompiled), both GPLv3 (see [Credits](#credits)).
-
-</div>
+Port by xu@shiinobu, continuing the work of WitherBlitz with the help of WiiCompiled's code, and entirely coded by Claude Opus 5.5. Optimized Android build and the Indonesian translation patch by DeZer04. See [Credits](#credits).
 
 > [!NOTE]
 > This repository contains no game assets and no game code. You need a dump of your own legally acquired disc.
 >
 > This is an unofficial fan project, not affiliated with or endorsed by Capcom. Sengoku Basara, its characters and its logo belong to Capcom.
 
-<div align="justify">
+> [!IMPORTANT]
+> **Version 2.0 is coming soon and needs a one-time reinstall**, because it is signed with a new key. Back up your save before you uninstall 1.x: see [Moving from 1.x to 2.0](#moving-from-1x-to-20).
 
-**Contents:** [Status](#status) · [Features](#features) · [Getting started](#getting-started) · [Moving from 1.x to 2.0](#moving-from-1x-to-20) · [Saves and save states](#saves-and-save-states) · [Mods and textures](#mods-and-textures) · [Reporting a problem](#reporting-a-problem) · [Building](#building) · [Credits](#credits) · [License](#license)
+**Download:** [latest release](../../releases/latest) · **Changes:** [CHANGELOG.md](CHANGELOG.md) · **Help:** [Telegram](https://t.me/indonesiarecompcomunity) · [Discord](https://discord.gg/qcXXP7A2) · [Issues](../../issues)
 
-## Status
+## Getting started
 
-**Current release: [2.0](../../releases/latest)** (December 2026). The whole game is playable on Android and Windows, from boot through Story, Gaiden, Conquest, Tournament and Duel, with sound, saving and loading. 2.0 brings save states, mods, many more gamepads, 60 fps movies, a new menu design and faster battles. **2.0 is signed with a new key: coming from 1.x, see [Moving from 1.x to 2.0](#moving-from-1x-to-20).** All changes since 1.2.1-hotfix: [`CHANGELOG.md`](CHANGELOG.md). What changed in each version is on [Releases](../../releases) and in the app under **What's New**.
+Android 10 or newer, arm64. Vulkan is recommended; OpenGL ES is available as an experimental renderer.
 
-### Tested phones
+1. Install the APK from this repository's [Releases](../../releases/latest). Do not use APKs from anywhere else.
+2. Open the app and allow file access when asked.
+3. Choose your own dump of the game: `.iso`, `.rvz`, `.wbfs` or `.nkit.iso` (Wii NTSC-J `RBSJ08`). **Extract** unpacks it once (about 4 GB, fastest); **Read directly** plays the file where it is.
+4. For Indonesian, open **Translation Patch** on the start screen.
+5. The first start picks settings for your phone. Change them any time in Settings, or in the game with Back or the gear button.
 
-Results from our own phones and from testers' logs (Share Log). "Version" is the build it was last tested on; a phone not retested may run better on the current release. Battle fps with the phone's own settings unless noted.
+The app updates itself from this repository (Auto Update, or Settings › System › Check for Updates). If the game misbehaves, run **Verify Game File** from the start screen; a translated ISO counts as good.
 
-**Adreno and Mali**
+## Moving from 1.x to 2.0
+
+2.0 is signed with a new release key (agreed with the original developer). Android cannot install it over 1.x, and 1.x cannot update itself to it, so do this once:
+
+1. In 1.x: **Settings › Save Data › Back Up**.
+2. Uninstall 1.x.
+3. Install 2.0, open it and choose your game file again.
+4. Your save comes back by itself from `Basara2Heroes/Saves/Auto`. If it does not, use **Settings › Save Data › Import** with the backup.
+5. For Indonesian, install the patch again from **Translation Patch**.
+
+**Kept:** everything in `Basara2Heroes` (save backups, textures, mods, logs) and your game file. **Lost:** the unpacked game, the installed patch, the settings and the touch layout. Later updates install over 2.0 as usual. Test builds (`1.2.1-opt-…`) also need an uninstall before a release.
+
+## Features
+
+- **The whole game**: Story, Gaiden, Conquest, Tournament and Duel, with sound and saving. Menus in English and Indonesian.
+- **Speed**: PGO-optimized build, native movie decoder (movies at 60 fps), Low-End and Ultra Low presets, resolution 0.5×–4×, FSR1 and SGSR, Frameskip, 30 FPS Lock, Dynamic Resolution. A device profile picks the settings on first start.
+- **Picture**: Vulkan, WebGPU or OpenGL ES; Real Widescreen, Proportional HUD, Camera Distance and the Top-Down Camera; custom GPU drivers (Turnip, malisx2).
+- **Controls**: touch controls with a layout editor (down to 0% opacity), tilt and touch camera. Gamepads: Xbox, PlayStation, Switch Pro, 8BitDo, clip-on and keyboard-mode pads, one player per pad, remapping, rumble, Controller Test. Tournament tag Swap (Swap button or R1 + R2).
+- **Saves**: Back Up and Import (also a Wii `data.bin` or a Dolphin save), an automatic copy in `Basara2Heroes/Saves/Auto`, and save states (experimental, three slots in the pause menu).
+- **Extras**: screen recorder (MP4 with sound), `.b2hmod` mods, texture packs and texture tools, Gecko codes, Verify Game File, performance overlay.
+
+## Tested phones
+
+<details>
+<summary>Results from our phones and testers' logs (tap to open)</summary>
+
+"Version" is the build it was last tested on; a phone not retested may run better now. Battle fps with the phone's own settings unless noted.
 
 | Phone | Chip / GPU | Android | Battles | Version |
 |---|---|---|---|---|
@@ -47,82 +74,91 @@ Results from our own phones and from testers' logs (Share Log). "Version" is the
 | Redmi Note 7 | Snapdragon 660 / Adreno 512 | 10 | about 22 fps (OpenGL ES, 30 FPS Lock, 0.5x) | 1.1 |
 | itel A666LN | Unisoc T606 / Mali-G57 MP1 | | 23–38 fps, with Ultra Low | 1.2 test |
 
-**PowerVR** (many MediaTek and Unisoc phones): improved in 2.0 (faster shaders on B-Series), still less tested. Use **Ultra Low** on the older Rogue GPUs, and send **Share Log** when something goes wrong.
+**PowerVR** (many MediaTek and Unisoc phones): faster shaders on B-Series in 2.0, still less tested. Use **Ultra Low** on the older Rogue GPUs.
 
 | Phone | Chip / GPU | Android | Result | Version |
 |---|---|---|---|---|
-| Xiaomi with MT6855 | Dimensity (MT6855) / PowerVR BXM-8-256 | | GPU-limited at 2x; 1x–1.5x advised; faster float shaders in 2.0 | 2.0 test |
+| Xiaomi with MT6855 | Dimensity (MT6855) / PowerVR BXM-8-256 | | GPU-limited at 2x; 1x–1.5x advised | 2.0 test |
 | OPPO CPH2209 | Helio P90 / PowerVR GM9446 | 12 | about 30 fps | 1.2 test |
-| OPPO CPH2239 | Helio G35 / PowerVR GE8320 | 11 | plays at 0.5x; CPU-limited (the game wants faster cores) | 2.0 test |
+| OPPO CPH2239 | Helio G35 / PowerVR GE8320 | 11 | plays at 0.5x; CPU-limited | 2.0 test |
 | Samsung SM-A045F | Helio G35-class / PowerVR GE8320 | 14 | runs, about 11 fps: its CPU is below what the game needs | 1.1 |
 
-Your phone is not here, or runs differently? Send a Share Log (see [Reporting a problem](#reporting-a-problem)), working or not: these reports are what fills this list.
+Your phone is not here, or runs differently? Send a Share Log, working or not.
 
-## Features
+</details>
 
-| Area | What it has |
-|---|---|
-| **Start screen and menus** | A start screen with the game file, the translation patch and START always in reach; Settings (Display, Graphics, Performance, Controls, Save Data, Cheats, Textures, System) as a list on a phone and two panes on a tablet, one-line help with **?** for the rest; the same settings in the game's pause menu, with Save State, Record, Settings and Edit Layout one tap away. English and Indonesian. |
-| **Save states** | Experimental: three slots in the pause menu with Save, Load, Delete and Rename. |
-| **Performance** | PGO-optimized build, native video decoder (movies at 60 fps), native character animation; Low-End and Ultra Low presets, Display Resolution, Frameskip, 30 FPS Lock, Dynamic Resolution, GX Thread, Thermal Control, Sustained Performance. A device profile picks the settings on first start. |
-| **Graphics** | Renderer choice (Auto, Vulkan, WebGPU 1.2, WebGPU 1.0, OpenGL ES), render resolution 0.5×–4×, FSR1 and SGSR upscaling, Texture Detail, Real Widescreen, Proportional HUD (the HUD and menus keep their shape on wide screens), Camera Distance and the Top-Down Camera (kept through the heroes' skills), custom GPU drivers (Turnip, malisx2), a shader cache shipped with the app. |
-| **Controls** | Touch controls in Modern or Classic style with a layout editor (move, size and fade every button; the menu button stays visible at 0%), touch camera, tilt and shake. Gamepads: Xbox, PlayStation, Switch Pro, 8BitDo, clip-on pads, pads in keyboard mode and phone game-mode pads, one player per pad, remappable buttons, Button Labels, Game Rumble, Controller Test, Gamepad Plays Player 2, and the Tournament tag Swap. On Windows, a keyboard with rebindable keys. |
-| **Game file** | `.iso`, `.rvz`, `.wbfs` and `.nkit.iso`, extracted once (Extract) or played where it is (Read). **Verify Game File** checks it block by block: a translated ISO counts as good; a damaged or cut-short file is named with the file and place. |
-| **Translation** | The Indonesian translation patch installs and updates from the start screen (Translation Patch). |
-| **Mods and textures** | `.b2hmod` mods, texture packs (.png or .dds, Dolphin names), texture tools (save the textures on screen, reload, import `.zip`), HD Textures Live. |
-| **Tools** | Screen recorder (MP4 with sound), performance overlay, cheats and Gecko codes, save backup and import, Share Log, What's New, in-app updates. |
+## Saves, save states and mods
 
-## Getting started
-
-**Requirements:** Android 10 or newer, arm64. Vulkan is recommended; OpenGL ES is available as an experimental renderer.
-
-1. Install the APK from this repository's [latest release](../../releases/latest). Do not use APKs from anywhere else.
-2. Open the app and allow file access when asked.
-3. Pick your own dump of the game (`.iso`, `.rvz`, `.wbfs` or `.nkit.iso`, Wii NTSC-J `RBSJ08`). Choose **Extract** (about 4 GB, fastest) or **Read** (plays the file where it is, for phones with little free space). If the game misbehaves, run **Verify Game File** from the start screen.
-4. For Indonesian, open **Translation Patch** on the start screen and install it.
-5. The first start chooses settings for your phone. Change them any time from Settings or the game's pause menu (Back, or the gear).
-
-The app checks this repository for new versions and installs them (Auto Update, or Settings > System > Check for Updates). From 2.0 on, installing a new version over the old one keeps your save and settings. Test builds (`1.2.1-opt-…`) are signed differently: uninstall them before installing a release (your save in `Basara2Heroes` stays).
-
-## Moving from 1.x to 2.0
-
-2.0 is signed with a new release key (agreed with the original developer). Android cannot install it over 1.x, and 1.x cannot update itself to it, so this is needed once:
-
-1. In 1.x: **Settings > Save Data > Back Up**. Your save goes to `Basara2Heroes/Saves` (1.2.1 also copies it to `Basara2Heroes/Saves/Auto` by itself when it has file access).
-2. Uninstall 1.x.
-3. Install 2.0 from the [latest release](../../releases/latest), open it and choose your game file again. **Read directly** plays the ISO/RVZ where it is, without the 4 GB extraction.
-4. The save comes back by itself from `Basara2Heroes/Saves/Auto`; if it does not, use **Settings > Save Data > Import** with the backup.
-5. For Indonesian, install the patch again from **Translation Patch** on the start screen.
-
-What stays: everything in `Basara2Heroes` (save backups, textures, mods, logs, patch files) and your ISO/RVZ. What goes with the old app: the unpacked game in `Android/data`, the installed translation patch and the settings (touch layout included). From 2.0 on, updates install over the app again.
-
-## Saves and save states
-
-The game's save lives in the app's own storage and is copied to `Basara2Heroes/Saves/Auto` whenever it changes. In **Settings > Save Data**:
-
-- **Back Up** writes `basara2heroes-save-DATE.zip` to `Basara2Heroes/Saves`. Copy it to a PC or cloud drive to keep it safe.
-- **Import** replaces the save on the phone. It accepts a `.zip` made by Back Up, a bare `basara2w.dat`, or a `data.bin` from a Wii (Data Management) or Dolphin (Export Wii Save).
-- **Undo Last Import** brings back the save from before the last import.
-
-**Save states** (experimental, pause menu > Save State) keep the whole game at one moment in `Basara2Heroes/States`. The game's own save is backed up before every load. A state loads best in the scene it was made in, only in the app version that made it, and never in a LAN game.
-
-## Mods and textures
-
-Mods (`.b2hmod`) go in through **Textures and Mods** on the start screen; tick and order them there (the top one wins). Texture packs live in their own folders under `Basara2Heroes/Textures` and are ticked in Settings > Textures; **Texture Creator** saves the textures on screen as a starting point. Mods are made for the Japanese game; with the translation patch on, the mod's files win over the patch's.
+- The save lives in the app's storage and is copied to `Basara2Heroes/Saves/Auto` whenever it changes. **Back Up** writes a `.zip` to `Basara2Heroes/Saves`; copy it somewhere safe. **Import** accepts that `.zip`, a bare `basara2w.dat`, or a `data.bin` from a Wii or Dolphin; **Undo Last Import** reverts it.
+- **Save states** (pause menu › Save State) are stored in `Basara2Heroes/States`. They load best in the scene they were made in, only in the app version that made them, and never in a LAN game. The game's own save is backed up before every load.
+- **Mods** (`.b2hmod`) go in through **Textures and Mods** on the start screen; the top one wins. Texture packs live in `Basara2Heroes/Textures` and are ticked in Settings › Textures. Mods are made for the Japanese game; with the translation patch on, the mod's files win.
 
 ## Reporting a problem
 
-In the app, Settings > System > **Help and Log** > **Share Log** puts the logs of the runs you pick (the crashed one first), your device info and the last game file check in one zip. Send it, with what you were doing, to one of:
+Settings › System › **Help and Log** › **Share Log** makes one zip with the logs of the runs you pick, your device info and the last game file check. Send it with what you were doing to a [GitHub issue](../../issues), [Telegram](https://t.me/indonesiarecompcomunity) or [Discord](https://discord.gg/qcXXP7A2). For gamepad problems, add a copy from Settings › Controls › **Controller Test**.
 
-- a new [GitHub issue](../../issues),
-- the Telegram channel: [t.me/indonesiarecompcomunity](https://t.me/indonesiarecompcomunity),
-- the Discord server: [discord.gg/qcXXP7A2](https://discord.gg/qcXXP7A2).
+---
 
-The logs are also on the phone, one folder per game start: `Basara2Heroes/Logs/<date and time>/`. For gamepad problems, include a copy from Settings > Controls > **Controller Test**.
+## Bahasa Indonesia
 
-## Building
+Port tidak resmi *Sengoku Basara 2 Heroes* (Wii, NTSC-J, `RBSJ08`) untuk Android (arm64) dan Windows. Kode PowerPC game dikompilasi ulang ke C++ di PC lalu dibangun menjadi aplikasi native, jadi tidak ada emulasi di HP. Repositori ini **tidak berisi file game**: kamu butuh dump dari disk milikmu sendiri.
 
-For developers. Requires Windows, .NET 8, llvm-mingw in `third_party/llvm-mingw` (Windows build) and Android NDK 28.2 (fetched by `tools/setup-android.ps1`).
+> [!IMPORTANT]
+> **Versi 2.0 segera rilis dan perlu pasang ulang sekali**, karena ditandatangani dengan kunci baru. Backup save sebelum uninstall 1.x: lihat [Pindah dari 1.x ke 2.0](#pindah-dari-1x-ke-20).
+
+**Unduh:** [rilis terbaru](../../releases/latest) · **Perubahan:** [CHANGELOG.md](CHANGELOG.md) · **Bantuan:** [Telegram](https://t.me/indonesiarecompcomunity) · [Discord](https://discord.gg/qcXXP7A2) · [Issues](../../issues)
+
+### Cara mulai
+
+Android 10 atau lebih baru, arm64. Vulkan disarankan; OpenGL ES tersedia sebagai renderer eksperimen.
+
+1. Pasang APK hanya dari [Releases](../../releases/latest) repositori ini.
+2. Buka aplikasi dan izinkan akses file.
+3. Pilih dump game milikmu: `.iso`, `.rvz`, `.wbfs` atau `.nkit.iso` (Wii NTSC-J `RBSJ08`). **Ekstrak** membongkar sekali (sekitar 4 GB, paling cepat); **Baca langsung** memainkan file di tempatnya.
+4. Untuk bahasa Indonesia, buka **Patch Terjemahan** di layar awal.
+5. Start pertama memilih pengaturan sesuai HP. Ubah kapan saja di Pengaturan, atau saat main lewat tombol Back atau ikon gear.
+
+Aplikasi meng-update dirinya dari repositori ini (Update Otomatis, atau Pengaturan › Sistem › Cek Update). Kalau game bermasalah, jalankan **Verifikasi File Game** dari layar awal; ISO terjemahan dianggap bagus.
+
+### Pindah dari 1.x ke 2.0
+
+2.0 ditandatangani dengan kunci rilis baru (sudah disetujui dev awal). Android tidak bisa memasangnya di atas 1.x, dan 1.x tidak bisa update sendiri ke 2.0, jadi lakukan sekali:
+
+1. Di 1.x: **Pengaturan › Data Save › Backup**.
+2. Uninstall 1.x.
+3. Pasang 2.0, buka, lalu pilih file game lagi.
+4. Save kembali sendiri dari `Basara2Heroes/Saves/Auto`. Kalau tidak, pakai **Pengaturan › Data Save › Impor** dengan file backup tadi.
+5. Untuk bahasa Indonesia, pasang lagi patch dari **Patch Terjemahan**.
+
+**Tetap ada:** semua isi `Basara2Heroes` (backup save, tekstur, mod, log) dan file game kamu. **Hilang:** game hasil ekstrak, patch yang terpasang, pengaturan dan layout tombol sentuh. Update berikutnya terpasang di atas 2.0 seperti biasa. Build tes (`1.2.1-opt-…`) juga harus di-uninstall dulu sebelum memasang rilis.
+
+### Fitur
+
+- **Seluruh game**: Story, Gaiden, Conquest, Tournament dan Duel, dengan suara dan save. Menu bahasa Inggris dan Indonesia.
+- **Kecepatan**: build teroptimasi PGO, decoder video native (video 60 fps), preset Low-End dan Ultra Low, resolusi 0.5×–4×, FSR1 dan SGSR, Frameskip, 30 FPS Lock, Dynamic Resolution. Profil HP memilih pengaturan di start pertama.
+- **Gambar**: Vulkan, WebGPU atau OpenGL ES; Real Widescreen, HUD Proporsional, Jarak Kamera dan Kamera Top-Down; driver GPU custom (Turnip, malisx2).
+- **Kontrol**: kontrol sentuh dengan editor tata letak (opasitas sampai 0%), miring dan kamera sentuh. Gamepad: Xbox, PlayStation, Switch Pro, 8BitDo, pad jepit dan pad mode keyboard, satu pemain per pad, atur ulang tombol, getar, Tes Kontroler. Tukar karakter di Turnamen tag (tombol Tukar atau R1 + R2).
+- **Save**: Backup dan Impor (juga `data.bin` dari Wii atau save Dolphin), salinan otomatis di `Basara2Heroes/Saves/Auto`, dan save state (eksperimen, tiga slot di menu jeda).
+- **Tambahan**: perekam layar (MP4 bersuara), mod `.b2hmod`, paket tekstur dan alat tekstur, kode Gecko, Verifikasi File Game, overlay performa.
+
+### Save, save state dan mod
+
+- Save disimpan di penyimpanan aplikasi dan disalin ke `Basara2Heroes/Saves/Auto` setiap berubah. **Backup** menulis `.zip` ke `Basara2Heroes/Saves`; simpan salinannya di tempat aman. **Impor** menerima `.zip` itu, `basara2w.dat`, atau `data.bin` dari Wii atau Dolphin; **Batalkan Impor Terakhir** mengembalikannya.
+- **Save state** (menu jeda › Simpan State) disimpan di `Basara2Heroes/States`. Paling baik dimuat di adegan tempat dibuat, hanya di versi aplikasi yang membuatnya, dan tidak di game LAN. Save game dibackup dulu setiap kali memuat.
+- **Mod** (`.b2hmod`) dipasang lewat **Tekstur dan Mod** di layar awal; yang paling atas menang. Paket tekstur ada di `Basara2Heroes/Textures` dan dicentang di Pengaturan › Tekstur.
+
+### Lapor masalah
+
+Pengaturan › Sistem › **Bantuan dan Log** › **Bagikan Log** membuat satu zip berisi log, info HP dan hasil cek file game terakhir. Kirim bersama penjelasan apa yang sedang kamu lakukan ke [GitHub issue](../../issues), [Telegram](https://t.me/indonesiarecompcomunity) atau [Discord](https://discord.gg/qcXXP7A2). Untuk masalah gamepad, sertakan juga salinan dari Pengaturan › Kontrol › **Tes Kontroler**.
+
+---
+
+## For developers
+
+<details>
+<summary>Building</summary>
+
+Requires Windows, .NET 8, llvm-mingw in `third_party/llvm-mingw` (Windows build) and Android NDK 28.2 (fetched by `tools/setup-android.ps1`).
 
 ```powershell
 # Extract your disc so that assets/basara-heroes/sys/main.dol exists, then:
@@ -141,6 +177,8 @@ cd app
 ```
 
 Optional: `tools\b-pgo.ps1` for a profile-guided (PGO + ThinLTO) Android build. How a release is signed and published: [`tools/b-release.md`](tools/b-release.md).
+
+</details>
 
 | Path | Contents |
 |---|---|
@@ -182,5 +220,3 @@ Bundled third-party components and their licenses are listed in [`THIRD-PARTY-NO
 ## License
 
 GPLv3, see [`LICENSE`](LICENSE) and [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md). APKs are published only on this repository's [Releases](../../releases) page.
-
-</div>

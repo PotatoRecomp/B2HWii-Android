@@ -40,4 +40,15 @@ final class DiscImport {
     static native void readGameFile(long game, String path, long offset, byte[] buffer, int length) throws IOException;
 
     static native void closeGame(long game);
+
+    interface VerifyListener {
+        /** Bytes checked, of all, and the game's file being read ("files/linkDt01.afs"). False stops. */
+        boolean onProgress(long done, long total, String file);
+    }
+
+    /**
+     * Verify Game File (runtime/disc/disc_verify.cpp): the image's hash tree and every file read whole, a few
+     * minutes for 4 GB. The report as "key: value" lines (GameCheck reads them); never thrown.
+     */
+    static native String verify(int fd, VerifyListener listener);
 }

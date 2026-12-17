@@ -146,6 +146,13 @@ JNIEXPORT void JNICALL Java_com_shiinobu_basara_GameActivity_nativeSetTopCameraV
     TopCam::SetView(static_cast<int>(angle), static_cast<int>(metres) * 10);
 }
 
+// GameActivity.nativeSetCameraKeepSkills: Settings > Controls > Camera > Keep Camera in Skills: camera distance and
+// the top-down camera stay through a hero's skill shots (hle/basara_topcam.cpp).
+JNIEXPORT void JNICALL Java_com_shiinobu_basara_GameActivity_nativeSetCameraKeepSkills(JNIEnv*, jclass, jboolean on)
+{
+    TopCam::SetKeepSkills(on == JNI_TRUE);
+}
+
 // GameActivity.nativeSetDisableFog: Settings > Performance > Disable Fog (aurora gx.cpp).
 JNIEXPORT void JNICALL Java_com_shiinobu_basara_GameActivity_nativeSetDisableFog(JNIEnv*, jclass, jboolean disabled)
 {

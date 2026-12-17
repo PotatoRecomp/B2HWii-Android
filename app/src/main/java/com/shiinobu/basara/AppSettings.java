@@ -308,6 +308,12 @@ final class AppSettings {
         prefs.edit().putInt("top_camera", TOP_CAMERA_CUSTOM).putInt("top_camera_angle", angle)
                 .putInt("top_camera_distance", distance).commit();
     }
+    /**
+     * Settings > Controls > Camera > Keep Camera in Skills (runtime hle/basara_topcam.cpp): Camera Distance and the
+     * Top-Down Camera stay through a hero's skills and special moves; off, those show the game's own camera.
+     */
+    boolean cameraKeepSkills() { return prefs.getBoolean("camera_keep_skills", true); }
+    void setCameraKeepSkills(boolean on) { prefs.edit().putBoolean("camera_keep_skills", on).commit(); }
     int aspectMode() { return prefs.getInt("aspect_mode", ASPECT_FILL); }
     void setAspectMode(int mode) { prefs.edit().putInt("aspect_mode", mode).commit(); }
 

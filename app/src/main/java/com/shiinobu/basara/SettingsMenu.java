@@ -1454,6 +1454,11 @@ final class SettingsMenu {
         group(Tr.t("Camera"));
         cameraDistanceRow();
         topCameraRows();
+        toggleRow(Tr.t("Keep Camera in Skills"), Tr.t("On: Camera Distance and the Top-Down Camera stay while your "
+                        + "character uses a skill or special move. Off: skills show the game's own camera, as before. "
+                        + "Cutscenes, stage intros and the end of a battle always use the game's camera."),
+                settings.cameraKeepSkills(), settings.cameraDistance() != 0 || settings.topCamera() != 0,
+                on -> settings.setCameraKeepSkills(on));
         toggleRow(Tr.t("Drag to Turn Camera"), Tr.t("Drag on the empty right side of the screen to turn the camera. The right stick is hidden while this is on."),
                 settings.touchCamera(), on -> settings.setTouchCamera(on));
         // How short a drag already turns the camera; the game turns it at one speed (TouchControlsView.camAxis).

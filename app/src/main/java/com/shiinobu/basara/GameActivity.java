@@ -51,6 +51,8 @@ public final class GameActivity extends SDLActivity
     static native void nativeSetCameraDistance(float distance);
     /** Settings > Controls > Camera > Top-Down Camera: degrees above the horizon and metres; either 0 is off. */
     static native void nativeSetTopCameraView(int angle, int metres);
+    /** Settings > Controls > Camera > Keep Camera in Skills: both cameras above stay through a hero's skill shots. */
+    static native void nativeSetCameraKeepSkills(boolean on);
     static native void nativeSetDisableFog(boolean disabled);
     static native void nativeSetReduceEffects(boolean on);
 
@@ -1424,6 +1426,11 @@ public final class GameActivity extends SDLActivity
             nativeSetTopCameraView(topOn ? settings.topCameraAngle() : 0, topOn ? settings.topCameraDistance() : 0);
         } catch (UnsatisfiedLinkError e) {
             Log.e(TAG, "top-down camera bridge missing from libmain.so", e);
+        }
+        try {
+            nativeSetCameraKeepSkills(settings.cameraKeepSkills());
+        } catch (UnsatisfiedLinkError e) {
+            Log.e(TAG, "camera keep-skills bridge missing from libmain.so", e);
         }
         try {
             nativeSetDisableFog(settings.disableFog());

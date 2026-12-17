@@ -190,6 +190,8 @@ High	Tinggi
 Custom	Custom
 Angle	Sudut
 Distance	Jarak
+Keep Camera in Skills	Kamera Tetap saat Skill
+On: Camera Distance and the Top-Down Camera stay while your character uses a skill or special move. Off: skills show the game's own camera, as before. Cutscenes, stage intros and the end of a battle always use the game's camera.	Nyala: Jarak Kamera dan Kamera Atas tetap dipakai saat karaktermu memakai skill atau jurus spesial. Mati: skill memakai kamera bawaan game, seperti sebelumnya. Cutscene, intro stage, dan akhir pertempuran selalu memakai kamera game.
 Invert Camera	Balik Kamera
 On: the scene follows the finger (drag right, the view turns left). Off: drag right, the view turns right.	On: pemandangan ikut jari (geser kanan, pandangan berputar ke kiri). Off: geser kanan, pandangan berputar ke kanan.
 Drag on the empty right side of the screen to turn the camera. The right stick is hidden while this is on.	Seret di sisi kanan layar yang kosong untuk memutar kamera. Stik kanan disembunyikan selama ini aktif.

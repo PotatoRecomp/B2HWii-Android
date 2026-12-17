@@ -644,6 +644,7 @@ final class AppFiles {
                 + "camera_distance = " + String.format(java.util.Locale.ROOT, "%.2f", settings.cameraDistanceFactor()) + "\n"
                 + "top_camera_angle = " + (settings.topCamera() != 0 ? settings.topCameraAngle() : 0) + "\n"
                 + "top_camera_distance = " + settings.topCameraDistance() + "\n"
+                + "camera_keep_skills = " + settings.cameraKeepSkills() + "\n"
                 + "\n[input]\n"
                 + "gamepad_map = \"" + settings.gamepadMap() + "\"\n"
                 + "\n[network]\nenabled = false\n"

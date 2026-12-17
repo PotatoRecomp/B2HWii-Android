@@ -16,10 +16,9 @@ import android.widget.TextView;
  * written to Config.toml at once, then `onChanged` runs (the game applies what it can while playing).
  *
  * Settings that are only read when the game starts carry a RESTART tag: they are saved, and apply the
- * next time the game starts. Both draw the rows in the launcher's look (Look). The launcher's portrait
- * page shows each setting's description in full under its name; the game's landscape menu (PauseMenu,
- * Settings.dc.html) puts the control beside the name when it fits and keeps the description to two
- * lines, all of it while a gamepad is on the row, so the menu stays short and calm.
+ * next time the game starts. Both draw the rows in the launcher's look (Look) with one builder (row):
+ * each description shows its first sentence on one line, and a "?" (or a gamepad on the row) opens the
+ * rest in place, so the pages stay short and calm (docs-ui/DESIGN.md).
  */
 final class SettingsMenu {
     private static final String TAG = "Basara";
@@ -97,25 +96,42 @@ final class SettingsMenu {
         this.described = !inGame;
         this.onChanged = onChanged;
         this.settings = new AppSettings(activity);
-        if (!described) {
-            // A gamepad on a row shows its whole description; the rows keep it to two lines otherwise.
-            // (The observer of a view not on screen yet hands its listeners to the window's once it is.)
-            rows.getViewTreeObserver().addOnGlobalFocusChangeListener((before, now) -> {
-                describe(before, false);
-                describe(now, true);
-            });
+        // A gamepad on a row shows its whole description; the rows keep it to one line otherwise.
+        // (The observer of a view not on screen yet hands its listeners to the window's once it is.)
+        rows.getViewTreeObserver().addOnGlobalFocusChangeListener((before, now) -> {
+            describe(before, false);
+            describe(now, true);
+        });
+    }
+
+    /** A row's description: the first sentence on one line, all of it when opened ("?" or a gamepad on it). */
+    private static final class Help {
+        final String key, summary, full;
+        final TextView line;
+        Help(String key, String summary, String full, TextView line) {
+            this.key = key;
+            this.summary = summary;
+            this.full = full;
+            this.line = line;
         }
     }
 
-    /** Opens or shuts the description of the row holding `focus` (gameCard tags the row with it). */
+    /** The rows whose "?" was opened, by name: kept while the rows are drawn again after each change. */
+    private final java.util.Set<String> opened = new java.util.HashSet<>();
+
+    /** Opens or shuts the description of the row holding `focus` (row() tags the row with it). */
     private void describe(View focus, boolean whole) {
         for (View at = focus; at != null && at.getParent() instanceof View; at = (View) at.getParent()) {
             if (at.getParent() != rows) continue;
-            if (at.getTag() instanceof TextView) {
-                ((TextView) at.getTag()).setMaxLines(whole ? Integer.MAX_VALUE : SHORT_LINES);
-            }
+            if (at.getTag() instanceof Help) showHelp((Help) at.getTag(), whole || opened.contains(((Help) at.getTag()).key));
             return;
         }
+    }
+
+    private static void showHelp(Help help, boolean whole) {
+        help.line.setText(whole ? help.full : help.summary);
+        help.line.setMaxLines(whole ? Integer.MAX_VALUE : 1);
+        help.line.setTextColor(whole ? Look.TEXT2 : Look.MUTED);
     }
 
     int section() { return section; }
@@ -451,11 +467,16 @@ final class SettingsMenu {
                 files ? Tr.t("Open") : null, files, () -> DevTools.showOptions(activity, () -> show(section)));
     }
 
+    /** The people behind this build, in one line: the System rows' Credits value. */
+    static final String CREDITS_LINE = "xu@shiinobu · hikki@datfooldive · DeZer04";
+
     /** The credits sheet: the game's System tab and the start screen's Credits. */
     static void showCredits(Activity activity) {
         new Sheet(activity, Tr.t("Credits"), null)
                 .paragraph(Tr.t("Port by xu@shiinobu, continuing the work of WitherBlitz with the help of "
                         + "WiiCompiled's code."))
+                .paragraph(Tr.t("Optimized Android build by DeZer04: performance work, save states, mods and "
+                        + "gamepads, and the Indonesian translation patch."))
                 .paragraph(Tr.t("Menu and touch button design, and the Unlock All idea, by hikki@datfooldive."))
                 .paragraph(Tr.t("Based on NSMB-Wii-Multiplayer-Recompilation and WiiCompiled (GPLv3). "
                         + "Renderer techniques studied from Dolphin (GPLv2+)."))
@@ -1553,8 +1574,7 @@ final class SettingsMenu {
     // --- rows ------------------------------------------------------------------------------------
     // Rows in the launcher's look: the name, the description, and the control (a switch, a row of
     // choices, − track +, ‹ value › or a small button), every one 48 dp to touch and reachable with a
-    // gamepad. The launcher's portrait page stacks them (launcherCard); the game's landscape menu sets the
-    // control beside the name when it fits (gameCard).
+    // gamepad. One builder for both (row): the control goes beside the name when it fits, beneath when not.
 
     interface Toggle { void set(boolean on); }
     interface Choice { void pick(int which); }
@@ -1612,94 +1632,38 @@ final class SettingsMenu {
     /** The value the next card shows, for the restart tracking (null: not tracked). */
     private String rowValue;
 
-    /**
-     * A row: the name, and `control` beside it. The launcher puts the control under the name, full width,
-     * when `underneath`; the game goes by the room it has (Beside).
-     */
+    /** A row with `control` beside the name when it fits, beneath it when not (Beside). */
     LinearLayout card(String title, String about, View control, boolean underneath, boolean enabled) {
-        if (!described) return gameCard(title, null, about, null, control, enabled);
-        return underneath ? launcherCard(title, null, about, null, control, enabled)
-                : launcherCard(title, null, about, control, null, enabled);
+        if (control != null && underneath && described) {
+            // The launcher's portrait page: choices across the row beneath, so the description keeps the width.
+            control.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
+        return row(title, null, about, null, control, enabled);
     }
 
-    /**
-     * The launcher's row: the name (with a RESTART tag when the setting is read at start), `value` under it
-     * in the lighter grey, then the description; `trailing` (a switch, a button, the slider's value) on
-     * the right of the name, `under` (choices, a slider) across the row beneath. A line follows each row.
-     */
-    private LinearLayout launcherCard(String title, String value, String about, View trailing, View under,
-                                      boolean enabled) {
-        final LinearLayout row = new LinearLayout(activity);
-        row.setOrientation(LinearLayout.VERTICAL);
-        row.setPadding(dp(8), dp(12), dp(8), dp(12));
-        final LinearLayout top = new LinearLayout(activity);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        final LinearLayout words = new LinearLayout(activity);
-        words.setOrientation(LinearLayout.VERTICAL);
-        final android.text.SpannableStringBuilder name = new android.text.SpannableStringBuilder(title);
-        if (pendingRestart) {
-            name.append("  ");
-            final int start = name.length();
-            name.append(Tr.t("Restart").toUpperCase(java.util.Locale.ROOT));
-            name.setSpan(new BadgeSpan(activity, false), start, name.length(),
-                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        }
-        pendingRestart = false;
-        rowValue = null;
-        words.addView(Look.bold(activity, name, 15, Look.WASHI));
-        if (value != null && !value.isEmpty()) {
-            final TextView shown = Look.text(activity, value, 13, Look.TEXT2);
-            shown.setPadding(0, dp(2), 0, 0);
-            words.addView(shown);
-        }
-        if (about != null && !about.isEmpty()) {
-            final TextView line = Look.text(activity, about, 12, Look.MUTED);
-            line.setPadding(0, dp(3), 0, 0);
-            words.addView(line);
-        }
-        top.addView(words, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        if (trailing != null) {
-            final android.view.ViewGroup.LayoutParams own = trailing.getLayoutParams();
-            final LinearLayout.LayoutParams params = own != null && own.width > 0
-                    ? new LinearLayout.LayoutParams(own.width, own.height)
-                    : new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
-                            LinearLayout.LayoutParams.WRAP_CONTENT);
-            params.leftMargin = dp(14);
-            top.addView(trailing, params);
-        }
-        row.addView(top, Ui.matchWidth(0));
-        if (under != null) row.addView(under, Ui.matchWidth(dp(8)));
-        if (!enabled) row.setAlpha(0.4f);
-        rows.addView(row, Ui.matchWidth(0));
-        final View line = Look.rule(activity, Look.RULE);
-        final LinearLayout.LayoutParams lineParams = (LinearLayout.LayoutParams) line.getLayoutParams();
-        lineParams.leftMargin = dp(8);
-        lineParams.rightMargin = dp(8);
-        rows.addView(line, lineParams);
-        return row;
-    }
-
-    /** How many lines of its description a game row shows while no gamepad is on it. */
-    private static final int SHORT_LINES = 2;
+    /** A description longer than this many characters may be cut on a phone's line: it gets a "?" too. */
+    private static final int ONE_LINE = 48;
 
     /** A game row waiting for Restart: the mockup's gold at 8%. */
     private static final int WAITING_TINT = 0x14D4A84B;
 
-    /** The game's last row, so the next one gets a line between them (none after a heading or a note). */
+    /** The last row, so the next one gets a line between them (none after a heading or a note). */
     private View lastCard;
 
     /**
-     * The game's row (Settings.dc.html): the name, `value` under it in the lighter grey, then the
-     * description cut to SHORT_LINES (all of it while a gamepad is on the row), and `control` beside them
-     * when it fits, across the row beneath when not (Beside); `trailing`, a slider's value, sits right of
-     * the name. A setting read only at start carries the RESTART tag; once it differs from the value the
-     * game started with, the tag fills in gold, the row takes a gold tint and the menu counts it
-     * (pendingRestarts) until it is set back or the game restarts. Quick Settings' rows are shorter.
+     * Every settings row, on the launcher and in the game (docs-ui/DESIGN.md): the name (with a RESTART tag
+     * when the setting is read at start), `trailing` (a slider's value) and a "?" on its right; `value`
+     * under it in the lighter grey; then the description's first sentence on one line (the "?" or a gamepad
+     * on the row opens the rest); `control` beside all that when it fits, across the row beneath when not
+     * (Beside). In the game a setting read only at start that differs from the value the game started with
+     * fills its tag in gold, tints the row and is counted (pendingRestarts) until it is set back or the game
+     * restarts. Quick Settings' rows are shorter.
      */
-    private LinearLayout gameCard(String title, String value, String about, View trailing, View control,
-                                  boolean enabled) {
+    private LinearLayout row(String title, String value, String about, View trailing, View control,
+                             boolean enabled) {
         boolean waiting = false;
-        if (pendingRestart && rowValue != null) {
+        if (!described && pendingRestart && rowValue != null) {
             final String before = START_VALUES.computeIfAbsent(title, k -> rowValue);
             waiting = !before.equals(rowValue);
             if (waiting) PENDING.put(title, before + " → " + rowValue);
@@ -1718,22 +1682,47 @@ final class SettingsMenu {
         // Held by the Low-End preset: the reason gets a gold line of its own, never cut with the description.
         final boolean held = about != null && about.endsWith(heldNote());
         if (held) about = about.substring(0, about.length() - heldNote().length()).trim();
+        final String full = about == null ? "" : about.trim();
+        final String summary = Look.firstSentence(full);
+        final boolean more = !full.isEmpty() && (!summary.equals(full) || summary.length() > ONE_LINE);
 
         final LinearLayout words = new LinearLayout(activity);
         words.setOrientation(LinearLayout.VERTICAL);
-        final TextView shownName = Look.bold(activity, name, 14, Look.WASHI);
-        if (trailing == null) {
-            words.addView(shownName);
-        } else {
-            final LinearLayout top = new LinearLayout(activity);
-            top.setGravity(Gravity.CENTER_VERTICAL);
-            top.addView(shownName, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        final LinearLayout top = new LinearLayout(activity);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(Look.bold(activity, name, described ? 15 : 14, Look.WASHI),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        if (trailing != null) {
             final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             params.leftMargin = dp(12);
             top.addView(trailing, params);
-            words.addView(top, Ui.matchWidth(0));
         }
+        Help help = null;
+        if (!full.isEmpty()) {
+            final TextView line = Look.text(activity, summary, 12, Look.MUTED);
+            line.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            line.setPadding(0, dp(2), 0, 0);
+            help = new Help(title, summary, full, line);
+        }
+        if (more) {
+            final Help h = help;
+            final TextView mark = Look.helpMark(activity, opened.contains(title), null);
+            mark.setOnClickListener(v -> {
+                final boolean now = !opened.remove(h.key);
+                if (now) opened.add(h.key);
+                showHelp(h, now);
+                Look.setHelpMark(mark, now);
+            });
+            // Its touch reaches into the row's padding; drawn, the ring sits just right of the name.
+            final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            params.topMargin = -dp(10);
+            params.bottomMargin = -dp(10);
+            params.rightMargin = -dp(8);
+            top.addView(mark, params);
+        }
+        words.addView(top, Ui.matchWidth(0));
         if (held) {
             final TextView reason = Look.text(activity, heldNote(), 12, Look.GOLD_LIGHT);
             reason.setPadding(0, dp(2), 0, 0);
@@ -1746,13 +1735,9 @@ final class SettingsMenu {
             shown.setPadding(0, dp(2), 0, 0);
             words.addView(shown);
         }
-        TextView line = null;
-        if (about != null && !about.isEmpty()) {
-            line = Look.text(activity, about, 12, Look.MUTED);
-            line.setMaxLines(SHORT_LINES);
-            line.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            line.setPadding(0, dp(2), 0, 0);
-            words.addView(line);
+        if (help != null) {
+            words.addView(help.line);
+            showHelp(help, opened.contains(title));
         }
         final Beside body = new Beside(activity, dp(16));
         body.addView(words);
@@ -1761,12 +1746,14 @@ final class SettingsMenu {
         final LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.VERTICAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        // Quick Settings sits beside the pause screen's actions: four rows fit a 393 dp tall phone.
-        row.setPadding(dp(8), dp(section == QUICK ? 4 : 6), dp(8), dp(section == QUICK ? 4 : 6));
-        row.setMinimumHeight(dp(section == QUICK ? 44 : 54));
+        // Quick Settings sits beside the pause screen's actions: five rows fit a 360 dp tall phone.
+        final boolean quickRow = section == QUICK;
+        final int pad = dp(quickRow ? 2 : described ? 10 : 6);
+        row.setPadding(dp(8), pad, dp(8), pad);
+        row.setMinimumHeight(dp(quickRow ? Look.TOUCH : 56));
         row.addView(body, Ui.matchWidth(0));
         if (waiting) row.setBackgroundColor(WAITING_TINT);
-        row.setTag(line);  // describe() opens it while a gamepad is on the row
+        row.setTag(help);  // describe() opens it while a gamepad is on the row
         if (!enabled) row.setAlpha(0.4f);
         if (lastCard != null && rows.getChildCount() > 0 && rows.getChildAt(rows.getChildCount() - 1) == lastCard) {
             final View rule = Look.rule(activity, Look.RULE);
@@ -2015,14 +2002,10 @@ final class SettingsMenu {
         });
         rowValue = options[selected];
         final LinearLayout stepper = Look.stepper(activity, track, enabled);
-        if (described) {
-            launcherCard(title, null, about, shown, stepper, enabled);
-            return;
-        }
         // Across the row beneath the name and its value, as the mockup's volume row.
         stepper.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
-        gameCard(title, null, about, shown, stepper, enabled);
+        row(title, null, about, shown, stepper, enabled);
     }
 
     /** Buttons that each turn on or off by themselves; the lit ones are on. */
@@ -2073,8 +2056,7 @@ final class SettingsMenu {
             button.setFocusable(false);
             button.setClickable(false);
         }
-        if (described) launcherCard(title, value, about, button, null, true);
-        else gameCard(title, value, about, null, button, true);
+        row(title, value, about, null, button, true);
     }
 
     /** A button of buttonsRow: gold (the row's main ones), plain, or red (one that removes something). */
@@ -2108,8 +2090,7 @@ final class SettingsMenu {
             }
             buttons.addView(button);
         }
-        if (described) launcherCard(title, value, null, buttons, null, true);
-        else gameCard(title, value, null, null, buttons, true);
+        row(title, value, null, null, buttons, true);
     }
 
     private int dp(int value) {

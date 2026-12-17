@@ -1283,7 +1283,7 @@ public final class GameActivity extends SDLActivity
         rows.actionRow(Tr.t("What's New"), Tr.t("What each version brought."), Tr.t("Open"),
                 () -> ReleaseNotes.showAll(this));
         rows.reportRows(true);
-        rows.valueRow(Tr.t("Credits"), "xu@shiinobu · hikki@datfooldive", Tr.t("Open"),
+        rows.valueRow(Tr.t("Credits"), SettingsMenu.CREDITS_LINE, Tr.t("Open"),
                 () -> SettingsMenu.showCredits(this));
         rows.actionRow(Tr.t("Project page on GitHub"), LauncherActivity.PROJECT_URL.replace("https://", ""),
                 Tr.t("Open"), () -> {

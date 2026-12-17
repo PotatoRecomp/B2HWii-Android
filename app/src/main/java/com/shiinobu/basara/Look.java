@@ -354,6 +354,207 @@ final class Look {
         return bar;
     }
 
+    // --- the redesign's shared pieces (docs-ui/DESIGN.md) ----------------------------------------
+
+    /** A screen at least 600 dp wide (a tablet, or landscape): settings show two panes there. */
+    static boolean wide(Context context) {
+        final android.util.DisplayMetrics m = context.getResources().getDisplayMetrics();
+        return m.widthPixels / m.density >= 600;
+    }
+
+    /**
+     * The first sentence of a help text: what a row shows on its one line (the "?" opens the rest).
+     * A sentence ends at ". ", "! ", "? " or a line break; "1.0" and "e.g." style dots without a space stay.
+     */
+    static String firstSentence(String text) {
+        if (text == null) return null;
+        final String t = text.trim();
+        for (int i = 0; i < t.length(); ++i) {
+            final char c = t.charAt(i);
+            if (c == '\n') return t.substring(0, i).trim();
+            if ((c == '.' || c == '!' || c == '?' || c == '。') && i + 1 < t.length()
+                    && Character.isWhitespace(t.charAt(i + 1)) && i > 0) {
+                return t.substring(0, i + 1).trim();
+            }
+        }
+        return t;
+    }
+
+    /**
+     * A row of a list that opens something (a settings category, a page): its kanji in a square (or a line
+     * icon when `glyph` is set), the name, one line under it, and a chevron. `chosen`: the open category
+     * of a two-pane list (crimson square, lighter panel). At least 56 dp tall (`compact`: 48).
+     */
+    static LinearLayout navRow(Context context, String kanji, String glyph, String title, String about,
+                               boolean chosen, boolean chevron, boolean compact, View.OnClickListener onClick) {
+        final LinearLayout row = new LinearLayout(context);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(context, compact ? 8 : 10), dp(context, 6), dp(context, 10), dp(context, 6));
+        row.setMinimumHeight(dp(context, compact ? TOUCH : 56));
+        row.setBackground(touch(context, chosen ? PANEL_HI : Color.TRANSPARENT, chosen ? GOLD_DIM : 0));
+        final int square = compact ? 32 : 40;
+        if (glyph != null) {
+            final android.widget.FrameLayout box = new android.widget.FrameLayout(context);
+            box.setBackground(box(context, chosen ? CRIMSON : PANEL_HI, chosen ? GOLD : BORDER));
+            box.addView(new Glyph(context, glyph, chosen ? GOLD_LIGHT : GOLD, 1.75f),
+                    new android.widget.FrameLayout.LayoutParams(dp(context, compact ? 16 : 20),
+                            dp(context, compact ? 16 : 20), Gravity.CENTER));
+            row.addView(box, new LinearLayout.LayoutParams(dp(context, square), dp(context, square)));
+        } else {
+            final TextView mark = kanji(context, kanji == null ? "" : kanji, kanji != null && kanji.length() > 1
+                    ? (compact ? 11 : 13) : (compact ? 14 : 17), chosen ? GOLD_LIGHT : GOLD, false);
+            mark.setGravity(Gravity.CENTER);
+            mark.setLetterSpacing(0f);
+            mark.setBackground(box(context, chosen ? CRIMSON : PANEL_HI, chosen ? GOLD : BORDER));
+            row.addView(mark, new LinearLayout.LayoutParams(dp(context, square), dp(context, square)));
+        }
+        final LinearLayout words = new LinearLayout(context);
+        words.setOrientation(LinearLayout.VERTICAL);
+        final TextView name = bold(context, title, compact ? 14 : 15, WASHI);
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        words.addView(name);
+        if (about != null && !about.isEmpty()) {
+            final TextView line = text(context, about, 12, MUTED);
+            line.setSingleLine(true);
+            line.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            line.setPadding(0, dp(context, 1), 0, 0);
+            words.addView(line);
+        }
+        final LinearLayout.LayoutParams wordsParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        wordsParams.leftMargin = dp(context, compact ? 10 : 14);
+        row.addView(words, wordsParams);
+        if (chevron) {
+            final LinearLayout.LayoutParams arrowParams = new LinearLayout.LayoutParams(dp(context, 16), dp(context, 16));
+            arrowParams.leftMargin = dp(context, 8);
+            row.addView(new Glyph(context, Glyph.FORWARD, chosen ? GOLD_LIGHT : MUTED, 2f), arrowParams);
+        }
+        row.setContentDescription(about == null ? title : title + ". " + about);
+        return focusable(row, onClick);
+    }
+
+    /**
+     * A tile of a grid (the start screen's pages, the pause screen's actions): a line icon on the left, the
+     * name and an optional line under it. At least 56 dp tall.
+     */
+    static LinearLayout tile(Context context, String glyph, int glyphColor, String title, String about,
+                             View.OnClickListener onClick) {
+        final LinearLayout tile = new LinearLayout(context);
+        tile.setGravity(Gravity.CENTER_VERTICAL);
+        tile.setPadding(dp(context, 14), dp(context, 8), dp(context, 12), dp(context, 8));
+        tile.setMinimumHeight(dp(context, 56));
+        tile.setBackground(touch(context, PANEL, BORDER));
+        tile.addView(new Glyph(context, glyph, glyphColor, 1.75f), new LinearLayout.LayoutParams(dp(context, 22), dp(context, 22)));
+        final LinearLayout words = new LinearLayout(context);
+        words.setOrientation(LinearLayout.VERTICAL);
+        final TextView name = bold(context, title, 14, WASHI);
+        name.setMaxLines(2);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        words.addView(name);
+        if (about != null && !about.isEmpty()) {
+            final TextView line = text(context, about, 12, MUTED);
+            line.setSingleLine(true);
+            line.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            words.addView(line);
+        }
+        final LinearLayout.LayoutParams wordsParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        wordsParams.leftMargin = dp(context, 12);
+        tile.addView(words, wordsParams);
+        tile.setContentDescription(about == null ? title : title + ". " + about);
+        return focusable(tile, onClick);
+    }
+
+    /** Views side by side in equal shares with a gap: a row of a tile grid. */
+    static LinearLayout equalRow(Context context, int gapDp, View... views) {
+        final LinearLayout row = new LinearLayout(context);
+        for (View view : views) {
+            final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+            if (row.getChildCount() > 0) params.leftMargin = dp(context, gapDp);
+            row.addView(view, params);
+        }
+        return row;
+    }
+
+    static final int NOTICE_INFO = 0, NOTICE_WARNING = 1;
+
+    /**
+     * An inline notice (instead of a toast over the screen): an accent bar, an icon, a title, a line or
+     * two, an optional button and a close ×. `dismiss` runs on ×; null leaves the × out.
+     */
+    static LinearLayout notice(Context context, int kind, String title, String detail, String actionLabel,
+                               Runnable action, Runnable dismiss) {
+        final int accent = kind == NOTICE_WARNING ? ERROR : GOLD;
+        final LinearLayout card = new LinearLayout(context);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        final LayerDrawable bg = new LayerDrawable(new Drawable[] {box(context, PANEL_LOW, kind == NOTICE_WARNING
+                ? ERROR_EDGE : BORDER), box(context, accent, 0)});
+        bg.setLayerGravity(1, Gravity.START | Gravity.FILL_VERTICAL);
+        bg.setLayerWidth(1, dp(context, 3));
+        card.setBackground(bg);
+        card.setPadding(dp(context, 14), dp(context, 8), dp(context, 4), dp(context, 8));
+        final Glyph mark = new Glyph(context, kind == NOTICE_WARNING ? Glyph.ALERT : Glyph.INFO, accent, 1.75f);
+        card.addView(mark, new LinearLayout.LayoutParams(dp(context, 20), dp(context, 20)));
+        final LinearLayout words = new LinearLayout(context);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.addView(bold(context, title, 14, WASHI));
+        if (detail != null && !detail.isEmpty()) {
+            final TextView line = text(context, detail, 12, TEXT2);
+            line.setMaxLines(3);
+            line.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            words.addView(line);
+        }
+        final LinearLayout.LayoutParams wordsParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        wordsParams.leftMargin = dp(context, 12);
+        card.addView(words, wordsParams);
+        if (actionLabel != null && action != null) {
+            final TextView button = small(context, actionLabel, GOLD_LIGHT, GOLD, v -> action.run());
+            final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.leftMargin = dp(context, 8);
+            card.addView(button, params);
+        }
+        if (dismiss != null) {
+            final android.widget.FrameLayout close = new android.widget.FrameLayout(context);
+            close.setBackground(touch(context, Color.TRANSPARENT, 0));
+            close.addView(new Glyph(context, Glyph.CLOSE, MUTED, 2f),
+                    new android.widget.FrameLayout.LayoutParams(dp(context, 16), dp(context, 16), Gravity.CENTER));
+            close.setContentDescription(Tr.t("Close"));
+            focusable(close, v -> dismiss.run());
+            card.addView(close, new LinearLayout.LayoutParams(dp(context, 44), dp(context, TOUCH)));
+        }
+        return card;
+    }
+
+    /**
+     * The "?" beside a setting's name: opens or shuts its whole description. 48 dp to touch, out of a
+     * gamepad's way (a gamepad on the row opens the description by itself).
+     */
+    static TextView helpMark(Context context, boolean open, View.OnClickListener onClick) {
+        final TextView mark = bold(context, "", 12, GOLD);
+        mark.setGravity(Gravity.CENTER);
+        setHelpMark(mark, open);
+        mark.setOnClickListener(onClick);
+        mark.setFocusable(false);
+        return mark;
+    }
+
+    /** The "?" (closed) or "−" (open, filled gold) of helpMark. Drawn 20 dp in the middle of its 40 x 44 touch. */
+    static void setHelpMark(TextView mark, boolean open) {
+        final Context context = mark.getContext();
+        mark.setText(open ? "−" : "?");
+        mark.setTextColor(open ? INK : GOLD);
+        final GradientDrawable ring = new GradientDrawable();
+        ring.setShape(GradientDrawable.OVAL);
+        ring.setColor(open ? GOLD : Color.TRANSPARENT);
+        ring.setStroke(Math.max(1, dp(context, 1.25f)), open ? GOLD : GOLD_DIM);
+        final int padX = dp(context, 10), padY = dp(context, 12);
+        mark.setBackground(new InsetDrawable(ring, padX, padY, padX, padY));
+        mark.setPadding(0, 0, 0, 0);
+        mark.setMinWidth(dp(context, 40));
+        mark.setMinHeight(dp(context, 44));
+        mark.setContentDescription(Tr.t(open ? "Less" : "More"));
+    }
+
     /** "Step 2 of 4" with the step's kanji, and the four bars under it. */
     static LinearLayout steps(Context context, int step, int count, String kanji) {
         final LinearLayout box = new LinearLayout(context);
@@ -487,6 +688,8 @@ final class Look {
         /** The in-app recorder (GameRecorder): a ring round a dot to Record, a square to stop. */
         static final String RECORD = "O12 12 9 O12 12 3.5";
         static final String STOP = "O12 12 9 R9 9 6 6 1";
+        /** The notices' close ×. */
+        static final String CLOSE = "M6 6l12 12M18 6L6 18";
 
         private final Path path = new Path();
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);

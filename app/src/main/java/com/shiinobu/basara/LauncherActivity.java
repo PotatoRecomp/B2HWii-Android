@@ -982,7 +982,7 @@ public final class LauncherActivity extends Activity {
         rows.recordingAudioRow();
         rows.actionRow(Tr.t("Help and Log"), Tr.t("Share a log, device info, testing options, reset and clear."),
                 Tr.t("Open"), this::openHelp);
-        rows.valueRow(Tr.t("Credits"), "xu@shiinobu · hikki@datfooldive", Tr.t("Open"),
+        rows.valueRow(Tr.t("Credits"), SettingsMenu.CREDITS_LINE, Tr.t("Open"),
                 () -> SettingsMenu.showCredits(this));
         rows.actionRow(Tr.t("Project page on GitHub"), PROJECT_URL.replace("https://", ""), Tr.t("Open"),
                 () -> openWeb(PROJECT_URL));

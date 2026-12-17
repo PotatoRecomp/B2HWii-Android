@@ -484,6 +484,8 @@ void prune_copy_texture_pool(const void* dest) noexcept;
 void evict_texture_object(u32 texObjId) noexcept;
 void evict_tlut_object(u32 tlutObjId) noexcept;
 void invalidate_static_texture_cache() noexcept;
+// Forgets the texture source digests kept by write generation (gx.cpp; save-state loads).
+void reset_source_digest_memo() noexcept;
 Vec2<uint32_t> logical_fb_size() noexcept;
 MappedRenderState map_logical_render_state() noexcept;
 gfx::Viewport map_logical_viewport(const gfx::Viewport& logicalViewport) noexcept;

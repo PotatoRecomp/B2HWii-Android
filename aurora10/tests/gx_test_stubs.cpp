@@ -120,6 +120,7 @@ void evict_tlut_object(u32 tlutObjId) noexcept {
     }
   }
 }
+void reset_source_digest_memo() noexcept {}
 void invalidate_static_texture_cache() noexcept {
   for (auto& texture : g_gxState.textures) {
     texture.reset();

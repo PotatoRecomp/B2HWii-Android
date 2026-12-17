@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include "gx.hpp"
 
+#include "decode_memo.hpp"
 #include "pipeline.hpp"
 #include "texture_bind_group_cache_key.hpp"
 #include "../dolphin/vi/vi_internal.hpp"
@@ -424,11 +425,51 @@ static u64 digest_source_bytes(const void* data, size_t size) noexcept {
   return static_cast<u64>(xxh3_hash_s(data, size));
 }
 
-static bool source_matches_digest(const void* data, size_t size, u64 digest, u32 expectedSize) noexcept {
+// Basara: the last digest of each source range, by the write generation sampled before it was taken
+// (decode_memo::SourceDigestMemo). In a battle a palette texture misses its source entry whenever its palette object
+// moves (one scratch palette buffer shared by many characters' palette swaps; see StaticPaletteContentKey), and every
+// miss digested the whole texture again to find it in the content cache: XXH3 was 2.4% of the game thread in the
+// Poco X6's pgo21 battle, nearly all of it under resolve_sampled_textures. A range whose generation still matches
+// cannot have been written since (the rule validate_static_texture_source_entry already skips digests by), so its
+// digest is read back. Untracked ranges (no write hooks, BASARA_GX_WRITE_HOOKS=0, a host copy) are always digested.
+// BASARA_GX_DIGEST_MEMO (default on; =0 digests every time, as before). Read at the first digest.
+static bool digest_memo_enabled() noexcept {
+  static const bool on = [] {
+    const char* v = std::getenv("BASARA_GX_DIGEST_MEMO");
+    const bool memo = v == nullptr || v[0] != '0';
+    Log.info("Texture source digests {} (BASARA_GX_DIGEST_MEMO={})",
+             memo ? "kept by write generation" : "taken every time", memo ? 1 : 0);
+    return memo;
+  }();
+  return on;
+}
+static decode_memo::SourceDigestMemo<512> s_sourceDigestMemo;
+
+void reset_source_digest_memo() noexcept { s_sourceDigestMemo.clear(); }
+
+// digest_source_bytes for bytes whose write generation the caller sampled before reading them.
+static u64 digest_source_bytes_at(const void* data, size_t size, u64 generation) noexcept {
+  if (data == nullptr || size == 0) {
+    return 0;
+  }
+  const bool memo = generation != kGuestWriteUntracked && digest_memo_enabled();
+  u64 digest = 0;
+  if (memo && s_sourceDigestMemo.find(data, size, generation, digest)) {
+    return digest;
+  }
+  digest = digest_source_bytes(data, size);
+  if (memo) {
+    s_sourceDigestMemo.store(data, size, generation, digest);
+  }
+  return digest;
+}
+
+static bool source_matches_digest(const void* data, size_t size, u64 digest, u32 expectedSize,
+                                  u64 generation = kGuestWriteUntracked) noexcept {
   if (data == nullptr || size != expectedSize) {
     return false;
   }
-  return digest_source_bytes(data, size) == digest;
+  return digest_source_bytes_at(data, size, generation) == digest;
 }
 
 // A source whose generation still matches the one recorded beside its digest cannot have been written since, so the digest is skipped.
@@ -448,7 +489,7 @@ static bool validate_static_texture_source_entry(const StaticTextureKey& key,
   if (entry.moviePicture) {
     return false;
   }
-  if (!source_matches_digest(key.data, dataSize, entry.digest, entry.sourceSize)) {
+  if (!source_matches_digest(key.data, dataSize, entry.digest, entry.sourceSize, generation)) {
     return false;
   }
   entry.sourceGeneration = generation;
@@ -470,9 +511,17 @@ static bool validate_static_palette_texture_source_entry(const StaticPaletteText
                          guest_write_generation_matches(entry.textureGeneration, textureGeneration) &&
                          guest_write_generation_matches(entry.tlutGeneration, tlutGeneration);
   if (!skippable) {
-    const bool textureOk =
-        source_matches_digest(key.texture.data, textureDataSize, entry.textureDigest, entry.textureSize);
-    const bool tlutOk = source_matches_digest(key.tlutData, tlutDataSize, entry.tlutDigest, entry.tlutSize);
+    // Each half is proved on its own: a texture whose generation still matches is unwritten whatever its palette did,
+    // so only the palette is digested again (BASARA_GX_DIGEST_MEMO; =0 digests both, as before).
+    const bool textureKept = digest_memo_enabled() && textureDataSize == entry.textureSize &&
+                             guest_write_generation_matches(entry.textureGeneration, textureGeneration);
+    const bool tlutKept = digest_memo_enabled() && tlutDataSize == entry.tlutSize &&
+                          guest_write_generation_matches(entry.tlutGeneration, tlutGeneration);
+    const bool textureOk = textureKept || source_matches_digest(key.texture.data, textureDataSize,
+                                                                entry.textureDigest, entry.textureSize,
+                                                                textureGeneration);
+    const bool tlutOk = tlutKept || source_matches_digest(key.tlutData, tlutDataSize, entry.tlutDigest,
+                                                          entry.tlutSize, tlutGeneration);
     if (!textureOk || !tlutOk) {
       return false;
     }
@@ -496,7 +545,7 @@ struct StaticSourceCapture {
 static StaticSourceCapture capture_static_source(const void* data, size_t size) noexcept {
   StaticSourceCapture capture;
   capture.generation = guest_write_generation(data, size);
-  capture.digest = digest_source_bytes(data, size);
+  capture.digest = digest_source_bytes_at(data, size, capture.generation);
   return capture;
 }
 
@@ -2490,12 +2539,32 @@ GXBindGroups build_bind_groups(const ShaderInfo& info) noexcept {
     GXBindGroups bindGroups{};
   };
   static std::array<Entry, CacheSize> cache{};
+  // Basara: consecutive unmerged draws mostly sample the same textures (a model's parts, kept apart by their matrices
+  // or arrays), and the key compare answers them without the XXH3 over the 176-byte key and the table's cold slot
+  // (decode_memo::LastKeyMemo, the same frame rule as the table). BASARA_GX_BINDGROUP_MEMO (default on; =0 hashes
+  // every draw's key, as before). Read at the first textured draw.
+  static const bool lastKeyMemo = [] {
+    const char* v = std::getenv("BASARA_GX_BINDGROUP_MEMO");
+    const bool on = v == nullptr || v[0] != '0';
+    Log.info("Texture bind groups: {} (BASARA_GX_BINDGROUP_MEMO={})",
+             on ? "a draw with the previous draw's key reuses its answer" : "every key hashed", on ? 1 : 0);
+    return on;
+  }();
+  static decode_memo::LastKeyMemo<TextureBindGroupCacheKey, GXBindGroups> last;
 
   const auto key = make_texture_bind_group_cache_key(info);
-  const HashType hash = hash_texture_bind_group_cache_key(key);
   const u32 frame = gfx::current_frame();
+  if (lastKeyMemo) {
+    if (const GXBindGroups* previous = last.find(key, frame)) {
+      return *previous;
+    }
+  }
+  const HashType hash = hash_texture_bind_group_cache_key(key);
   auto& entry = cache[hash & (CacheSize - 1)];
   if (entry.valid && entry.frame == frame && entry.hash == hash && entry.key == key) {
+    if (lastKeyMemo) {
+      last.store(key, frame, entry.bindGroups);
+    }
     return entry.bindGroups;
   }
 
@@ -2505,6 +2574,9 @@ GXBindGroups build_bind_groups(const ShaderInfo& info) noexcept {
   entry.hash = hash;
   entry.key = key;
   entry.bindGroups = bindGroups;
+  if (lastKeyMemo) {
+    last.store(key, frame, bindGroups);
+  }
   return bindGroups;
 }
 

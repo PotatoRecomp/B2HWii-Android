@@ -3522,6 +3522,9 @@ bool restore(const void* data, size_t size) noexcept {
   // GPU-only copies of the old session's frames mean nothing in the loaded one; the texture caches
   // prove their entries again from guest bytes.
   clear_copy_texture_cache();
+  // The digests kept by write generation would hold anyway (the loaded RAM was notified as written); dropped so
+  // nothing from the old session is trusted.
+  reset_source_digest_memo();
   invalidate_static_texture_cache();
   mark_frame_interpolation_replay_unsafe();
   return true;

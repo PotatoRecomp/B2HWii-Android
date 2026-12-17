@@ -1813,6 +1813,12 @@ public final class LauncherActivity extends Activity {
         else readInPlace(disc);
     }
 
+    /** A Verify Game File ended (GameCheck): the start screen's card and Settings > System show its result. */
+    void gameChecked() {
+        refresh();
+        if (settingsPage != null && screen == SETTINGS) settingsPage.redraw();
+    }
+
     /** A game file is in: the first-run pages go on to the phone page, the start screen shows it ready. */
     private void gameLoaded() {
         warned = false;

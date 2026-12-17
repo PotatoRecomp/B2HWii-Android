@@ -185,12 +185,11 @@ final class GameCheck {
         }
     }
 
-    /** The unpacked game (Extract): every listed file there, whole and readable; original or changed. */
-    static Result checkFolder(Context context, Progress progress) {
+    /** The unpacked game at `root` (Extract): every listed file there, whole and readable; original or changed. */
+    static Result checkFolder(File root, Progress progress) {
         final Result r = new Result();
         r.folder = true;
         r.kind = "unpacked game";
-        final File root = AppFiles.gameDir(context);
         final Map<String, String[]> originals = new HashMap<>();
         for (String[] original : ORIGINAL_FILES) originals.put(original[0], original);
         // The disc's files: sys/ as the app writes it, then what the folder's own file table lists.
@@ -440,7 +439,7 @@ final class GameCheck {
             final long start = SystemClock.elapsedRealtime();
             Result result;
             try {
-                result = source != null ? checkImage(app, source, progress) : checkFolder(app, progress);
+                result = source != null ? checkImage(app, source, progress) : checkFolder(AppFiles.gameDir(app), progress);
                 if (image == null && !cancel.get() && result.verdict != Verdict.CANCELLED) checkPatch(app, result, progress);
             } catch (RuntimeException | Error e) {
                 // Any Error too: the sheet must not stay up with no thread behind it.
@@ -456,7 +455,7 @@ final class GameCheck {
                 activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 if (activity.isFinishing() || activity.isDestroyed()) return;
                 sheet.dismiss();
-                activity.refresh();
+                activity.gameChecked();
                 if (done.verdict != Verdict.CANCELLED) showResult(activity, done, image);
             });
         }, "game-check").start();

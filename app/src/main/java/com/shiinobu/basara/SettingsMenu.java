@@ -1756,16 +1756,19 @@ final class SettingsMenu {
             line.setPadding(0, dp(2), 0, 0);
             help = new Help(title, summary, full, line);
         }
+        TextView helpView = null;
         if (more) {
             final Help h = help;
             final TextView mark = Look.helpMark(activity, opened.contains(title), null);
+            helpView = mark;
             mark.setOnClickListener(v -> {
                 final boolean now = !opened.remove(h.key);
                 if (now) opened.add(h.key);
                 showHelp(h, now);
                 Look.setHelpMark(mark, now);
             });
-            // Its touch reaches into the row's padding; drawn, the ring sits just right of the name.
+            // Laid out no taller than the name, so the row stays compact; the row hands it a full 48 dp
+            // square of touches round the ring (below), so a near miss opens the text, never flips the switch.
             final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             params.topMargin = -dp(10);
@@ -1805,6 +1808,17 @@ final class SettingsMenu {
         row.addView(body, Ui.matchWidth(0));
         if (waiting) row.setBackgroundColor(WAITING_TINT);
         row.setTag(help);  // describe() opens it while a gamepad is on the row
+        if (helpView != null) {
+            final TextView mark = helpView;
+            row.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                final android.graphics.Rect hit = new android.graphics.Rect();
+                mark.getDrawingRect(hit);
+                row.offsetDescendantRectToMyCoords(mark, hit);
+                final int half = dp(Look.TOUCH) / 2;
+                hit.set(hit.centerX() - half, hit.centerY() - half, hit.centerX() + half, hit.centerY() + half);
+                row.setTouchDelegate(new android.view.TouchDelegate(hit, mark));
+            });
+        }
         if (!enabled) row.setAlpha(0.4f);
         if (lastCard != null && rows.getChildCount() > 0 && rows.getChildAt(rows.getChildCount() - 1) == lastCard) {
             final View rule = Look.rule(activity, Look.RULE);
@@ -2014,7 +2028,7 @@ final class SettingsMenu {
                 control.addView(value, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
                         dp(Look.TOUCH)));
             }
-            control.addView(arrow, new LinearLayout.LayoutParams(dp(44), dp(Look.TOUCH)));
+            control.addView(arrow, new LinearLayout.LayoutParams(dp(Look.TOUCH), dp(Look.TOUCH)));
         }
         if (enabled) {
             control.setContentDescription(title + ", " + options[selected]);

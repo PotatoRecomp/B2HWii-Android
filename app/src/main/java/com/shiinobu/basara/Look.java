@@ -1012,7 +1012,7 @@ final class Look {
             button.setBackground(touchInset(context, PANEL, BORDER, 6));
             button.setContentDescription(side < 0 ? Tr.t("Less") : Tr.t("More"));
             if (enabled) focusable(button, v -> track.nudge(by));  // else the row is dimmed
-            final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(context, 44), dp(context, TOUCH));
+            final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(context, TOUCH), dp(context, TOUCH));
             if (side < 0) {
                 row.addView(button, params);
                 final LinearLayout.LayoutParams trackParams = new LinearLayout.LayoutParams(0, dp(context, TOUCH), 1f);

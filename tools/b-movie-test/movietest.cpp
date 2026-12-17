@@ -319,8 +319,12 @@ void BenchIdct() {
         return std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count() /
                (20.0 * calls.size());
     };
-    const double translated = run(false), nat = run(true);
-    std::printf("IDCT timing (AAN blocks, incl. a 128-byte copy): translated %.0f ns, native %.0f ns a call\n",
+    double translated = 1e30, nat = 1e30;
+    for (int round = 0; round < 7; ++round) {
+        translated = std::min(translated, run(false));
+        nat = std::min(nat, run(true));
+    }
+    std::printf("IDCT timing (AAN blocks, incl. a 128-byte copy, best of 7): translated %.0f ns, native %.0f ns a call\n",
                 translated, nat);
 }
 
@@ -615,10 +619,12 @@ void PutEscape(BitWriter& w, int run, int level) {
     }
 }
 
-// A block's codes: the first, more up to position 63, the end; then random bits.
+// A block's codes: the first, more up to position 63, the end; then random bits. g_codeCount >= 0: that many after
+// the first (the benchmark's short and long blocks).
+int g_codeCount = -1;
 void EncodeBlock(BitWriter& w) {
     int position = -1;
-    const int count = static_cast<int>(Below(Chance(30) ? 64 : 12));
+    const int count = g_codeCount >= 0 ? g_codeCount : static_cast<int>(Below(Chance(30) ? 64 : 12));
     for (int k = 0; k <= count; ++k) {
         const bool first = k == 0;
         const int room = 63 - position - 1;  // most run that still fits
@@ -783,7 +789,8 @@ void TestCoef(uint32_t trials) {
     }
 }
 
-void BenchCoef() {
+void BenchCoef(int codes, const char* label) {
+    g_codeCount = codes;
     const RawDispatchRecord& native = Redirect(0x804232D4u);
     SetUpCoefContext();
     BuildCoefTables(false);
@@ -798,7 +805,7 @@ void BenchCoef() {
     }
     const auto run = [&](bool useNative) {
         const auto t0 = std::chrono::steady_clock::now();
-        for (int rep = 0; rep < 200; ++rep) {
+        for (int rep = 0; rep < 40; ++rep) {
             for (const Saved& s : calls) {
                 std::memcpy(G(kCoefCtx + 0x980, 16), s.state, 16);
                 std::memcpy(G(kCoefState, 0x28), s.blockState, 0x28);
@@ -811,11 +818,174 @@ void BenchCoef() {
             }
         }
         return std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count() /
-               (200.0 * calls.size());
+               (40.0 * calls.size());
     };
-    const double translated = run(false), nat = run(true);
-    std::printf("coefficient timing (512 random B.14 blocks, incl. a 56-byte state copy): translated %.0f ns, native "
-                "%.0f ns a call\n", translated, nat);
+    const uint64_t declinedBefore = g_stats.coefDeclined;
+    double translated = 1e30, nat = 1e30;
+    for (int round = 0; round < 7; ++round) {  // interleaved, the fastest of each: this host's timing is noisy
+        translated = std::min(translated, run(false));
+        nat = std::min(nat, run(true));
+    }
+    if (g_stats.coefDeclined != declinedBefore) std::printf("coefficient timing: some blocks declined\n");
+    std::printf("coefficient timing (512 %s B.14 blocks, incl. a 56-byte state copy, best of 7): translated "
+                "%.0f ns, native %.0f ns a call\n", label, translated, nat);
+    g_codeCount = -1;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Intra blocks (8041C674): a DC (MPEG-1's luminance DC size codes, a differential, the predictor) and AC codes from
+// position 0, into a block the decoder does not clear; garbage streams and garbage DC tables too.
+
+constexpr uint32_t kDcSizeTable = 0x80B40400u, kDcMaskTable = 0x80B40500u, kDcPredictor = 0x80B40600u;
+
+void BuildDcTables(bool garbage) {
+    static const char* const kSizeCodes[9] = {"100", "00", "01", "101", "110", "1110", "11110", "111110", "1111110"};
+    for (uint32_t i = 0; i < 128; ++i) {
+        uint8_t e = garbage ? static_cast<uint8_t>(R32()) : 0;
+        if (!garbage) {
+            for (uint32_t size = 0; size < 9; ++size) {
+                const uint32_t len = static_cast<uint32_t>(std::strlen(kSizeCodes[size]));
+                if ((i >> (7 - len)) == CodeValue(kSizeCodes[size])) e = static_cast<uint8_t>(size << 4 | len);
+            }
+        }
+        *G(kDcSizeTable + i) = e;
+    }
+    for (uint32_t len = 0; len < 16; ++len) {
+        W16(kDcMaskTable + 2 * len, garbage ? static_cast<uint16_t>(R32()) : static_cast<uint16_t>((1u << (16 - len)) - 1u));
+    }
+}
+
+void EncodeIntraBlock(BitWriter& w) {
+    static const char* const kSizeCodes[9] = {"100", "00", "01", "101", "110", "1110", "11110", "111110", "1111110"};
+    const uint32_t size = Below(9);
+    w.PutCode(kSizeCodes[size]);
+    if (size != 0) {
+        const uint32_t magnitude = (1u << (size - 1)) + Below(1u << (size - 1));
+        w.Put(Chance(50) ? magnitude : ((1u << size) - 1u) - magnitude, size);  // positive, or negative
+    }
+    int position = 0;
+    const int count = static_cast<int>(Below(Chance(30) ? 64 : 10));
+    for (int k = 0; k < count; ++k) {
+        const int room = 63 - position - 1;
+        if (room < 0) break;
+        const uint32_t sign = R32() & 1u;
+        if (Chance(12)) {
+            const int run = static_cast<int>(Below(static_cast<uint32_t>(std::min(room, 63)) + 1));
+            const int level = Chance(70) ? static_cast<int>(Below(255)) - 127 : (Chance(50) ? static_cast<int>(Below(256)) : -static_cast<int>(Below(257)));
+            PutEscape(w, run, level);
+            position += run + 1;
+            continue;
+        }
+        const VlcCode* c;
+        do c = &kB14[Below(sizeof(kB14) / sizeof(kB14[0]))];
+        while (c->run > room);
+        w.PutCode(c->bits);
+        w.Put(sign, 1);
+        position += c->run + 1;
+    }
+    w.PutCode("10");
+}
+
+CoefCall MakeIntraCall(bool garbageStream) {
+    CoefCall call;
+    call.block = kCoefBlockArea + 0x1000u + 2u * Below(4096);
+    for (uint32_t i = 0; i < 128; ++i) *G(call.block + i) = static_cast<uint8_t>(Chance(70) ? 0 : R32());  // not cleared
+    BitWriter w;
+    if (garbageStream) {
+        for (int i = 0; i < 64; ++i) w.Put(R32(), 32);
+    } else {
+        EncodeIntraBlock(w);
+        for (int i = 0; i < 8; ++i) w.Put(R32(), 32);
+    }
+    const uint32_t start = Below(32);
+    std::vector<uint8_t> bytes(4 * ((start + w.bits + 31) / 32 + 4), 0);
+    for (uint32_t i = 0; i < w.bits; ++i) {
+        if ((w.bytes[i >> 3] >> (7 - (i & 7))) & 1u) bytes[(start + i) >> 3] |= static_cast<uint8_t>(0x80u >> ((start + i) & 7));
+    }
+    for (uint32_t i = 0; i < start; ++i) {
+        if (R32() & 1u) bytes[i >> 3] |= static_cast<uint8_t>(0x80u >> (i & 7));
+    }
+    std::memcpy(G(kCoefStream, bytes.size()), bytes.data(), bytes.size());
+    const uint32_t w0 = BigEndian::Read32(G(kCoefStream, 4)), w1 = BigEndian::Read32(G(kCoefStream + 4, 4));
+    BigEndian::Write32(G(kCoefCtx + 0x980, 4), K::PpcSlw(w0, start));
+    BigEndian::Write32(G(kCoefCtx + 0x984, 4), w1);
+    BigEndian::Write32(G(kCoefCtx + 0x988, 4), start);
+    BigEndian::Write32(G(kCoefCtx + 0x98C, 4), kCoefStream + 8);
+    BigEndian::Write32(G(kCoefState + 0x1C, 4), call.block);
+    BigEndian::Write32(G(kCoefState + 0x24, 4), Chance(95) ? 1 + Below(31) : R32());
+    for (uint32_t i = 0; i < 0x18; i += 4) BigEndian::Write32(G(kCoefState + i, 4), R32());
+    BigEndian::Write32(G(kDcPredictor, 4), Chance(80) ? Below(2048) : R32());
+    for (uint32_t i = 0; i < 64; ++i) *G(kCoefQuant + i) = static_cast<uint8_t>(Chance(90) ? 1 + Below(255) : R32());
+    for (uint32_t i = 0; i < 64; ++i) W16(kCoefPrescale + 2 * i, static_cast<uint16_t>(Chance(80) ? 1024 + Below(30000) : R32()));
+    return call;
+}
+
+bool RunIntraPair(const RawDispatchRecord& native, const CoefCall& call, uint32_t trial, const char* what) {
+    struct Window {
+        uint32_t lo, n;
+    };
+    const Window windows[] = {{call.block - 256u, 128u + 512u}, {kCoefState, 0x40u}, {kCoefCtx + 0x980u, 0x40u},
+                              {kDcPredictor - 16u, 32u}};
+    std::vector<uint8_t> before[4], a[4];
+    for (int i = 0; i < 4; ++i) before[i].assign(G(windows[i].lo, windows[i].n), G(windows[i].lo, windows[i].n) + windows[i].n);
+    CpuContext ca = FreshContext();
+    ca.gpr[3] = kCoefCtx;
+    ca.gpr[4] = kCoefState;
+    CpuContext cb = ca;
+    func_8041C674(&ca);
+    for (int i = 0; i < 4; ++i) {
+        a[i].assign(G(windows[i].lo, windows[i].n), G(windows[i].lo, windows[i].n) + windows[i].n);
+        std::memcpy(G(windows[i].lo, windows[i].n), before[i].data(), windows[i].n);
+    }
+    native.entry(&cb);
+    bool same = ca.gpr[3] == cb.gpr[3];
+    for (int i = 0; i < 4; ++i) {
+        if (std::memcmp(a[i].data(), G(windows[i].lo, windows[i].n), windows[i].n) != 0) {
+            Fail(what, trial, a[i].data(), G(windows[i].lo, windows[i].n), windows[i].n, windows[i].lo);
+            same = false;
+        }
+    }
+    if (ca.gpr[3] != cb.gpr[3] && g_failures++ < 8) {
+        std::printf("MISMATCH %s, trial %u: r3 translated %08X native %08X\n", what, trial, ca.gpr[3], cb.gpr[3]);
+    }
+    return same;
+}
+
+void TestCoefIntra(uint32_t trials) {
+    const RawDispatchRecord& native = Redirect(0x8041C674u);
+    SetUpCoefContext();
+    BuildCoefTables(false);
+    BuildDcTables(false);
+    BigEndian::Write32(G(kCoefCtx + 0x9B0, 4), kDcMaskTable);
+    BigEndian::Write32(G(kCoefState + 0x28, 4), kDcPredictor);
+    BigEndian::Write32(G(kCoefState + 0x2C, 4), kDcSizeTable);
+    const Stats start = g_stats;
+    for (uint32_t t = 0; t < trials; ++t) RunIntraPair(native, MakeIntraCall(false), t, "intra (B.14 stream)");
+    const uint64_t validNative = g_stats.coefIntra - start.coefIntra;
+    const uint64_t validDeclined = g_stats.coefIntraDeclined - start.coefIntraDeclined;
+    for (uint32_t t = 0; t < trials / 4; ++t) RunIntraPair(native, MakeIntraCall(true), t, "intra (garbage stream)");
+    BuildDcTables(true);
+    BuildCoefTables(true);
+    for (uint32_t t = 0; t < trials / 8; ++t) RunIntraPair(native, MakeIntraCall(Chance(50)), t, "intra (garbage tables)");
+    BuildDcTables(false);
+    BuildCoefTables(false);
+    std::printf("intra: %u B.14 blocks (%llu native, %llu declined), %u garbage streams, %u with garbage tables; %llu "
+                "native in all\n",
+                trials, static_cast<unsigned long long>(validNative), static_cast<unsigned long long>(validDeclined),
+                trials / 4, trials / 8, static_cast<unsigned long long>(g_stats.coefIntra - start.coefIntra));
+    if (validDeclined != 0) {
+        std::printf("intra: the native decoder declined B.14 blocks\n");
+        ++g_failures;
+    }
+    g_compare = true;
+    const uint64_t mismatchesBefore = g_stats.coefMismatch;
+    for (uint32_t t = 0; t < 5000; ++t) RunIntraPair(native, MakeIntraCall(Chance(20)), t, "intra (compare mode)");
+    g_compare = false;
+    if (g_stats.coefMismatch != mismatchesBefore) {
+        std::printf("intra: compare mode counted %llu mismatches\n",
+                    static_cast<unsigned long long>(g_stats.coefMismatch - mismatchesBefore));
+        ++g_failures;
+    }
 }
 
 }  // namespace
@@ -837,7 +1007,13 @@ int main(int argc, char** argv) {
     TestYuv(trials);
     TestRgba8Tiles(trials);
     TestCoef(trials);
-    if (bench) BenchCoef();
+    TestCoefIntra(trials);
+    if (bench) {
+        BenchCoef(-1, "random");
+        BenchCoef(0, "one-coefficient");
+        BenchCoef(5, "six-coefficient");
+        BenchCoef(30, "31-coefficient");
+    }
     if (g_failures != 0) {
         std::printf("native: %d mismatches\n", g_failures);
         return 1;

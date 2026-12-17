@@ -413,7 +413,11 @@ inline void YuvTileRow(const YuvTables& t, const uint8_t* const yRows[4], const 
 // does): a position past 63 (the guest reads past its scan table), a natural position outside 0..63, a table or
 // stream word outside plain RAM or in a range the decoder writes (the block and the block state's first 0x18
 // bytes: the guest would read its own stores), a bit count r7 above 31 at the start, a code length above 32 (a
-// garbage table's). It decodes into a CoefResult and stores nothing itself.
+// garbage table's). It stores the coefficients into the block as it goes, as the guest does, and leaves the rest
+// (the block state's words, the bit reader, an intra block's predictor) to the caller once it has finished: so a
+// declined call has changed the block only, by stores the translated function then makes again with the same
+// values (it reads nothing the decoder writes, and decodes the same codes up to there), after clearing it first
+// for a non-intra block.
 
 inline uint32_t PpcSlw(uint32_t v, uint32_t n) { return (n & 32u) != 0 ? 0u : v << (n & 31u); }
 inline uint32_t PpcSrw(uint32_t v, uint32_t n) { return (n & 32u) != 0 ? 0u : v >> (n & 31u); }
@@ -449,44 +453,56 @@ inline constexpr CoefShortCodes MakeCoefShortCodes() {
 }
 inline constexpr CoefShortCodes kCoefShortCodes = MakeCoefShortCodes();
 
-// Guest memory as the decoder may read it: plain RAM outside the two ranges it writes.
+// Guest memory as the decoder may read it: plain RAM outside the ranges it writes (the block, the block state's
+// first 0x18 bytes, and for an intra block the DC predictor).
 struct CoefGuest {
     uint8_t* flat = nullptr;
-    uint64_t writtenLo[2] = {}, writtenHi[2] = {};
-    bool Readable(uint32_t addr, uint32_t length) const {
-        if (!InPlainRam(addr, length)) return false;
-        const uint64_t a = addr, e = a + length;
-        for (int i = 0; i < 2; ++i) {
-            if (a < writtenHi[i] && writtenLo[i] < e) return false;
-        }
-        return true;
+    uint64_t writtenLo[3] = {}, writtenHi[3] = {};
+    int written = 0;
+    void AddWritten(uint32_t addr, uint32_t length) {
+        writtenLo[written] = addr;
+        writtenHi[written] = uint64_t{addr} + length;
+        ++written;
     }
+    bool Overlaps(uint32_t addr, uint32_t length) const {
+        const uint64_t a = addr, e = a + length;
+        for (int i = 0; i < written; ++i) {
+            if (a < writtenHi[i] && writtenLo[i] < e) return true;
+        }
+        return false;
+    }
+    bool Readable(uint32_t addr, uint32_t length) const { return InPlainRam(addr, length) && !Overlaps(addr, length); }
 };
 
 // The decoder's inputs, read by the hook from the context and the block state.
 struct CoefInput {
+    uint8_t* block = nullptr;                  // [block state + 0x1C], 128 bytes
     uint32_t r0 = 0, r6 = 0, r7 = 0, r8 = 0;  // context + 0x980..0x98C
     uint32_t table[7] = {};                    // context + 0x990..0x9A8
     const uint8_t* scan = nullptr;             // [context + 0x9AC], 64 bytes
     const uint8_t* prescale = nullptr;         // [context + 0x9B4], 64 big-endian s16
     const uint8_t* quant = nullptr;            // [block state + 0x20], 64 bytes
     uint32_t qscale = 0;                       // block state + 0x24
+    // Intra blocks only.
+    uint32_t dcSizeTable = 0;   // [block state + 0x2C]: 128 bytes, size << 4 | code length, by the next 7 bits
+    uint32_t dcMaskTable = 0;   // [context + 0x9B0]: s16 masks by code length
+    uint32_t predictor = 0;     // [[block state + 0x28]]: the DC predictor's value
 };
 
-// What the guest leaves: the block (cleared, then `count` stores of value[i] at natural position index[i], in
-// order), the block state's six words, the bit reader; r3 = field[5].
+// What the guest leaves besides the block: the block state's words (+0x0..0xC only when `fieldsWritten`), an intra
+// block's new DC predictor, the bit reader; r3 = field[5].
 struct CoefResult {
-    uint32_t count;
-    uint8_t index[64];
-    uint16_t value[64];
+    bool fieldsWritten;
     uint32_t field[6];  // block state + 0x0 run, 0x4 level, 0x8 sign, 0xC length, 0x10 first, 0x14 last/shape
+    uint32_t predictor;
     uint32_t r0, r6, r7, r8;
-
-    void Block(uint8_t* block) const {  // the 128 bytes as the guest leaves them, big-endian
-        std::memset(block, 0, 128);
-        for (uint32_t i = 0; i < count; ++i) StoreU16(block + 2 * index[i], value[i]);
-    }
 };
+
+#if defined(__GNUC__) || defined(__clang__)
+#define MOVIE_ALWAYS_INLINE __attribute__((always_inline))
+#else
+#define MOVIE_ALWAYS_INLINE
+#endif
 
 inline uint32_t LoadU32Fast(const uint8_t* p) {
     uint32_t v;
@@ -499,10 +515,18 @@ inline int32_t LoadS16Fast(const uint8_t* p) {
     return static_cast<int16_t>(__builtin_bswap16(v));
 }
 
-// The decoder proper. Everything it keeps is in locals (byte stores through pointers would otherwise make the
+// The decoder proper: 804232D4 (Intra false) or 8041C674 (Intra true; the same loop with its own copy of the
+// jump-table cases, a coefficient being (2*level) * qscale * W instead of (2*level + 1) * ..., the block not
+// cleared, and before it the DC: a size through the byte table at block state + 0x2C (by the next 7 bits: size
+// << 4 | code length), that many bits of differential (masked with context + 0x9B0's entry for the code length;
+// below half of its range it is negative: + 1 - 2^size), times 8 added to the predictor at [block state + 0x28],
+// block[0] = the predictor times 8; +0x10 and +0x14 start at 0, and +0x0..0xC are written only by a table code
+// or an escape). Everything it keeps is in locals (byte stores through pointers would otherwise make the
 // compiler reload members after each one). False: declined, `out` meaningless.
-inline bool DecodeNonIntraBlock(const CoefGuest& g, const CoefInput& in, CoefResult& out) {
+template <bool Intra>
+inline bool DecodeBlock(const CoefGuest& g, const CoefInput& in, CoefResult& out) {
     uint32_t r0 = in.r0, r6 = in.r6, r7 = in.r7, r8 = in.r8;
+    const uint32_t r8Start = r8;
     if (r7 > 31u) return false;
     uint8_t* const flat = g.flat;
     const uint8_t* const scan = in.scan;
@@ -510,21 +534,22 @@ inline bool DecodeNonIntraBlock(const CoefGuest& g, const CoefInput& in, CoefRes
     const uint8_t* const prescale = in.prescale;
     const uint32_t qscale = in.qscale;
     // The stream words a block can need without a check each: a block is at most 64 codes of at most 28 bits and
-    // the end, under 58 words.
+    // the end (and an intra block's DC, at most 31 bits), under 59 words.
     const uint32_t streamSafeEnd = g.Readable(r8, 64u * 4u) ? r8 + 64u * 4u : r8;
     uint32_t f0 = 0, f1 = 0, f2 = 0, f3 = 0, last = 0;
-    uint32_t count = 0;
+    bool fieldsWritten = false;
+    uint8_t* const block = in.block;
 
-    const auto peek = [&]() { return r7 == 0 ? r0 : (r0 | PpcSrw(r6, 32u - r7)); };
+    const auto peek = [&]() MOVIE_ALWAYS_INLINE { return r7 == 0 ? r0 : (r0 | PpcSrw(r6, 32u - r7)); };
     // With r7 at most 31 before each code (n at most 32), taking a byte's codes one by one moves the reader as the
     // guest's cases do taking them at once; a longer length (only a garbage table has one) is declined.
-    const auto consume = [&](uint32_t n) {
+    const auto consume = [&](uint32_t n) MOVIE_ALWAYS_INLINE {
         if (n > 32u) return false;
         r7 += n;
         if (static_cast<int32_t>(r7) >= 32) {
             r7 -= 32u;
             r0 = PpcSlw(r6, r7);
-            if (r8 - in.r8 >= streamSafeEnd - in.r8 && !g.Readable(r8, 4)) return false;
+            if (r8 - r8Start >= streamSafeEnd - r8Start && !g.Readable(r8, 4)) return false;
             r6 = LoadU32Fast(flat + r8);
             r8 += 4u;
         } else {
@@ -533,7 +558,7 @@ inline bool DecodeNonIntraBlock(const CoefGuest& g, const CoefInput& in, CoefRes
         return true;
     };
     // run | level << 8 (halfword, lhax) from table t at byte offset (v & ~1); the sign is v's low bit.
-    const auto halfTable = [&](int t, uint32_t v, uint32_t length) {
+    const auto halfTable = [&](int t, uint32_t v, uint32_t length) MOVIE_ALWAYS_INLINE {
         const uint32_t addr = in.table[t] + (v & ~1u);
         if (!g.Readable(addr, 2)) return false;
         const uint32_t h = static_cast<uint32_t>(LoadS16Fast(flat + addr));
@@ -541,11 +566,12 @@ inline bool DecodeNonIntraBlock(const CoefGuest& g, const CoefInput& in, CoefRes
         f1 = static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(h >> 8)));
         f2 = v & 1u;
         f3 = length;
+        fieldsWritten = true;
         return true;
     };
     // 0000 01, a 6-bit run, an 8-bit level; 0x00 or 0x80 there takes 8 bits more. s: the next bits shifted past
     // their first (a 0).
-    const auto escape = [&](uint32_t s) {
+    const auto escape = [&](uint32_t s) MOVIE_ALWAYS_INLINE {
         const uint32_t levelByte = (s >> 13) & 0xFFu;
         int32_t level = static_cast<int8_t>(levelByte);
         f0 = (s >> 21) & 0x3Fu;
@@ -556,14 +582,16 @@ inline bool DecodeNonIntraBlock(const CoefGuest& g, const CoefInput& in, CoefRes
         }
         f2 = level < 0 ? 1u : 0u;
         f1 = level < 0 ? 0u - static_cast<uint32_t>(level) : static_cast<uint32_t>(level);
+        fieldsWritten = true;
         return true;
     };
     // The word table at the seven bits after the leading 0. s as for escape.
-    const auto wordTable = [&](uint32_t s) {
+    const auto wordTable = [&](uint32_t s) MOVIE_ALWAYS_INLINE {
         const uint32_t addr = in.table[0] + ((s >> 23) & 0x1FCu);
         if (!g.Readable(addr, 4)) return false;
         const uint32_t entry = LoadU32Fast(flat + addr);
         f0 = entry & 0xFFu;
+        fieldsWritten = true;
         if (f0 == 0x40u) return escape(s);
         f3 = entry >> 16;
         f1 = static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(entry >> 8)));
@@ -571,7 +599,7 @@ inline bool DecodeNonIntraBlock(const CoefGuest& g, const CoefInput& in, CoefRes
         return true;
     };
     // Nine zeros or more: 15, 16 or 17 bits. s as for escape.
-    const auto longZero = [&](uint32_t s) {
+    const auto longZero = [&](uint32_t s) MOVIE_ALWAYS_INLINE {
         const uint32_t s8 = s << 8;
         if (static_cast<int32_t>(s8) < 0) return halfTable(4, Rotl32(s8, 6) & 0x1Fu, 15);
         const uint32_t s9 = s8 << 1;
@@ -579,44 +607,82 @@ inline bool DecodeNonIntraBlock(const CoefGuest& g, const CoefInput& in, CoefRes
         return halfTable(6, Rotl32(s9, 7) & 0x1Fu, 17);
     };
     // One coefficient at scan position `position`.
-    const auto store = [&](uint32_t position, uint32_t level, uint32_t sign) {
+    const auto store = [&](uint32_t position, uint32_t level, uint32_t sign) MOVIE_ALWAYS_INLINE {
         if (position > 63u) return false;
         const int32_t n = static_cast<int8_t>(scan[position]);
         if (static_cast<uint32_t>(n) > 63u) return false;
-        uint32_t v = (2u * level + 1u) * qscale * quant[n];
+        uint32_t v = (Intra ? 2u * level : 2u * level + 1u) * qscale * quant[n];
         v = static_cast<uint32_t>(static_cast<int32_t>(v) >> 4);
         v = (v - 1u) | 1u;
         if (sign != 0) v = 0u - v;
         v = v * static_cast<uint32_t>(LoadS16Fast(prescale + 2 * n)) + 0x400u;
-        out.index[count] = static_cast<uint8_t>(n);
-        out.value[count] = static_cast<uint16_t>(static_cast<int32_t>(v) >> 11);
-        ++count;
+        const uint16_t be = __builtin_bswap16(static_cast<uint16_t>(static_cast<int32_t>(v) >> 11));
+        std::memcpy(block + 2 * n, &be, 2);
         last = static_cast<uint32_t>(n);
         return true;
     };
 
-    // The first code.
-    const uint32_t first = peek();
-    if (static_cast<int32_t>(first) < 0) {
-        f0 = 0;
-        f1 = 1;
-        f2 = (first >> 30) & 1u;
-        f3 = 2;
+    uint32_t position = 0, firstIndex = 0;
+    if constexpr (Intra) {
+        // The DC (8041C674..8041C76C).
+        uint32_t next16 = r0 >> 16;
+        if (static_cast<int32_t>(r7) > 16) next16 |= PpcSrw(r6, 48u - r7);
+        const uint32_t sizeAddr = in.dcSizeTable + (next16 >> 9);
+        if (!g.Readable(sizeAddr, 1)) return false;
+        const uint32_t e = flat[sizeAddr];
+        const uint32_t size = e >> 4;
+        uint32_t taken = e & 0xFu;
+        uint32_t diff = 0;
+        if (size != 0) {
+            const uint32_t maskAddr = in.dcMaskTable + 2u * taken;
+            if (!g.Readable(maskAddr, 2)) return false;
+            const uint32_t mask = static_cast<uint32_t>(LoadS16Fast(flat + maskAddr));
+            taken += size;
+            const uint32_t half = PpcSlw(1u, size - 1u);
+            uint32_t bits = PpcSrw(next16 & mask, 16u - taken);
+            if ((bits & half) == 0) bits += 1u - (half << 1);
+            diff = bits << 3;
+        }
+        // The code and the differential at once, as the guest takes them: at most 15 + 15 bits.
+        r7 += taken;
+        if (static_cast<int32_t>(r7) >= 32) {
+            r7 -= 32u;
+            r0 = PpcSlw(r6, r7);
+            if (!g.Readable(r8, 4)) return false;
+            r6 = LoadU32Fast(flat + r8);
+            r8 += 4u;
+        } else {
+            r0 = PpcSlw(r0, taken);
+        }
+        const uint32_t predictor = in.predictor + diff;
+        out.predictor = predictor;
+        StoreU16(block, predictor << 3);
     } else {
-        const uint32_t s = first << 1;
-        const uint32_t b9 = s >> 24;  // the eight bits after the 0
-        bool ok;
-        if (b9 >= 8) ok = wordTable(s);
-        else if (b9 >= 4) ok = halfTable(1, s >> 22, 11);
-        else if (b9 >= 2) ok = halfTable(2, s >> 20, 13);
-        else if (b9 == 1) ok = halfTable(3, s >> 19, 14);
-        else ok = longZero(s);
-        if (!ok) return false;
+        std::memset(block, 0, 128);
+        // The first code.
+        const uint32_t first = peek();
+        if (static_cast<int32_t>(first) < 0) {
+            f0 = 0;
+            f1 = 1;
+            f2 = (first >> 30) & 1u;
+            f3 = 2;
+        } else {
+            const uint32_t s = first << 1;
+            const uint32_t b9 = s >> 24;  // the eight bits after the 0
+            bool ok;
+            if (b9 >= 8) ok = wordTable(s);
+            else if (b9 >= 4) ok = halfTable(1, s >> 22, 11);
+            else if (b9 >= 2) ok = halfTable(2, s >> 20, 13);
+            else if (b9 == 1) ok = halfTable(3, s >> 19, 14);
+            else ok = longZero(s);
+            if (!ok) return false;
+        }
+        fieldsWritten = true;
+        if (!consume(f3)) return false;
+        position = f0;
+        if (!store(position, f1, f2)) return false;
+        firstIndex = last;
     }
-    if (!consume(f3)) return false;
-    uint32_t position = f0;
-    if (!store(position, f1, f2)) return false;
-    const uint32_t firstIndex = last;
     // The rest, up to the end of the block.
     for (;;) {
         const uint32_t next = peek();
@@ -644,7 +710,7 @@ inline bool DecodeNonIntraBlock(const CoefGuest& g, const CoefInput& in, CoefRes
         position += f0 + 1u;
         if (!store(position, f1, f2)) return false;
     }
-    out.count = count;
+    out.fieldsWritten = fieldsWritten;
     out.field[0] = f0;
     out.field[1] = f1;
     out.field[2] = f2;

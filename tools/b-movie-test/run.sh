@@ -17,9 +17,9 @@ dol=${DOL:-/mnt/f/basara_work/B2HWii-opt/assets/basara-heroes/sys/main.dol}
 out=${TMPDIR:-/tmp}/b-movie-test
 mkdir -p "$out"
 # The IDCT dispatch, the AAN transform and its column passes (every function in the table at 804A75B0); the
-# non-intra coefficient decoder.
+# coefficient decoders (non-intra, intra).
 funcs="804275DC 80427B0C 8042827C 80428280 80428394 8042840C 8042853C 80428590 804286B4 80428730 80428864
-       804288AC 804289E4 80428A48 80428B7C 80428C28 804232D4"
+       804288AC 804289E4 80428A48 80428B7C 80428C28 804232D4 8041C674"
 python3 -I "$here/extract.py" "$shards" "$out/translated.inc" $funcs
 # The shards' optimization and floating-point policy (MKW_TRANSLATED_PPC_FP_OPTIONS, -O2).
 fp="-std=c++20 -O2 -g0 -fno-fast-math -ffp-contract=off -w"

@@ -35,9 +35,10 @@ final class ReleaseNotes {
     }
 
     private static final Entry[] ALL = {
-        new Entry("2.0.1", "A turning launcher and a PowerVR crash fix", "2026-12-17",
+        new Entry("2.0.1", "Android 10 fix, a turning launcher and a PowerVR crash fix", "2026-12-17",
                 new String[] {},
                 new String[] {
+                    "Android 10: the app no longer closes when it looks for the game file (at the first start and after allowing file access).",
                     "The start screen and the launcher's pages turn with the phone: portrait or landscape, following Auto-rotate. When the game only passes through (Restart, an update check, a save import) the screen stays landscape.",
                     "PowerVR Rogue phones (Helio P22, P35, G35 and others): the touch controls and the game's menus are drawn without the GPU, after the phone's GPU driver crashed while drawing them in a long session.",
                 },

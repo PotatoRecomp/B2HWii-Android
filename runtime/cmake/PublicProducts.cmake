@@ -356,7 +356,11 @@ if(MKW_PLATFORM_ANDROID)
     add_library(basara_disc SHARED
         "${MKW_RUNTIME_SOURCE_DIR}/disc/disc_verify.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/disc/disc_import_jni.cpp")
-    target_compile_options(basara_disc PRIVATE -fexceptions)
+    # Built for the app's minSdk (API 29), whatever ANDROID_PLATFORM the game is built for: at API 30 libc++'s
+    # condition_variable waits call pthread_cond_clockwait, which Android 10 lacks, and the launcher closed
+    # when it first looked for the game file (2.0, OPPO CPH2179 on Android 10). The last --target wins.
+    target_compile_options(basara_disc PRIVATE -fexceptions --target=aarch64-linux-android29)
+    target_link_options(basara_disc PRIVATE --target=aarch64-linux-android29)
     target_link_libraries(basara_disc PRIVATE libzstd_static)
     add_dependencies(WiiCompiled basara_disc)
 else()

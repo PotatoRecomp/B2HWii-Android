@@ -1,12 +1,14 @@
 # Changelog
 
-## 2.0.1 (unreleased)
+## 2.0.1 (2026-12-17, hotfix)
 
 ### Fixed
+- Android 10: the app no longer closes when it looks for the game file (at the first start and after allowing file access).
 - The start screen and the launcher's pages turn with the phone: portrait or landscape, following Auto-rotate. When the game only passes through (Restart, an update check, a save import) the screen stays landscape.
 - PowerVR Rogue phones (Helio P22, P35, G35 and others): the touch controls and the game's menus are drawn without the GPU, after the phone's GPU driver crashed while drawing them in a long session.
 
 ### Diperbaiki
+- Android 10: aplikasi tidak lagi tertutup saat mencari file game (di start pertama dan setelah mengizinkan akses file).
 - Layar awal dan halaman launcher mengikuti rotasi HP: portrait atau landscape, sesuai Rotasi Otomatis. Saat game hanya lewat sebentar (Restart, cek update, impor save) layar tetap landscape.
 - HP PowerVR Rogue (Helio P22, P35, G35 dan lainnya): tombol sentuh dan menu game digambar tanpa GPU, setelah driver GPU HP crash saat menggambarnya di sesi yang lama.
 

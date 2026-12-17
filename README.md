@@ -12,7 +12,7 @@ Port by xu@shiinobu, continuing the work of WitherBlitz with the help of WiiComp
 > This is an unofficial fan project, not affiliated with or endorsed by Capcom. Sengoku Basara, its characters and its logo belong to Capcom.
 
 > [!IMPORTANT]
-> **Version 2.0 is coming soon and needs a one-time reinstall**, because it is signed with a new key. Back up your save before you uninstall 1.x: see [Moving from 1.x to 2.0](#moving-from-1x-to-20).
+> **Version 2.0 is out.** Coming from 1.x, it needs a one-time reinstall because it is signed with a new key. Back up your save before you uninstall 1.x: see [Moving from 1.x to 2.0](#moving-from-1x-to-20).
 
 **Download:** [latest release](../../releases/latest) · **Changes:** [CHANGELOG.md](CHANGELOG.md) · **Help:** [Telegram](https://t.me/indonesiarecompcomunity) · [Discord](https://discord.gg/qcXXP7A2) · [Issues](../../issues)
 
@@ -104,7 +104,7 @@ Settings › System › **Help and Log** › **Share Log** makes one zip with th
 Port tidak resmi *Sengoku Basara 2 Heroes* (Wii, NTSC-J, `RBSJ08`) untuk Android (arm64) dan Windows. Kode PowerPC game dikompilasi ulang ke C++ di PC lalu dibangun menjadi aplikasi native, jadi tidak ada emulasi di HP. Repositori ini **tidak berisi file game**: kamu butuh dump dari disk milikmu sendiri.
 
 > [!IMPORTANT]
-> **Versi 2.0 segera rilis dan perlu pasang ulang sekali**, karena ditandatangani dengan kunci baru. Backup save sebelum uninstall 1.x: lihat [Pindah dari 1.x ke 2.0](#pindah-dari-1x-ke-20).
+> **Versi 2.0 sudah rilis.** Dari 1.x perlu pasang ulang sekali, karena 2.0 ditandatangani dengan kunci baru. Backup save sebelum uninstall 1.x: lihat [Pindah dari 1.x ke 2.0](#pindah-dari-1x-ke-20).
 
 **Unduh:** [rilis terbaru](../../releases/latest) · **Perubahan:** [CHANGELOG.md](CHANGELOG.md) · **Bantuan:** [Telegram](https://t.me/indonesiarecompcomunity) · [Discord](https://discord.gg/qcXXP7A2) · [Issues](../../issues)
 

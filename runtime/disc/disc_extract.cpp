@@ -478,6 +478,25 @@ public:
         return !hashes_ ? "ISO (no hashes: NKit)" : encrypted_ ? "ISO" : "ISO (not encrypted)";
     }
 
+    // For Verify Game File (disc_verify.cpp, libbasara_disc only), which checks the blocks' hashes; the game's
+    // reads never use these. Whether the partition's blocks keep their hash areas.
+    bool Hashed() const { return hashes_; }
+    // The disc the partition's blocks are read from (a WBFS: the disc its table makes), and where they start.
+    const ReadAt& Disc() const { return read_; }
+    u64 DataStart() const { return dataStart_; }
+    // A stored block's hash area (0x400 bytes, chained from a zero IV) and data (0x7C00, chained from an IV in
+    // the still-encrypted hash area), decrypted.
+    void DecryptBlock(const u8* block, u8* hashes, u8* data) const {
+        if (!encrypted_) {
+            std::memcpy(hashes, block, kBlockHeader);
+            std::memcpy(data, block + kBlockHeader, kBlockData);
+            return;
+        }
+        static constexpr u8 kZeroIv[16] = {};
+        aes_->DecryptCbc(kZeroIv, block, hashes, kBlockHeader);
+        aes_->DecryptCbc(block + 0x3D0, block + kBlockHeader, data, kBlockData);
+    }
+
 private:
     // Blocks are decrypted a run at a time: each has its own IV, so a run needn't be a whole group,
     // and a small one keeps a read in place from decrypting far more than it asked for.
@@ -575,6 +594,15 @@ public:
     }
     void ReadDirect(u64 offset, u8* out, size_t size) const override { iso_.ReadDirect(offset, out, size); }
     std::string Kind() const override { return "WBFS"; }
+
+    // For Verify Game File (disc_verify.cpp): the disc inside, and where a disc offset lies in the WBFS file
+    // (~0 for a piece the backup left out).
+    const IsoImage& Iso() const { return iso_; }
+    u64 FilePosition(u64 offset) const {
+        const u64 index = offset >> sectorShift_;
+        const u64 sector = index < table_.size() ? table_[static_cast<size_t>(index)] : 0;
+        return sector == 0 ? ~u64{0} : (sector << sectorShift_) + (offset & ((u64{1} << sectorShift_) - 1));
+    }
 
 private:
     // `size` bytes of the disc at `offset`: each WBFS sector from where the table puts it, zeros for one left out.
@@ -834,6 +862,27 @@ public:
     }
 
     void ReadDirect(u64, u8*, size_t) const override { Fail(kDamaged); }  // Locate never says so
+
+    // For Verify Game File (disc_verify.cpp), which makes the partition's hashes again as a disc reader does:
+    // after Decode(piece, stored, ..., scratch), the piece's hash exception lists (piece.lists of them, each a
+    // be16 count and that many be16 offsets with a 20-byte hash) and their bytes in `size`. Decode checked that
+    // they fit in what it inflated. Null with size 0 when the piece has none (stored as zeros).
+    const u8* ExceptionLists(const PieceInfo& piece, const u8* stored, const Scratch& scratch, size_t& size) const {
+        size = 0;
+        if (piece.fileSize == 0 || stored == nullptr) return nullptr;
+        const u8* e = groups_.data() + piece.key * kGroupEntrySize;
+        const bool compressed = (Be32(e + 4) & 0x80000000) != 0 && compression_ == kCompressionZstd;
+        const u8* plain = compressed ? scratch.inflated.data() : stored;
+        const size_t capacity = compressed ? scratch.inflated.size() : static_cast<size_t>(piece.fileSize);
+        size_t pos = 0;
+        for (u32 i = 0; i < piece.lists; ++i) {
+            if (pos + 2 > capacity) Fail(kDamaged);
+            pos += 2 + size_t{Be16(plain + pos)} * 22;
+        }
+        if (pos > capacity) Fail(kDamaged);
+        size = pos;
+        return plain;
+    }
 
     std::string Kind() const override {
         char text[64];

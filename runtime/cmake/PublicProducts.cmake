@@ -351,9 +351,10 @@ endfunction()
 
 if(MKW_PLATFORM_ANDROID)
     add_library(WiiCompiled SHARED "${MKW_BASE_PRODUCT_SOURCE}" ${MKW_BASE_REGISTRATION_SOURCES})
-    # The launcher's disc import: loaded in the launcher's process, without the game.
+    # The launcher's disc import: loaded in the launcher's process, without the game. disc_verify.cpp (Verify
+    # Game File) includes disc_extract.cpp and stands in for it here, so the game's libmain doesn't carry the check.
     add_library(basara_disc SHARED
-        "${MKW_RUNTIME_SOURCE_DIR}/disc/disc_extract.cpp"
+        "${MKW_RUNTIME_SOURCE_DIR}/disc/disc_verify.cpp"
         "${MKW_RUNTIME_SOURCE_DIR}/disc/disc_import_jni.cpp")
     target_compile_options(basara_disc PRIVATE -fexceptions)
     target_link_libraries(basara_disc PRIVATE libzstd_static)

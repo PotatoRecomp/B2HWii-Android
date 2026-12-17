@@ -13,6 +13,8 @@
 #include <string>
 #include <thread>
 
+extern "C" void WPAD_HLE_StopMotors();  // hle/input/wpad.cpp
+
 namespace HostSuspend {
 namespace {
 
@@ -183,6 +185,9 @@ uint64_t OnRetrace() {
 
     // Paused: block the game thread (and with it every guest thread) until resumed.
     RT_LOGF(RT_TAG_RUNTIME, "suspend: game paused\n");
+    // A rumble the game left on would buzz on through the pause (Android runs each request for 5 s): stopped
+    // here, the game's next command after the resume turns it on again if it still wants it.
+    WPAD_HLE_StopMotors();
     const auto stopped = Clock::now();
     g_paused.store(true, std::memory_order_release);
     {

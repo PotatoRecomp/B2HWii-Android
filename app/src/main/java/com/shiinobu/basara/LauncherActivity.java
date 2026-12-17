@@ -39,7 +39,7 @@ import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * The app's entry, in portrait: the start screen (Beranda) with the game file's state, Start, and the
+ * The app's entry, in landscape like the game: the start screen (Beranda) with the game file's state, Start, and the
  * way into every setting, the save tools, texture mods, the GPU drivers and the logs. A new install
  * first goes through four pages (FirstRunPages): file access, the game file, the settings picked for the
  * phone, and Ready. What must come first still comes first: a Beta that has ended, a required update,
@@ -149,13 +149,12 @@ public final class LauncherActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // Portrait for the start screen (the manifest's); landscape when the game only passes through here
-        // (Restart, update check, save import), so the screen does not turn.
+        // Landscape like the game (the manifest's sensorLandscape), so the screen never turns on the way in
+        // or out; the game only passing through here (Restart, update check, save import) gets a plain page.
         final Intent start = getIntent();
         final boolean passing = start != null && (start.getBooleanExtra(EXTRA_RESTART_GAME, false)
                 || ACTION_UPDATE.equals(start.getStringExtra(EXTRA_ACTION))
                 || ACTION_IMPORT_SAVE.equals(start.getStringExtra(EXTRA_ACTION)));
-        if (passing) setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         CrashReport.installLauncherHandler(this);
         settings = new AppSettings(this);
         Tr.init(this);
@@ -229,13 +228,11 @@ public final class LauncherActivity extends Activity {
         if (ACTION_DISC.equals(action)) {
             warned = false;
             endGame();
-            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
             showHome();
             pickDisc();
         } else if (ACTION_PATCHES.equals(action)) {
             warned = false;
             endGame();  // the patch files can't change under a game reading them
-            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
             showHome();
             openPatches();
         } else if (ACTION_IMPORT_SAVE.equals(action)) {
@@ -260,7 +257,6 @@ public final class LauncherActivity extends Activity {
         } else if (ACTION_VERIFY.equals(action)) {
             warned = false;
             endGame();  // it reads the file the game plays from
-            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
             showHome();
             GameCheck.start(this, null);
         }
@@ -394,9 +390,43 @@ public final class LauncherActivity extends Activity {
             transitHome = null;
         }
         root.removeAllViews();
-        root.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
+        // On a landscape screen the one-column pages keep a readable width, centred (settings use two panes).
+        final boolean capped = which == FIRST_RUN || which == HELP || which == GPU || which == PATCHES || which == MODS;
+        root.addView(capped ? new Capped(this, view, dp(PAGE_MAX_DP)) : view, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        pageView = view;
         root.requestApplyInsets();
+    }
+
+    /** The widest a one-column page grows. */
+    private static final int PAGE_MAX_DP = 720;
+    /** The page on screen (inside its Capped, if any). */
+    private View pageView;
+
+    /** A page no wider than `max`, centred in the screen's width. */
+    private static final class Capped extends ViewGroup {
+        private final int max;
+
+        Capped(Context context, View child, int max) {
+            super(context);
+            this.max = max;
+            addView(child);
+        }
+
+        @Override
+        protected void onMeasure(int widthSpec, int heightSpec) {
+            final int width = MeasureSpec.getSize(widthSpec), height = MeasureSpec.getSize(heightSpec);
+            getChildAt(0).measure(MeasureSpec.makeMeasureSpec(Math.min(width, max), MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY));
+            setMeasuredDimension(width, height);
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            final View child = getChildAt(0);
+            final int left = (r - l - child.getMeasuredWidth()) / 2;
+            child.layout(left, 0, left + child.getMeasuredWidth(), child.getMeasuredHeight());
+        }
     }
 
     private void clearHomeViews() {
@@ -434,14 +464,14 @@ public final class LauncherActivity extends Activity {
         // The same page drawn again (a choice changed): it keeps its scroll and a gamepad's place.
         final boolean same = screen == FIRST_RUN && firstRunStep == to && root.getChildCount() > 0;
         final int[] focus = same ? Look.focusPath(root) : null;
-        final int scrollY = same ? root.getChildAt(0).getScrollY() : 0;
+        final int scrollY = same && pageView != null ? pageView.getScrollY() : 0;
         firstRunStep = to;
         backStack.clear();
         if (firstRun == null) firstRun = new FirstRunPages(this);
         setScreen(FIRST_RUN, firstRun.page(firstRunStep));
         if (same) {
-            final View page = root.getChildAt(0);
-            page.post(() -> page.scrollTo(0, scrollY));
+            final View shown = pageView;
+            shown.post(() -> shown.scrollTo(0, scrollY));
             Look.restoreFocus(root, focus);
         }
     }
@@ -521,7 +551,6 @@ public final class LauncherActivity extends Activity {
         playParams.topMargin = dp(18);
         page.addView(transitPlay, playParams);
         transitHome = Look.link(this, Tr.t("Start screen"), v -> {
-            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
             showHome();
             next();
         });
@@ -543,7 +572,6 @@ public final class LauncherActivity extends Activity {
             startRequested = true;
             next();
         } else {
-            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
             showHome();
             pickDisc();
         }
@@ -677,16 +705,18 @@ public final class LauncherActivity extends Activity {
     /**
      * The start screen (docs-ui/DESIGN.md §2): the key art, the title, any notice, one card with the game
      * file and the translation patch, the four pages as tiles and the links, all scrolling; START pinned in
-     * a bar at the bottom, so it is always in reach and nothing (a toast, a short screen) hides it.
+     * a bar at the bottom, so it is always in reach and nothing (a toast, a short screen) hides it. On a
+     * landscape screen (homeLandscape) the art, the title and START make a column on the left.
      */
     private View homePage() {
+        final android.util.DisplayMetrics metrics = getResources().getDisplayMetrics();
+        final int screenDp = Math.round(metrics.heightPixels / metrics.density);
+        if (metrics.widthPixels > metrics.heightPixels) return homeLandscape(screenDp);
         final LinearLayout outer = new LinearLayout(this);
         outer.setOrientation(LinearLayout.VERTICAL);
 
         final LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        final int screenDp = Math.round(getResources().getDisplayMetrics().heightPixels
-                / getResources().getDisplayMetrics().density);
         final int bannerDp = Math.max(120, Math.min(200, Math.round(screenDp * 0.22f)));
         page.addView(banner(bannerDp), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(bannerDp)));
         final View crimson = new View(this);
@@ -698,14 +728,71 @@ public final class LauncherActivity extends Activity {
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(20), dp(16), dp(20), dp(8));
         page.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        addHomeTitle(body, 26);
+        addHomeBody(body);
 
+        outer.addView(homeScroll(page), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        outer.addView(startBar(), Ui.matchWidth(0));
+        return outer;
+    }
+
+    /**
+     * The start screen on a landscape screen: the key art, the title and START in a column on the left;
+     * the notices, the game card, the tiles and the links scrolling on the right.
+     */
+    private View homeLandscape(int screenDp) {
+        final android.util.DisplayMetrics metrics = getResources().getDisplayMetrics();
+        final int widthDp = Math.round(metrics.widthPixels / metrics.density);
+        final int sideDp = Math.max(280, Math.min(420, Math.round(widthDp * 0.4f)));
+        final LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.HORIZONTAL);
+
+        final LinearLayout side = new LinearLayout(this);
+        side.setOrientation(LinearLayout.VERTICAL);
+        side.setBackgroundColor(Look.PANEL_LOW);
+        final LinearLayout bar = startBar();  // first: it knows whether the pad hints take room
+        final LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.VERTICAL);
+        // The art takes what the title, START and the status bar leave (a short screen scrolls the title).
+        final int bannerDp = Math.max(96, Math.min(200, screenDp - (hintsShown ? 250 : 215)));
+        top.addView(banner(bannerDp), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(bannerDp)));
+        final View crimson = new View(this);
+        crimson.setBackgroundColor(Look.CRIMSON);
+        top.addView(crimson, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
+        top.addView(Look.rule(this, Look.GOLD));
+        final LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        titles.setPadding(dp(20), dp(12), dp(20), dp(4));
+        addHomeTitle(titles, 22);
+        top.addView(titles, Ui.matchWidth(0));
+        side.addView(homeScroll(top), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        side.addView(bar, Ui.matchWidth(0));
+        outer.addView(side, new LinearLayout.LayoutParams(dp(sideDp), ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final View edge = new View(this);
+        edge.setBackgroundColor(Look.BORDER);
+        outer.addView(edge, new LinearLayout.LayoutParams(Math.max(1, dp(1)), ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(20), dp(2), dp(20), dp(8));
+        addHomeBody(body);
+        outer.addView(homeScroll(body), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        return outer;
+    }
+
+    /** The eyebrow, the title at `titleSp` and the version. */
+    private void addHomeTitle(LinearLayout to, int titleSp) {
         final TextView eyebrow = Look.kanji(this, "戦国BASARA2 英雄外伝", 12, Look.GOLD, false);
         eyebrow.setLetterSpacing(0.3f);
-        body.addView(eyebrow);
-        final TextView title = Look.heading(this, "Sengoku BASARA 2 Heroes", 26);
-        body.addView(title, Ui.matchWidth(dp(2)));
-        body.addView(Look.text(this, Tr.t("Version ") + versionText(), 12, Look.MUTED), Ui.matchWidth(dp(4)));
+        to.addView(eyebrow);
+        final TextView title = Look.heading(this, "Sengoku BASARA 2 Heroes", titleSp);
+        to.addView(title, Ui.matchWidth(dp(2)));
+        to.addView(Look.text(this, Tr.t("Version ") + versionText(), 12, Look.MUTED), Ui.matchWidth(dp(4)));
+    }
 
+    /** The notices, the game card, the four tiles and the links (at the bottom of a tall screen). */
+    private void addHomeBody(LinearLayout body) {
         noticeBox = new LinearLayout(this);
         noticeBox.setOrientation(LinearLayout.VERTICAL);
         body.addView(noticeBox, Ui.matchWidth(0));
@@ -734,16 +821,21 @@ public final class LauncherActivity extends Activity {
         links.addView(Look.link(this, Tr.t("What's New"), v -> ReleaseNotes.showAll(this)));
         links.addView(Look.link(this, Tr.t("Credits"), v -> SettingsMenu.showCredits(this)));
         body.addView(links, Ui.matchWidth(dp(12)));
+    }
 
+    /** `content` scrolling, filling the height, with a faded edge instead of a bar. */
+    private ScrollView homeScroll(View content) {
         final ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setVerticalFadingEdgeEnabled(true);
         scroll.setFadingEdgeLength(dp(24));
-        scroll.addView(page);
-        outer.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        scroll.addView(content);
+        return scroll;
+    }
 
-        // The bottom bar: START, and the pad's buttons while one is connected.
+    /** The bar under the start screen: START, and the pad's buttons while one is connected. */
+    private LinearLayout startBar() {
         final LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.VERTICAL);
         bar.setPadding(dp(20), dp(10), dp(20), dp(12));
@@ -766,8 +858,7 @@ public final class LauncherActivity extends Activity {
             }
             bar.addView(hints, Ui.matchWidth(dp(8)));
         }
-        outer.addView(bar, Ui.matchWidth(0));
-        return outer;
+        return bar;
     }
 
     /** A message for the start screen, shown as a notice under the title until it is closed (no toast). */

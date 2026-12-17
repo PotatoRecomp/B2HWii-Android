@@ -450,6 +450,7 @@ public final class LauncherActivity extends Activity {
         else next();
     }
 
+    /** Settings on `section`, or on the list of categories when it is below 0. */
     void openSettings(int section) {
         settingsPage = new SettingsPage(this, section, false, this::launcherSystemRows, this::onBackPressed);
         open(SETTINGS, settingsPage.view());
@@ -538,6 +539,8 @@ public final class LauncherActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        // A settings category's rows go back to the list first (a phone).
+        if (screen == SETTINGS && settingsPage != null && settingsPage.onBack()) return;
         if (screen == FIRST_RUN && firstRunStep > 1) {
             showFirstRun(firstRunStep - 1);
             return;
@@ -625,7 +628,7 @@ public final class LauncherActivity extends Activity {
         tiles.setOrientation(LinearLayout.VERTICAL);
         tiles.addView(tileRow(
                 tile(Look.Glyph.SLIDERS, Tr.t("Settings"), Tr.t("Graphics, controls and more"),
-                        () -> openSettings(SettingsMenu.DISPLAY)),
+                        () -> openSettings(-1)),
                 tile(Look.Glyph.SAVE, Tr.t("Save Data"), Tr.t("Back up and import"),
                         () -> openSettings(SettingsMenu.SAVE_DATA))));
         tiles.addView(tileRow(

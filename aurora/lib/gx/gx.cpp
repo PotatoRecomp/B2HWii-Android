@@ -446,7 +446,12 @@ static bool digest_memo_enabled() noexcept {
 }
 static decode_memo::SourceDigestMemo<512> s_sourceDigestMemo;
 
+} // namespace
+
+// Outside the anonymous namespace: gx.hpp declares it for savestate::restore (command_processor.cpp).
 void reset_source_digest_memo() noexcept { s_sourceDigestMemo.clear(); }
+
+namespace {
 
 // digest_source_bytes for bytes whose write generation the caller sampled before reading them.
 static u64 digest_source_bytes_at(const void* data, size_t size, u64 generation) noexcept {

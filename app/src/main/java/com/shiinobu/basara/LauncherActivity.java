@@ -1289,6 +1289,11 @@ public final class LauncherActivity extends Activity {
                         + "after the first screen or crash later. A dump of your own disc avoids this.")
                         + "\n\n" + differences)
                 .action(Tr.t("Play Anyway"), null, true, false, play)
+                // A translated ISO is changed on purpose: the check tells a whole one from a damaged one.
+                .action(Tr.t("Verify Game File"), Tr.t("Checks that it is whole and undamaged"), false, false, () -> {
+                    cancelStart();
+                    GameCheck.start(this, null);
+                })
                 .action(Tr.t("Choose Another File"), null, false, false, () -> {
                     cancelStart();
                     pickDisc();

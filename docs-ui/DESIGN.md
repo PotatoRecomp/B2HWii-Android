@@ -50,6 +50,9 @@ Rules
 | |----------------------------------| |
 | | 文  Translation patch      Change| |
 | |     Full Patch Indo v0.99.1      | |
+| |----------------------------------| |
+| | ◎  Verify Game File        Verify| |   <- only with a game; the last result
+| |     Good: the original disc · 17 Dec| |
 | +----------------------------------+ |
 |                                      |
 | [⚙ Settings      ][💾 Save Data     ] |   <- 2x2 tiles: icon, name, one line
@@ -64,7 +67,9 @@ Rules
 
 - START is pinned at the bottom (thumb reach, never scrolled away, nothing overlays it); it reads
   CHOOSE GAME FILE / CHECKING… / STARTING… as the state changes.
-- Game and patch status share one card; the whole row is the button.
+- Game and patch status share one card; the whole row is the button. Its third row, Verify Game File (GameCheck),
+  shows while there is a game: the last check's result under it (red when it found a problem), a tap checks again
+  in a progress sheet with Cancel, and the result sheet says what to do (Choose Game File, Reinstall Patch).
 - The crash / renderer-fallback / GPU-lost / Low-End messages become dismissible notices under the title.
 
 ## 3. Settings

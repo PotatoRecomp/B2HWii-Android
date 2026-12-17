@@ -496,6 +496,7 @@ final class PatchPage {
                     if (image) {
                         failed.action(Tr.t("Verify Game File"), Tr.t("Checks the whole game file and says what is wrong"),
                                 true, false, () -> GameCheck.start(a, null));
+                        failed.action(Tr.t("Choose Game File"), null, false, false, a::pickDisc);
                     }
                     failed.action(Tr.t("OK"), null, !image, false, null).show();
                 } else if (cancel.get()) {

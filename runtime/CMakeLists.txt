@@ -219,6 +219,8 @@ set(MKW_TRANSLATED_PPC_FP_OPTIONS -fno-fast-math -ffp-contract=off)
 # and needs the host's IEEE square root, neither of which fast math keeps.
 # hle/basara_skinning.cpp does the skinning loops' fused multiply-adds, products and quantizing lane for lane as
 # the translated helpers do, and checks for NaN results; fast math would drop the checks and contract the products.
+# hle/basara_movie.cpp adds the movie converter's float table values in the guest's order (Y + (GV + GU)), plain and
+# in vectors; fast math may reassociate them.
 set(MKW_PPC_SEMANTIC_RUNTIME_SOURCES
     "${CMAKE_CURRENT_LIST_DIR}/src/ppc_helpers.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/src/fpu_helpers.cpp"
@@ -226,7 +228,8 @@ set(MKW_PPC_SEMANTIC_RUNTIME_SOURCES
     "${CMAKE_CURRENT_LIST_DIR}/src/hle/input/kpad.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/src/hle/audio/axfx_reverb_native.cpp"
     "${CMAKE_CURRENT_LIST_DIR}/src/hle/c_math.cpp"
-    "${CMAKE_CURRENT_LIST_DIR}/src/hle/basara_skinning.cpp")
+    "${CMAKE_CURRENT_LIST_DIR}/src/hle/basara_skinning.cpp"
+    "${CMAKE_CURRENT_LIST_DIR}/src/hle/basara_movie.cpp")
 set_source_files_properties(${MKW_PPC_SEMANTIC_RUNTIME_SOURCES} PROPERTIES
     SKIP_UNITY_BUILD_INCLUSION ON
     SKIP_PRECOMPILE_HEADERS ON

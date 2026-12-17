@@ -112,6 +112,11 @@ void AuroraSetWidePerspectiveAspect(float aspect);
 void AuroraSetFill2DAspect(float screenAspect, float shapeAspect);
 /** Basara: the movie player converted a picture of this size into a texture (Fill 2D keeps it in its shape). */
 void AuroraNoteMovieFrame(uint32_t width, uint32_t height);
+/** Basara: the movie player has just written a new picture to [data, data + size) (host pointer into guest RAM, its
+ *  write already notified through the guest write hooks). The next upload of a texture starting there takes it as new
+ *  bytes: no digest over the picture, no content cache, no replacement lookup; its cached copy is then valid only
+ *  while the range's write generation holds. */
+void AuroraNoteMoviePicture(const void* data, uint32_t size);
 // NSMBW: copies that patch part of a texture (animated tiles: spinning coins...) on or off.
 void AuroraSetTexturePatches(bool enabled);
 // NSMBW: GX decoding time, renderer-lock wait and draw count since the last call (profiling).

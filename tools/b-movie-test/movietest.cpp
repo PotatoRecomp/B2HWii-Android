@@ -37,6 +37,7 @@ void TestDispatch(uint32_t target, CpuContext* ctx) {
 }
 
 #include "../../runtime/src/hle/basara_movie_native.cpp"
+#include "../../aurora/lib/gfx/rgba8_tile.hpp"
 
 namespace {
 
@@ -323,6 +324,177 @@ void BenchIdct() {
                 translated, nat);
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// YUV to RGBA8 tiles: the vector form against the plain one (hle/basara_movie.cpp's, the HLE's reference).
+
+float RandomTableValue(int kind) {
+    switch (kind) {
+    case 0: return static_cast<float>(static_cast<int>(Below(256)));                    // whole numbers
+    case 1: return (static_cast<float>(R32()) / 4294967296.0f) * 300.0f - 150.0f;      // the game's range and past
+    case 2: {                                                                            // near the clamp edges
+        static const float kEdge[] = {0.0f, -0.0f, 255.0f, 254.99998f, 255.00002f, -0.00001f, 0.99999f, 1.0f,
+                                      127.5f, 1e-40f, -1e-40f, 1e30f, -1e30f};
+        return kEdge[Below(sizeof(kEdge) / sizeof(kEdge[0]))];
+    }
+    default: {
+        const uint32_t bits = R32();
+        float f;
+        std::memcpy(&f, &bits, sizeof(f));
+        return f != f ? 0.0f : f;  // any finite or infinite value (no table holds a NaN)
+    }
+    }
+}
+
+void TestYuv(uint32_t trials) {
+    if (!K::kYuvVector) {
+        std::printf("YUV: no vector form on this host (the plain one is the HLE's)\n");
+        return;
+    }
+#if defined(__aarch64__)
+    std::vector<uint8_t> planes(8 * 1024), a, b;
+    uint32_t bad = 0, pixels = 0;
+    for (uint32_t t = 0; t < trials / 20 + 1; ++t) {
+        K::YuvTables tab;
+        const int kind = static_cast<int>(Below(4));
+        float* const cols[5] = {tab.y, tab.gu, tab.bu, tab.rv, tab.gv};
+        for (float* c : cols) {
+            for (int i = 0; i < 256; ++i) c[i] = RandomTableValue(Chance(80) ? kind : static_cast<int>(Below(4)));
+        }
+        tab.alpha = static_cast<uint8_t>(R32());
+        const uint32_t n = 1 + Below(140);
+        for (uint8_t& p : planes) p = static_cast<uint8_t>(R32());
+        const uint8_t* const y4[4] = {planes.data(), planes.data() + 1024, planes.data() + 2048, planes.data() + 3072};
+        const uint8_t* const u2[2] = {planes.data() + 4096, planes.data() + 5120};
+        const uint8_t* const v2[2] = {planes.data() + 6144, planes.data() + 7168};
+        a.assign(size_t{n} * 64u, 0xAB);
+        b.assign(size_t{n} * 64u, 0xCD);
+        K::YuvTileRowScalar(tab, y4, u2, v2, a.data(), n);
+        K::YuvTileRowVector(tab, y4, u2, v2, b.data(), n);
+        pixels += 16 * n;
+        if (a != b && bad++ < 4) {
+            for (size_t i = 0; i < a.size(); ++i) {
+                if (a[i] != b[i]) {
+                    std::printf("YUV MISMATCH trial %u, %u tiles: byte %zu plain %02X vector %02X\n", t, n, i, a[i], b[i]);
+                    break;
+                }
+            }
+        }
+    }
+    std::printf("YUV: %u pixels in random tile rows, %u rows differ\n", pixels, bad);
+    if (bad != 0) ++g_failures;
+#endif
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// aurora's RGBA8 tile conversion (aurora/lib/gfx/rgba8_tile.hpp, used by BuildRGBA8FromGCN for whole tiles): the
+// new loop against the per-texel loop it replaced, both copied from texture_convert.cpp, on random sizes and mips.
+
+std::vector<uint8_t> Rgba8PerTexel(uint32_t width, uint32_t height, uint32_t mips, const uint8_t* in) {
+    std::vector<uint8_t> out;
+    uint32_t w = width, h = height;
+    for (uint32_t mip = 0; mip < mips; ++mip) {
+        const size_t base = out.size();
+        out.resize(base + size_t{w} * h * 4, 0xEE);
+        uint8_t* target0 = out.data() + base;
+        const uint32_t bwidth = (w + 3) / 4, bheight = (h + 3) / 4;
+        for (uint32_t by = 0; by < bheight; ++by) {
+            const uint32_t baseY = by * 4;
+            for (uint32_t bx = 0; bx < bwidth; ++bx) {
+                const uint32_t baseX = bx * 4;
+                for (uint32_t c = 0; c < 2; ++c) {
+                    for (uint32_t y = 0; y < 4; ++y) {
+                        for (size_t x = 0; x < 4; ++x) {
+                            if (baseX + x >= w || baseY + y >= h) continue;
+                            uint8_t* t = target0 + ((baseY + y) * w + baseX + x) * 4;
+                            if (c != 0) {
+                                t[1] = in[x * 2];
+                                t[2] = in[x * 2 + 1];
+                            } else {
+                                t[3] = in[x * 2];
+                                t[0] = in[x * 2 + 1];
+                            }
+                        }
+                        in += 8;
+                    }
+                }
+            }
+        }
+        if (w > 1) w /= 2;
+        if (h > 1) h /= 2;
+    }
+    return out;
+}
+
+std::vector<uint8_t> Rgba8Tiles(uint32_t width, uint32_t height, uint32_t mips, const uint8_t* in) {
+    std::vector<uint8_t> out;
+    uint32_t w = width, h = height;
+    for (uint32_t mip = 0; mip < mips; ++mip) {
+        const size_t base = out.size();
+        out.resize(base + size_t{w} * h * 4, 0xEE);
+        uint8_t* target0 = out.data() + base;
+        const uint32_t bwidth = (w + 3) / 4, bheight = (h + 3) / 4;
+        for (uint32_t by = 0; by < bheight; ++by) {
+            const uint32_t baseY = by * 4;
+            for (uint32_t bx = 0; bx < bwidth; ++bx) {
+                const uint32_t baseX = bx * 4;
+                if (baseX + 4 <= w && baseY + 4 <= h) {
+                    aurora::gfx::convert_rgba8_tile(in, target0 + (size_t{baseY} * w + baseX) * 4, w);
+                    in += 64;
+                    continue;
+                }
+                for (uint32_t c = 0; c < 2; ++c) {
+                    for (uint32_t y = 0; y < 4; ++y) {
+                        for (size_t x = 0; x < 4; ++x) {
+                            if (baseX + x >= w || baseY + y >= h) continue;
+                            uint8_t* t = target0 + ((baseY + y) * w + baseX + x) * 4;
+                            if (c != 0) {
+                                t[1] = in[x * 2];
+                                t[2] = in[x * 2 + 1];
+                            } else {
+                                t[3] = in[x * 2];
+                                t[0] = in[x * 2 + 1];
+                            }
+                        }
+                        in += 8;
+                    }
+                }
+            }
+        }
+        if (w > 1) w /= 2;
+        if (h > 1) h /= 2;
+    }
+    return out;
+}
+
+void TestRgba8Tiles(uint32_t trials) {
+    uint32_t bad = 0, texels = 0;
+    std::vector<uint8_t> data;
+    for (uint32_t t = 0; t < trials / 200 + 4; ++t) {
+        uint32_t w, h, mips;
+        if (t == 0) {
+            w = 512, h = 448, mips = 1;  // the movie's picture
+        } else {
+            w = 1 + Below(Chance(50) ? 64 : 600);
+            h = 1 + Below(Chance(50) ? 64 : 500);
+            mips = Chance(70) ? 1 : 1 + Below(6);
+        }
+        size_t bytes = 0;
+        for (uint32_t m = 0, mw = w, mh = h; m < mips; ++m) {
+            bytes += size_t{(mw + 3) / 4} * ((mh + 3) / 4) * 64;
+            if (mw > 1) mw /= 2;
+            if (mh > 1) mh /= 2;
+        }
+        data.resize(bytes);
+        for (uint8_t& b : data) b = static_cast<uint8_t>(R32());
+        const std::vector<uint8_t> a = Rgba8PerTexel(w, h, mips, data.data());
+        const std::vector<uint8_t> b = Rgba8Tiles(w, h, mips, data.data());
+        texels += static_cast<uint32_t>(a.size() / 4);
+        if (a != b && bad++ < 4) std::printf("RGBA8 tiles MISMATCH: %ux%u, %u mips\n", w, h, mips);
+    }
+    std::printf("RGBA8 tiles: %u texels, %u textures differ\n", texels, bad);
+    if (bad != 0) ++g_failures;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -338,6 +510,8 @@ int main(int argc, char** argv) {
     BasaraMovieNative::Install();
     TestIdct(trials);
     if (bench) BenchIdct();
+    TestYuv(trials);
+    TestRgba8Tiles(trials);
     if (g_failures != 0) {
         std::printf("native: %d mismatches\n", g_failures);
         return 1;

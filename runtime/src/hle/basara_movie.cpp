@@ -2,9 +2,15 @@
 // through 80407C38. The default path (80407CD4) looks every Y, U and V byte up in float tables and
 // writes pixels two at a time with psq_st; translated, that was a fifth of the CPU during a movie
 // and a G81 phone decoded about 22 of the 30 pictures a second. Same tables and arithmetic here, on
-// host pointers. The custom-table path (80408134) still runs translated.
+// host pointers (hle/basara_movie_kernel.h; NEON on AArch64, two tiles at once, the same bytes; still
+// 12% of the game thread on the title screen as plain code, Poco X6 2026-12-17), and aurora hears of
+// each new picture (NoteMoviePicture), so it uploads it without a digest. BASARA_MOVIE_NATIVE=0 keeps
+// the plain form and the digest, BASARA_MOVIE_COMPARE=1 runs both forms and counts differences. The
+// custom-table path (80408134) still runs translated.
 #include "hle_stubs.h"
 #include "abi_bridge.h"
+#include "basara_movie_kernel.h"
+#include "gx_guest_write.h"
 #include "ppc_runtime.h"
 #include "memory.h"
 #include "runtime_log.h"
@@ -15,9 +21,19 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <vector>
+
+// The runtime's unity batches build with -ffast-math, which may reassociate the table adds and lose the
+// bit-exactness without a sound (MKW_PPC_SEMANTIC_RUNTIME_SOURCES builds this file without it).
+#if defined(__FAST_MATH__)
+#error "basara_movie.cpp needs -fno-fast-math -ffp-contract=off (MKW_PPC_SEMANTIC_RUNTIME_SOURCES)"
+#endif
 
 namespace {
+
+namespace MK = BasaraMovieKernel;
 
 constexpr uint32_t kTables = 0x806287C0u;     // 5 x 256 floats: Y, G(U), B(U), R(V), G(V)
 constexpr uint32_t kSavedGqr4 = kTables + 0x1400u;
@@ -31,13 +47,50 @@ float LoadFloat(const uint8_t* p) {
     return value;
 }
 
-// psq_st with GQR type u8, scale 0: clamp, then truncate.
-uint8_t Quantize(float value) {
-    return static_cast<uint8_t>(std::clamp(value, 0.0f, 255.0f));
-}
-
 int32_t Div4(int32_t value) {
     return value / 4;  // srawi 2 + addze: rounds toward zero
+}
+
+// 0: plain, 1: vectors, 2: vectors checked against the plain form (BASARA_MOVIE_COMPARE=1). Read at the first
+// picture, with whether aurora hears of each new picture (NoteMoviePicture).
+int g_yuvMode = -1;
+bool g_notePictures = false;
+uint64_t g_yuvRows = 0, g_yuvMismatches = 0;
+
+MKW_PPC_COLD void DecideMovieOptions() {
+    const char* native = std::getenv("BASARA_MOVIE_NATIVE");
+    const char* compare = std::getenv("BASARA_MOVIE_COMPARE");
+    const bool off = (native != nullptr && std::strcmp(native, "0") == 0) ||
+                     std::getenv("BASARA_NO_COUCH_FASTPATHS") != nullptr;
+    int mode = MK::kYuvVector && !off ? 1 : 0;
+    if (MK::kYuvVector && compare != nullptr && std::strcmp(compare, "1") == 0) mode = 2;
+    g_yuvMode = mode;
+    g_notePictures = !off;
+    RT_LOGF(RT_TAG_OS, "movie: YUV to RGBA8 %s; pictures %s\n",
+            mode == 0 ? "in plain code" : mode == 1 ? "in vectors" : "in vectors, checked against plain code",
+            g_notePictures ? "uploaded without a digest (BASARA_MOVIE_NATIVE=0: digested as any texture)"
+                           : "digested as any texture");
+}
+
+// Tells aurora the picture at dst's buffer is new (AuroraNoteMoviePicture): its upload skips the digest over the
+// whole picture, which found nothing to reuse. The write is notified to the guest write tracking first, so the
+// cached copy of the last picture stops matching even if the game flushes nothing.
+void NoteMoviePicture(uint32_t dst) {
+    if (!g_notePictures) return;
+    const uint32_t out = Memory::Read32(dst + 4u);
+    const int32_t height = static_cast<int32_t>(Memory::Read32(dst + 0xCu));
+    const int32_t outWidth = static_cast<int32_t>(Memory::Read32(dst + 0x10u));
+    if (height < 4 || outWidth < 4 || height > 1024 || outWidth > 1024) return;
+    const uint32_t size = static_cast<uint32_t>(Div4(height)) * (static_cast<uint32_t>(Div4(outWidth)) * 64u);
+    const void* host = nullptr;
+    try {
+        host = Memory::GetPointer(out, size);
+    } catch (...) {
+        return;
+    }
+    if (host == nullptr) return;
+    GxGuestWrite::NotifyWrite(out, size);
+    AuroraNoteMoviePicture(host, size);
 }
 
 void ConvertDefault(uint32_t src, uint32_t dst) {
@@ -50,19 +103,16 @@ void ConvertDefault(uint32_t src, uint32_t dst) {
     const int32_t height = static_cast<int32_t>(Memory::Read32(dst + 0xCu));
     const int32_t outWidth = static_cast<int32_t>(Memory::Read32(dst + 0x10u));
 
-    float table[5][256];
-    const uint8_t* raw = Memory::GetPointer(kTables, sizeof(table));
+    if (g_yuvMode < 0) DecideMovieOptions();
+    MK::YuvTables tables;
+    const uint8_t* raw = Memory::GetPointer(kTables, 5 * 256 * 4);
+    float* const columns[5] = {tables.y, tables.gu, tables.bu, tables.rv, tables.gv};
     for (int t = 0; t < 5; ++t) {
         for (int i = 0; i < 256; ++i) {
-            table[t][i] = LoadFloat(raw + (t * 256 + i) * 4);
+            columns[t][i] = LoadFloat(raw + (t * 256 + i) * 4);
         }
     }
-    const float* tY = table[0];
-    const float* tGU = table[1];
-    const float* tBU = table[2];
-    const float* tRV = table[3];
-    const float* tGV = table[4];
-    const uint8_t alpha = Quantize(LoadFloat(Memory::GetPointer(kAlpha, 4)));
+    tables.alpha = MK::YuvQuantize(LoadFloat(Memory::GetPointer(kAlpha, 4)));
 
     const int32_t tiles = Div4(width);
     const int32_t tileRows = Div4(height);
@@ -89,23 +139,17 @@ void ConvertDefault(uint32_t src, uint32_t dst) {
             const uint8_t* uRows[2] = {Memory::GetPointer(u, n * 2u), Memory::GetPointer(u + chromaNext, n * 2u)};
             const uint8_t* vRows[2] = {Memory::GetPointer(v, n * 2u), Memory::GetPointer(v + chromaNext, n * 2u)};
             uint8_t* tile = Memory::GetPointer(out, n * 64u);
-            for (uint32_t i = 0; i < n; ++i, tile += 64) {
-                uint8_t* ar = tile;
-                uint8_t* gb = tile + 32;
-                for (int r = 0; r < 4; ++r) {
-                    const uint8_t* yb = yRows[r] + i * 4u;
-                    const uint8_t* ub = uRows[r >> 1] + i * 2u;
-                    const uint8_t* vb = vRows[r >> 1] + i * 2u;
-                    for (int k = 0; k < 4; ++k) {
-                        const float luma = tY[yb[k]];
-                        const uint8_t cu = ub[k >> 1];
-                        const uint8_t cv = vb[k >> 1];
-                        const int o = r * 8 + k * 2;
-                        ar[o] = alpha;
-                        ar[o + 1] = Quantize(luma + tRV[cv]);
-                        gb[o] = Quantize(luma + (tGV[cv] + tGU[cu]));
-                        gb[o + 1] = Quantize(luma + tBU[cu]);
-                    }
+            MK::YuvTileRow(tables, yRows, uRows, vRows, tile, n, g_yuvMode != 0);
+            if (g_yuvMode == 2) {
+                static std::vector<uint8_t> s_check;
+                s_check.resize(size_t{n} * 64u);
+                MK::YuvTileRowScalar(tables, yRows, uRows, vRows, s_check.data(), n);
+                ++g_yuvRows;
+                if (std::memcmp(s_check.data(), tile, s_check.size()) != 0 && g_yuvMismatches++ < 4) {
+                    RT_LOGF(RT_TAG_OS, "movie compare: YUV tile row at 0x%08X differs from the plain form "
+                                       "(%llu of %llu rows so far)\n",
+                            out, static_cast<unsigned long long>(g_yuvMismatches),
+                            static_cast<unsigned long long>(g_yuvRows));
                 }
             }
             y += n * 4u;
@@ -157,6 +201,7 @@ extern "C" void BasaraMovieToRgba8_HLE_80407c38(CpuContext* ctx) {
         // The guest leaves its GQR4 here while it borrows the register; keep that visible.
         Memory::Write32(kSavedGqr4, ctx->gqr[4]);
         ConvertDefault(src, dst);
+        NoteMoviePicture(dst);
         return;
     }
 
@@ -182,5 +227,7 @@ extern "C" void BasaraMovieToRgba8_HLE_80407c38(CpuContext* ctx) {
     ctx->gpr[5] = customTables;
     InvokeIndirectCpu(kCustomTablePath, ctx);
     ctx->gpr[1] = savedSp;
+    if (g_yuvMode < 0) DecideMovieOptions();
+    NoteMoviePicture(dst);
 }
 PPC_NATIVE_OVERRIDE_VOID(80407C38, BasaraMovieToRgba8_HLE_80407c38, (CpuContext* ctx), (ctx));

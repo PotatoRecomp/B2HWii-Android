@@ -1,5 +1,6 @@
 #include "texture_convert.hpp"
 
+#include "rgba8_tile.hpp"
 #include "../internal.hpp"
 #include "../gx/gx_fmt.hpp"
 
@@ -471,6 +472,11 @@ static ByteBuffer BuildRGBA8FromGCN(uint32_t width, uint32_t height, uint32_t mi
       const uint32_t baseY = by * 4;
       for (uint32_t bx = 0; bx < bwidth; ++bx) {
         const uint32_t baseX = bx * 4;
+        if (baseX + 4 <= w && baseY + 4 <= h) {  // a whole tile: rgba8_tile.hpp, the same bytes
+          convert_rgba8_tile(in, reinterpret_cast<uint8_t*>(targetMip + baseY * w + baseX), w);
+          in += 64;
+          continue;
+        }
         for (uint32_t c = 0; c < 2; ++c) {
           for (uint32_t y = 0; y < 4; ++y) {
             for (size_t x = 0; x < 4; ++x) {

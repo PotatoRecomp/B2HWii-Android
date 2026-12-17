@@ -205,6 +205,8 @@ struct StaticTextureSourceEntry {
   u32 sourceSize = 0;
   u64 validationRevision = 0;
   u64 sourceGeneration = kGuestWriteUntracked;
+  // Basara: a movie picture uploaded without a digest (AuroraNoteMoviePicture): valid only while the generation holds.
+  bool moviePicture = false;
 };
 
 struct StaticPaletteTextureSourceEntry {
@@ -442,6 +444,10 @@ static bool validate_static_texture_source_entry(const StaticTextureKey& key,
     note_texture_cache_stamp();
     return true;
   }
+  // A movie picture has no digest to prove it by: once its range was written, it is a new picture.
+  if (entry.moviePicture) {
+    return false;
+  }
   if (!source_matches_digest(key.data, dataSize, entry.digest, entry.sourceSize)) {
     return false;
   }
@@ -494,9 +500,33 @@ static StaticSourceCapture capture_static_source(const void* data, size_t size) 
   return capture;
 }
 
+// Basara (B2H): the movie player's latest picture (AuroraNoteMoviePicture, runtime basara_movie.cpp). Sofdec writes
+// each of its 30 pictures a second into a reused buffer (512x448 RGBA8, 896 KiB): the digest over it found nothing to
+// reuse and was 2.5% of the game thread on the title screen (Poco X6, 2026-12-17). The note is taken by the first
+// upload of a texture starting at its address after it; the game thread notes, and the GX thread may take.
+struct MoviePictureNote {
+  const void* data = nullptr;
+  u32 size = 0;
+  u64 serial = 0;
+};
+std::mutex s_moviePictureMutex;
+MoviePictureNote s_moviePicture;
+u64 s_moviePictureTaken = 0;
+
+// True once per noted picture, for a texture of `size` bytes starting where the player wrote it.
+static bool take_movie_picture(const void* data, u32 size) noexcept {
+  std::lock_guard lock(s_moviePictureMutex);
+  if (s_moviePicture.serial == s_moviePictureTaken || s_moviePicture.data != data || size > s_moviePicture.size) {
+    return false;
+  }
+  s_moviePictureTaken = s_moviePicture.serial;
+  return true;
+}
+
 static StaticTextureSourceEntry make_static_texture_source_entry(const StaticTextureKey& key,
                                                                 const gfx::TextureHandle& handle,
-                                                                const StaticSourceCapture& source) {
+                                                                const StaticSourceCapture& source,
+                                                                bool moviePicture = false) {
   note_texture_cache_stamp();
   return {
       .handle = handle,
@@ -504,6 +534,7 @@ static StaticTextureSourceEntry make_static_texture_source_entry(const StaticTex
       .sourceSize = static_texture_data_size(key),
       .validationRevision = s_staticTextureCacheValidationRevision,
       .sourceGeneration = source.generation,
+      .moviePicture = moviePicture,
   };
 }
 
@@ -725,11 +756,22 @@ gfx::TextureHandle resolve_static_texture(const GXTexObj_& obj) {
   }
 
   const u32 sourceSize = canCacheUpload && canUseSourceCache ? static_texture_data_size(sourceKey) : 0;
-  const StaticSourceCapture sourceCapture =
-      sourceSize != 0 ? capture_static_source(sourceKey.data, sourceSize) : StaticSourceCapture{};
+  // Basara: the movie player's new picture (take_movie_picture), when aurora can watch its range: generation only.
+  StaticSourceCapture sourceCapture;
+  bool moviePicture = false;
+  if (sourceSize != 0 && take_movie_picture(sourceKey.data, sourceSize)) {
+    sourceCapture.generation = guest_write_generation(sourceKey.data, sourceSize);
+    moviePicture = sourceCapture.generation != kGuestWriteUntracked;
+  }
+  if (sourceSize != 0 && !moviePicture) {
+    sourceCapture = capture_static_source(sourceKey.data, sourceSize);
+  }
   gfx::TextureHandle handle;
-  if (const auto replacement = gfx::texture_replacement::find_replacement(obj, sourceCapture.digest, sourceSize);
-      replacement.has_value()) {
+  std::optional<gfx::TextureHandle> replacement;
+  if (!moviePicture) {
+    replacement = gfx::texture_replacement::find_replacement(obj, sourceCapture.digest, sourceSize);
+  }
+  if (replacement.has_value()) {
     handle = *replacement;
   } else {
 #if DEBUG
@@ -741,7 +783,7 @@ gfx::TextureHandle resolve_static_texture(const GXTexObj_& obj) {
     const u32 dataSize = GXGetTexBufferSize(static_cast<u16>(obj.width()), static_cast<u16>(obj.height()),
                                             obj.format(), obj.has_mips(),
                                             obj.has_mips() ? static_cast<u8>(obj.mip_count() - 1) : 0);
-    const bool byContent = canUseSourceCache && dataSize != 0;
+    const bool byContent = canUseSourceCache && dataSize != 0 && !moviePicture;
     const StaticTextureContentKey contentKey =
         byContent ? StaticTextureContentKey{sourceSize == dataSize ? sourceCapture.digest
                                                                    : digest_source_bytes(obj.data, dataSize),
@@ -801,7 +843,8 @@ gfx::TextureHandle resolve_static_texture(const GXTexObj_& obj) {
         absl::erase_if(s_staticTextureSourceCache, [](const auto& item) { return item.second.handle.use_count() <= 1; });
         clear_static_source_front_cache();
       }
-      s_staticTextureSourceCache[sourceKey] = make_static_texture_source_entry(sourceKey, handle, sourceCapture);
+      s_staticTextureSourceCache[sourceKey] =
+          make_static_texture_source_entry(sourceKey, handle, sourceCapture, moviePicture);
       store_static_source_front_cache(sourceKey, sourceHash, handle);
       if (obj.texObjId != 0) {
         record_tex_obj_source_key(obj.texObjId, sourceKey);
@@ -2701,3 +2744,8 @@ extern "C" void aurora_set_disable_fog(bool disabled) {
   aurora::gx::g_disableFog.store(disabled, std::memory_order_relaxed);
 }
 extern "C" bool aurora_get_disable_fog() { return aurora::gx::g_disableFog.load(std::memory_order_relaxed); }
+
+extern "C" void AuroraNoteMoviePicture(const void* data, uint32_t size) {
+  std::lock_guard lock(aurora::gx::s_moviePictureMutex);
+  aurora::gx::s_moviePicture = {data, size, aurora::gx::s_moviePicture.serial + 1};
+}

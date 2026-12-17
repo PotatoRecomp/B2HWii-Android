@@ -30,6 +30,7 @@
 //     the guest read is zero, which IdctAllowed() checks (it always is: the coefficient decoder clears the block
 //     and stores along the zigzag up to the last); a block where it is not goes to the translated code.
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -255,6 +256,128 @@ inline void IdctFull(uint8_t* block) {
 #else
     IdctFullScalar(block);
 #endif
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// YUV 4:2:0 to a GX RGBA8 texture (hle/basara_movie.cpp, 80407C38's default path 80407CD4)
+//
+// Every Y, U and V byte is looked up in a float table (5 x 256 at 806287C0: Y, G(U), B(U), R(V), G(V)), and
+//   R = Q(Y[y] + RV[v]),  G = Q(Y[y] + (GV[v] + GU[u])),  B = Q(Y[y] + BU[u]),  A = the alpha constant,
+// Q being psq_st through a u8 GQR: clamp to 0..255, then truncate. A 4x4 tile is 64 bytes: A R pairs for its 16
+// pixels row by row, then G B pairs. The vector form does the same single-precision adds lane for lane (an IEEE
+// add rounds alike in a vector lane and a scalar register, and under the same FPCR flush mode), the clamp with
+// FMAX/FMIN and the truncation with FCVTZU, as the scalar form compiles to; a NaN (no table holds one) comes out
+// 0 in both.
+
+struct YuvTables {
+    float y[256], gu[256], bu[256], rv[256], gv[256];
+    uint8_t alpha = 0;
+};
+
+inline uint8_t YuvQuantize(float value) {
+    return static_cast<uint8_t>(std::clamp(value, 0.0f, 255.0f));
+}
+
+// One row of tiles: the four luma rows, the two chroma rows they share (rows 0-1 the first, 2-3 the second), n
+// tiles out.
+inline void YuvTileRowScalar(const YuvTables& t, const uint8_t* const yRows[4], const uint8_t* const uRows[2],
+                             const uint8_t* const vRows[2], uint8_t* tiles, uint32_t n) {
+    for (uint32_t i = 0; i < n; ++i, tiles += 64) {
+        uint8_t* ar = tiles;
+        uint8_t* gb = tiles + 32;
+        for (int r = 0; r < 4; ++r) {
+            const uint8_t* yb = yRows[r] + i * 4u;
+            const uint8_t* ub = uRows[r >> 1] + i * 2u;
+            const uint8_t* vb = vRows[r >> 1] + i * 2u;
+            for (int k = 0; k < 4; ++k) {
+                const float luma = t.y[yb[k]];
+                const uint8_t cu = ub[k >> 1];
+                const uint8_t cv = vb[k >> 1];
+                const int o = r * 8 + k * 2;
+                ar[o] = t.alpha;
+                ar[o + 1] = YuvQuantize(luma + t.rv[cv]);
+                gb[o] = YuvQuantize(luma + (t.gv[cv] + t.gu[cu]));
+                gb[o + 1] = YuvQuantize(luma + t.bu[cu]);
+            }
+        }
+    }
+}
+
+#if defined(__aarch64__)
+inline constexpr bool kYuvVector = true;
+
+inline uint32x4_t YuvQuantize4(float32x4_t v) {
+    return vcvtq_u32_f32(vminq_f32(vmaxq_f32(v, vdupq_n_f32(0.0f)), vdupq_n_f32(255.0f)));
+}
+inline uint8x8_t YuvNarrow8(uint32x4_t lo, uint32x4_t hi) {
+    return vmovn_u16(vcombine_u16(vmovn_u32(lo), vmovn_u32(hi)));
+}
+inline float32x4_t YuvGather4(const float* table, const uint8_t* idx) {
+    float32x4_t v = vdupq_n_f32(0.0f);
+    v = vld1q_lane_f32(table + idx[0], v, 0);
+    v = vld1q_lane_f32(table + idx[1], v, 1);
+    v = vld1q_lane_f32(table + idx[2], v, 2);
+    v = vld1q_lane_f32(table + idx[3], v, 3);
+    return v;
+}
+
+// Two tiles (eight pixels a row) at once; a last odd tile through the scalar form.
+inline void YuvTileRowVector(const YuvTables& t, const uint8_t* const yRows[4], const uint8_t* const uRows[2],
+                             const uint8_t* const vRows[2], uint8_t* tiles, uint32_t n) {
+    const uint8x8_t alpha = vdup_n_u8(t.alpha);
+    const uint32_t pairs = n / 2;
+    for (uint32_t p = 0; p < pairs; ++p) {
+        uint8_t* tile0 = tiles + 128u * p;
+        uint8_t* tile1 = tile0 + 64;
+        for (int half = 0; half < 2; ++half) {
+            const uint8_t* ub = uRows[half] + 4u * p;
+            const uint8_t* vb = vRows[half] + 4u * p;
+            // Four chroma samples cover the eight pixels: each twice, side by side.
+            const float32x4_t rv = YuvGather4(t.rv, vb);
+            const float32x4_t g = vaddq_f32(YuvGather4(t.gv, vb), YuvGather4(t.gu, ub));
+            const float32x4_t bu = YuvGather4(t.bu, ub);
+            const float32x4_t rvLo = vzip1q_f32(rv, rv), rvHi = vzip2q_f32(rv, rv);
+            const float32x4_t gLo = vzip1q_f32(g, g), gHi = vzip2q_f32(g, g);
+            const float32x4_t buLo = vzip1q_f32(bu, bu), buHi = vzip2q_f32(bu, bu);
+            for (int rr = 0; rr < 2; ++rr) {
+                const int r = 2 * half + rr;
+                const uint8_t* yb = yRows[r] + 8u * p;
+                const float32x4_t lLo = YuvGather4(t.y, yb), lHi = YuvGather4(t.y, yb + 4);
+                const uint8x8_t red = YuvNarrow8(YuvQuantize4(vaddq_f32(lLo, rvLo)), YuvQuantize4(vaddq_f32(lHi, rvHi)));
+                const uint8x8_t green = YuvNarrow8(YuvQuantize4(vaddq_f32(lLo, gLo)), YuvQuantize4(vaddq_f32(lHi, gHi)));
+                const uint8x8_t blue = YuvNarrow8(YuvQuantize4(vaddq_f32(lLo, buLo)), YuvQuantize4(vaddq_f32(lHi, buHi)));
+                const uint8x8x2_t ar = vzip_u8(alpha, red);    // A R for pixels 0-3, then 4-7
+                const uint8x8x2_t gb = vzip_u8(green, blue);
+                vst1_u8(tile0 + 8 * r, ar.val[0]);
+                vst1_u8(tile1 + 8 * r, ar.val[1]);
+                vst1_u8(tile0 + 32 + 8 * r, gb.val[0]);
+                vst1_u8(tile1 + 32 + 8 * r, gb.val[1]);
+            }
+        }
+    }
+    if ((n & 1u) != 0) {
+        const uint32_t done = 2u * pairs;
+        const uint8_t* const y4[4] = {yRows[0] + 4u * done, yRows[1] + 4u * done, yRows[2] + 4u * done,
+                                      yRows[3] + 4u * done};
+        const uint8_t* const u2[2] = {uRows[0] + 2u * done, uRows[1] + 2u * done};
+        const uint8_t* const v2[2] = {vRows[0] + 2u * done, vRows[1] + 2u * done};
+        YuvTileRowScalar(t, y4, u2, v2, tiles + 64u * done, 1);
+    }
+}
+#else
+inline constexpr bool kYuvVector = false;
+#endif
+
+inline void YuvTileRow(const YuvTables& t, const uint8_t* const yRows[4], const uint8_t* const uRows[2],
+                       const uint8_t* const vRows[2], uint8_t* tiles, uint32_t n, bool vector) {
+#if defined(__aarch64__)
+    if (vector) {
+        YuvTileRowVector(t, yRows, uRows, vRows, tiles, n);
+        return;
+    }
+#endif
+    (void)vector;
+    YuvTileRowScalar(t, yRows, uRows, vRows, tiles, n);
 }
 
 }  // namespace BasaraMovieKernel

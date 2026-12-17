@@ -1,7 +1,9 @@
-// disc_import_jni.cpp - the launcher's way into disc_extract (com.shiinobu.basara.DiscImport).
+// disc_import_jni.cpp - the launcher's way into disc_extract and disc_verify (com.shiinobu.basara.DiscImport).
 #include "disc_extract.h"
+#include "disc_verify.h"
 
 #include <jni.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <cerrno>
@@ -140,6 +142,26 @@ JNIEXPORT void JNICALL Java_com_shiinobu_basara_DiscImport_readGameFile(JNIEnv* 
 
 JNIEXPORT void JNICALL Java_com_shiinobu_basara_DiscImport_closeGame(JNIEnv*, jclass, jlong handle) {
     delete reinterpret_cast<OpenGame*>(handle);
+}
+
+JNIEXPORT jstring JNICALL Java_com_shiinobu_basara_DiscImport_verify(JNIEnv* env, jclass, jint fd, jobject listener) {
+    struct stat st {};
+    const uint64_t size = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) ? static_cast<uint64_t>(st.st_size) : 0;
+    const jmethodID onProgress =
+        env->GetMethodID(env->GetObjectClass(listener), "onProgress", "(JJLjava/lang/String;)Z");
+    const disc::VerifyReport report = disc::Verify(FileReader(fd), size,
+        [&](uint64_t done, uint64_t total, const std::string& file) {
+            jstring name = env->NewStringUTF(file.c_str());
+            const bool go = env->CallBooleanMethod(listener, onProgress, static_cast<jlong>(done),
+                                                   static_cast<jlong>(total), name) == JNI_TRUE;
+            env->DeleteLocalRef(name);
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+                return false;
+            }
+            return go;
+        });
+    return env->NewStringUTF(disc::ReportText(report).c_str());
 }
 
 }  // extern "C"

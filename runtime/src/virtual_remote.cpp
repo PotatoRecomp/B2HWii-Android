@@ -40,6 +40,20 @@ constexpr uint32_t kClUp = 0x0001, kClLeft = 0x0002, kClZR = 0x0004, kClX = 0x00
                    kClB = 0x0040, kClZL = 0x0080, kClR = 0x0200, kClPlus = 0x0400, kClHome = 0x0800,
                    kClMinus = 0x1000, kClL = 0x2000, kClDown = 0x4000, kClRight = 0x8000;
 
+// Gamepad Plays Player 2 (Android Settings > Controls, as SB3 Utage's Two Players): touch plays player 1
+// alone and the gamepads players 2 to 4 in port order, so one pad and the phone make two players. Off: port N
+// plays player N+1 and player 1 also has touch and the keyboard.
+std::atomic<bool> g_touchPlusPad{[] {
+    const char* env = std::getenv("BASARA_TOUCH_PLUS_PAD");
+    return env != nullptr && env[0] == '1';
+}()};
+
+// The PAD port whose gamepad plays `chan`, or -1 for touch only.
+int PadPortForChannel(uint32_t chan) {
+    if (!g_touchPlusPad.load(std::memory_order_relaxed)) return static_cast<int>(chan);
+    return chan == 0 ? -1 : static_cast<int>(chan) - 1;
+}
+
 // The game's own button word, built from the Classic buttons each frame (BASARA_LOG_CLASSIC).
 constexpr uint32_t kGameButtonHold = 0x80564770;
 
@@ -402,14 +416,14 @@ void ApplyMotion(Motion& motion, const Intent& intent, WiiRemoteInput::KpadSampl
     }
 }
 
-void AnnounceLocked(uint32_t chan, bool pad) {
+void AnnounceLocked(uint32_t chan, bool pad, uint32_t port) {
     if (g_announced[chan]) {
         return;
     }
     g_announced[chan] = true;
     const char* source = "keyboard";
     if (pad) {
-        const s32 index = PADGetIndexForPort(chan);
+        const s32 index = PADGetIndexForPort(port);
         SDL_Gamepad* gamepad = index >= 0 ? PADGetSDLGamepadForIndex(static_cast<u32>(index)) : nullptr;
         const char* name = gamepad != nullptr ? SDL_GetGamepadName(gamepad) : nullptr;
         source = name != nullptr ? name : g_keyboardOnAPort ? "keyboard (settings bindings)" : "controller";
@@ -503,7 +517,8 @@ bool Present(uint32_t chan) {
     }
     std::lock_guard<std::mutex> lock(g_mutex);
     RefreshPadsLocked();
-    return chan == 0 || g_pads[chan].err == PAD_ERR_NONE;
+    const int port = PadPortForChannel(chan);
+    return chan == 0 || (port >= 0 && g_pads[port].err == PAD_ERR_NONE);
 }
 
 bool Sample(uint32_t chan, WiiRemoteInput::KpadSample& sample) {
@@ -512,11 +527,12 @@ bool Sample(uint32_t chan, WiiRemoteInput::KpadSample& sample) {
     }
     std::lock_guard<std::mutex> lock(g_mutex);
     RefreshPadsLocked();
-    const bool pad = g_pads[chan].err == PAD_ERR_NONE;
+    const int port = PadPortForChannel(chan);
+    const bool pad = port >= 0 && g_pads[port].err == PAD_ERR_NONE;
     if (chan != 0 && !pad) {
         return false;
     }
-    AnnounceLocked(chan, pad);
+    AnnounceLocked(chan, pad, static_cast<uint32_t>(std::max(port, 0)));
     Intent intent;
     static const bool s_configMap = [] {
         SetGamepadMap(RuntimeConfigFile::GamepadMap().c_str());
@@ -524,7 +540,7 @@ bool Sample(uint32_t chan, WiiRemoteInput::KpadSample& sample) {
     }();
     (void)s_configMap;
     if (pad) {
-        intent = PadIntent(chan, g_pads[chan]);
+        intent = PadIntent(static_cast<uint32_t>(port), g_pads[port]);
     }
     const auto merge = [&intent](const Intent& other) {
         intent.cl |= other.cl;
@@ -598,5 +614,16 @@ bool Sample(uint32_t chan, WiiRemoteInput::KpadSample& sample) {
     }
     return true;
 }
+
+void SetTouchPlusPad(bool on) {
+    if (g_touchPlusPad.exchange(on) != on) {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        for (bool& announced : g_announced) announced = false;  // say again who plays what
+        RT_LOGF(RT_TAG_RUNTIME, "gamepad plays player 2: %s\n",
+                on ? "on (touch plays player 1, the gamepads players 2-4)" : "off");
+    }
+}
+
+int PadPortFor(uint32_t chan) { return chan < PAD_MAX_CONTROLLERS ? PadPortForChannel(chan) : -1; }
 
 } // namespace VirtualRemote

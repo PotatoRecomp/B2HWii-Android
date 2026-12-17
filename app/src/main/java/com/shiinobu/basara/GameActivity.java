@@ -58,6 +58,8 @@ public final class GameActivity extends SDLActivity
     static native void nativeSetGamepadMap(String map);
     /** Settings > Controls > Game Rumble (AppSettings.rumble): 0 off, 1 the game's rumble on the gamepad. */
     static native void nativeSetRumble(int mode);
+    /** Settings > Controls > Gamepad Plays Player 2 (AppSettings.touchPlusPad). */
+    static native void nativeSetTouchPlusPad(boolean on);
     /** Settings > Controls > Controller Test: what SDL made of each pad, one line each ("" before SDL is up). */
     static native String nativeGamepadReport();
 
@@ -1249,6 +1251,7 @@ public final class GameActivity extends SDLActivity
         }
         try {
             nativeSetRumble(settings.rumble());
+            nativeSetTouchPlusPad(settings.touchPlusPad());
         } catch (UnsatisfiedLinkError e) {
             Log.e(TAG, "rumble bridge missing from libmain.so", e);
         }

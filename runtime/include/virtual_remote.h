@@ -47,4 +47,10 @@ void SetTouchSticks(float leftX, float leftY, float rightX, float rightY);
 // Applies to every gamepad; the sticks stay as they are. May be called from any thread.
 void SetGamepadMap(const char* map);
 
+// Gamepad Plays Player 2 (Android Settings > Controls; BASARA_TOUCH_PLUS_PAD=1 at start): touch plays
+// player 1 alone and the gamepads players 2-4. May be called from any thread.
+void SetTouchPlusPad(bool on);
+// The PAD port whose gamepad plays Wii Remote channel `chan`, or -1 when none does (touch only).
+int PadPortFor(uint32_t chan);
+
 } // namespace VirtualRemote

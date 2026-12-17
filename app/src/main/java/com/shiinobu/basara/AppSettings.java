@@ -417,6 +417,9 @@ final class AppSettings {
     /** Settings > Controls > Game Rumble: the game's Wii Remote rumble on the gamepad. 0 off, 1 on (default). */
     int rumble() { return Math.max(0, Math.min(1, prefs.getInt("rumble", 1))); }
     void setRumble(int mode) { prefs.edit().putInt("rumble", mode).commit(); }
+    /** Settings > Controls > Gamepad Plays Player 2: touch plays player 1, the gamepads players 2-4. */
+    boolean touchPlusPad() { return prefs.getBoolean("touch_plus_pad", false); }
+    void setTouchPlusPad(boolean on) { prefs.edit().putBoolean("touch_plus_pad", on).commit(); }
     /** Settings > Controls > Button Labels (PadLayout): -1 by the pad (default), else PadLayout.XBOX/PLAYSTATION/NINTENDO. */
     int padLabels() { return Math.max(-1, Math.min(2, prefs.getInt("pad_labels", -1))); }
     void setPadLabels(int layout) { prefs.edit().putInt("pad_labels", layout).commit(); }

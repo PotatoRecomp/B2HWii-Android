@@ -160,6 +160,12 @@ JNIEXPORT void JNICALL Java_com_shiinobu_basara_GameActivity_nativeSetReduceEffe
 
 void WPAD_HLE_SetRumbleMode(int mode);
 
+// GameActivity.nativeSetTouchPlusPad: Settings > Controls > Gamepad Plays Player 2 (virtual_remote.h).
+JNIEXPORT void JNICALL Java_com_shiinobu_basara_GameActivity_nativeSetTouchPlusPad(JNIEnv*, jclass, jboolean on)
+{
+    VirtualRemote::SetTouchPlusPad(on == JNI_TRUE);
+}
+
 // GameActivity.nativeSetRumble: Settings > Controls > Game Rumble (0 off, 1 the gamepad; hle/input/wpad.cpp).
 JNIEXPORT void JNICALL Java_com_shiinobu_basara_GameActivity_nativeSetRumble(JNIEnv*, jclass, jint mode)
 {

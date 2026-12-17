@@ -1418,6 +1418,10 @@ final class SettingsMenu {
         choiceRow(Tr.t("Game Rumble"), Tr.t("The game's own rumble on a gamepad that can vibrate, or on a real "
                         + "Wii Remote."), new String[] {Tr.t("Off"), Tr.t("Gamepad")}, settings.rumble(), true,
                 which -> settings.setRumble(which));
+        toggleRow(Tr.t("Gamepad Plays Player 2"), Tr.t("The touch controls play player 1 and the first gamepad "
+                        + "player 2 (a second one player 3), for the game's two-player modes on one phone. Off: the "
+                        + "first gamepad plays player 1 with the touch controls and a second gamepad player 2."),
+                settings.touchPlusPad(), on -> settings.setTouchPlusPad(on));
         group(Tr.t("Touch"));
         toggleRow(Tr.t("Touch Controls"), Tr.t("The on-screen Classic Controller."), settings.touchControls(),
                 on -> settings.setTouchControls(on));

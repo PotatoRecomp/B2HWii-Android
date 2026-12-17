@@ -3,6 +3,7 @@
 #include "memory.h"
 #include "hle/controller_status_contract.h"
 #include "runtime_log.h"
+#include "virtual_remote.h"
 #include "wii_remote_input.h"
 
 #include <atomic>
@@ -171,7 +172,8 @@ PPC_NATIVE_OVERRIDE(803D94FC, WPADProbe_HLE, int32_t, (uint32_t chan, uint32_t t
 
 // Game rumble (Android Settings > Controls > Game Rumble: 0 off, 1 the gamepad; the PC overlay's
 // "Controller vibration" too). The game turns a Wii Remote's motor on and off; the change goes to the
-// controller playing that channel, which is aurora's PAD port of the same number (VirtualRemote): a
+// controller playing that channel, aurora's PAD port VirtualRemote::PadPortFor gives (the same number but
+// with Gamepad Plays Player 2): a
 // gamepad's vibrator through SDL (Android: its Vibrator; SDL repeats the request while it is on), or a
 // real Wii Remote's own motor through SDL's Wii driver. As SB3 Utage (WPAD_HLE_* there).
 extern "C" bool PAD_HLE_RumbleEnabled();
@@ -186,7 +188,8 @@ extern "C" uint32_t WPAD_HLE_MotorBits() { return g_wpadMotorBits.load(std::memo
 extern "C" void WPAD_HLE_StopMotors() {
     const uint32_t bits = g_wpadMotorBits.exchange(0, std::memory_order_relaxed);
     for (uint32_t chan = 0; chan < WpadContract::kChannelCount && chan < PAD_CHANMAX; ++chan) {
-        if ((bits & (1u << chan)) != 0) PADControlMotor(chan, PAD_MOTOR_STOP);
+        const int port = VirtualRemote::PadPortFor(chan);
+        if ((bits & (1u << chan)) != 0 && port >= 0) PADControlMotor(static_cast<uint32_t>(port), PAD_MOTOR_STOP);
     }
 }
 
@@ -214,7 +217,8 @@ extern "C" void WPADControlMotor_HLE(uint32_t chan, uint32_t command)
     const uint32_t before = on ? g_wpadMotorBits.fetch_or(bit, std::memory_order_relaxed)
                                : g_wpadMotorBits.fetch_and(~bit, std::memory_order_relaxed);
     if (((before & bit) != 0) == on) return;  // unchanged: the game repeats its command every frame
-    PADControlMotor(chan, on ? PAD_MOTOR_RUMBLE : PAD_MOTOR_STOP);
+    const int port = VirtualRemote::PadPortFor(chan);
+    if (port >= 0) PADControlMotor(static_cast<uint32_t>(port), on ? PAD_MOTOR_RUMBLE : PAD_MOTOR_STOP);
 }
 PPC_NATIVE_OVERRIDE(803D9A2C, WPADControlMotor_HLE, void, (uint32_t chan, uint32_t command), (chan, command));
 

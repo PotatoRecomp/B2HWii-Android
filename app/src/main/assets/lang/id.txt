@@ -1408,3 +1408,7 @@ Tap to show or hide each one. FPS counts the frames the game really draws a seco
 Start the game and load your save first, then come back here or use the game's menu.	Mulai game dan muat save dulu, lalu kembali ke sini atau pakai menu game.
 Every setting back to its default for this phone, touch layout too. The language, game file, translation patch, mods, Gecko codes, saves and installed GPU drivers stay.	Semua pengaturan kembali ke bawaan untuk HP ini, termasuk tata letak sentuh. Bahasa, file game, patch terjemahan, mod, kode Gecko, save dan driver GPU yang terpasang tetap ada.
 0%: invisible while playing, but every control still works and the gear stays as a faint outline. Shown faintly here so you can arrange them.	0%: tidak terlihat saat main, tapi semua kontrol tetap berfungsi dan tombol gerigi tetap tampil samar. Di sini ditampilkan samar agar bisa diatur.
+On the start screen with the game closed: Help and Log > Reset and Clear.	Di layar awal dengan game tertutup: Bantuan dan Log > Reset dan Bersihkan.
+End the game first?	Tutup game dulu?
+The game is still running in the background and uses these files. Progress since your last save is lost.	Game masih berjalan di latar belakang dan memakai file ini. Progres sejak save terakhir akan hilang.
+End Game	Tutup Game

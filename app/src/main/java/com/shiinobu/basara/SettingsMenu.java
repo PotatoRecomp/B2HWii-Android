@@ -465,9 +465,29 @@ final class SettingsMenu {
     }
 
     void resetRow(boolean gameRunning) {
-        actionRow(Tr.t("Reset and Clear"), Tr.t("Reset all settings, clear the HD texture and shader caches, "
-                        + "the testing options or the logs, in one place."),
-                Tr.t("Choose"), () -> DevTools.showReset(activity, gameRunning, () -> show(section)));
+        final String about = Tr.t("Reset all settings, clear the HD texture and shader caches, "
+                + "the testing options or the logs, in one place.");
+        if (gameRunning && inGame) {
+            // Its files are in use while the game runs: say where it is instead of a button that only says so.
+            valueRow(Tr.t("Reset and Clear"), null, about + "\n" + Tr.t("On the start screen with the game closed: "
+                    + "Help and Log > Reset and Clear."), Tr.t("Choose"), false, null);
+            return;
+        }
+        actionRow(Tr.t("Reset and Clear"), about, Tr.t("Choose"), () -> {
+            if (gameRunning && activity instanceof LauncherActivity) {
+                // The game waits in the background: end it first (asked), then the choices.
+                new Sheet(activity, Tr.t("End the game first?"), Tr.t("The game is still running in the background "
+                        + "and uses these files. Progress since your last save is lost."))
+                        .action(Tr.t("End Game"), null, true, true, () -> {
+                            ((LauncherActivity) activity).endGame();
+                            DevTools.showReset(activity, false, () -> show(section));
+                        })
+                        .action(Tr.t("Cancel"), null, false, false, null)
+                        .show();
+                return;
+            }
+            DevTools.showReset(activity, gameRunning, () -> show(section));
+        });
     }
 
     /** The testing options in env.txt (DevTools), for what the developer asks a tester to try. */

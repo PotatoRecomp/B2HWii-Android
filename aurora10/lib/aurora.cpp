@@ -1075,9 +1075,11 @@ bool present_presentation_job(const PresentationJob& job) {
         const int rotation = webgpu::surface_rotation();
         const bool swapAxes = rotation == 90 || rotation == 270;
         const auto& surfaceConfig = webgpu::g_graphicsConfig.surfaceConfiguration;
-        // The copy fills the surface configuration's size, the swapchain's here (no PowerVR rounding).
-        const uint32_t imageWidth = swapAxes ? surfaceConfig.height : surfaceConfig.width;
-        const uint32_t imageHeight = swapAxes ? surfaceConfig.width : surfaceConfig.height;
+        // The copy fills the swapchain image, smaller than the surface with AURORA_PRESENT_SCALE.
+        const uint32_t imageWidth = acquired->texture ? acquired->texture.GetWidth()
+                                                      : (swapAxes ? surfaceConfig.height : surfaceConfig.width);
+        const uint32_t imageHeight = acquired->texture ? acquired->texture.GetHeight()
+                                                       : (swapAxes ? surfaceConfig.width : surfaceConfig.height);
         if (job.lite) {
           // AURORA_PRESENT_LITE: the picture (source size) and ImGui's overlay each drawn into their
           // place, scaled and rotated the way the whole full-size snapshot would have been: a rectangle

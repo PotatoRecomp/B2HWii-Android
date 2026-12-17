@@ -1345,6 +1345,25 @@ bool take_vsync_change() noexcept {
   return true;
 }
 
+// AURORA_PRESENT_SCALE=f (opt-in, 0.25 to 0.99; Android, aurora's Vulkan backend): the swapchain is made f times
+// the window in each direction and Android's compositor scales its images up to the window (the Vulkan loader
+// asks for SCALE_TO_WINDOW). Everything aurora draws keeps its size; only the presentation pass, which writes
+// every swapchain pixel, writes f*f of them. On a Mali-G52 MC2 that pass cost 2.1-6.9 ms at 2408x1080 against
+// a 1070x480 game picture (vivo V2109, "gpu passes", 2026-12-16). The display then scales the picture (and the
+// ImGui overlay) up itself, which changes how it looks, and a phone whose composer cannot scale a layer
+// composes it on the GPU instead: off unless asked for.
+static float present_scale() noexcept {
+  static const float scale = [] {
+    const char* v = std::getenv("AURORA_PRESENT_SCALE");
+    if (v == nullptr || v[0] == '\0') {
+      return 1.f;
+    }
+    const float f = std::strtof(v, nullptr);
+    return f >= 0.25f && f < 1.f ? f : 1.f;
+  }();
+  return vulkan_backend_active() ? scale : 1.f;
+}
+
 void resize_swapchain(uint32_t width, uint32_t height, uint32_t native_width, uint32_t native_height, bool force) {
   if (!g_surface || !g_device || width == 0 || height == 0 || native_height == 0 || native_width == 0) {
     return;
@@ -1396,6 +1415,12 @@ void resize_swapchain(uint32_t width, uint32_t height, uint32_t native_width, ui
     g_graphicsConfig.surfaceConfiguration.height = native_height;
     auto surfaceConfiguration = g_graphicsConfig.surfaceConfiguration;
     surfaceConfiguration.device = g_device;
+    if (const float scale = present_scale(); scale < 1.f) {
+      surfaceConfiguration.width = std::max(1u, static_cast<uint32_t>(std::lround(surfaceConfiguration.width * scale)));
+      surfaceConfiguration.height = std::max(1u, static_cast<uint32_t>(std::lround(surfaceConfiguration.height * scale)));
+      Log.info("Swapchain {}x{} for the {}x{} window, scaled up by the compositor (AURORA_PRESENT_SCALE={:.2f})",
+               surfaceConfiguration.width, surfaceConfiguration.height, native_width, native_height, scale);
+    }
     g_surface.Configure(&surfaceConfiguration);
   }
   if (!sizeChanged) {

@@ -5481,6 +5481,17 @@ void wgpuSurfaceConfigure(WGPUSurface surface, const WGPUSurfaceConfiguration* c
   VkExtent2D extent{config->width, config->height};
   if (caps.currentExtent.width != UINT32_MAX) {
     extent = caps.currentExtent;
+    // AURORA_PRESENT_SCALE (webgpu/gpu.cpp resize_swapchain): asked smaller than the window in both
+    // directions, the swapchain takes the asked size; Android scales its images up to the window.
+    static const bool scaleAsked = [] {
+      const char* v = std::getenv("AURORA_PRESENT_SCALE");
+      return v != nullptr && v[0] != '\0';
+    }();
+    if (scaleAsked && config->width != 0 && config->height != 0 && config->width < extent.width &&
+        config->height < extent.height && config->width >= caps.minImageExtent.width &&
+        config->height >= caps.minImageExtent.height) {
+      extent = {config->width, config->height};
+    }
   }
   // Android reports a landscape window on a portrait panel as a 90/270 degree currentTransform.
   // Rendering is never pre-rotated here, so ask for the identity transform and the window's own size

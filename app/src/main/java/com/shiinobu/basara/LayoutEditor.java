@@ -17,7 +17,9 @@ import android.widget.TextView;
  * control's), the controls' opacity, the left stick's mode, Reset, Cancel and Save. The controls
  * themselves are dragged and pinched on TouchControlsView. The panel sits at the top and moves to the
  * bottom when the selected control is under it, and fades while a control is being dragged. Opacity goes
- * down to 0%: invisible in play, every control still working, for a player who knows the layout by heart.
+ * down to 0%: invisible in play, every control still working, for a player who knows the layout by heart
+ * (the gear stays as a faint outline, the way to the menu). The panel takes the menus' look (Look,
+ * docs-ui/DESIGN.md §6): 48 dp buttons, Save as the crimson one.
  */
 final class LayoutEditor implements TouchControlsView.EditListener {
     interface Host {
@@ -51,34 +53,33 @@ final class LayoutEditor implements TouchControlsView.EditListener {
 
         panel = new LinearLayout(activity);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(14), dp(10), dp(14), dp(10));
-        panel.setBackground(Ui.box(activity, Color.argb(242, 14, 16, 20), Ui.BORDER_STRONG, 14));
+        panel.setPadding(dp(16), dp(8), dp(12), dp(10));
+        panel.setBackground(Look.box(activity, 0xF216110F, Look.GOLD_DIM));
         panel.setElevation(dp(6));
         panel.setClickable(true);
 
         // 1: title, what is selected, how it works.
         final LinearLayout head = new LinearLayout(activity);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.addView(Ui.icon(activity, R.drawable.ic_move, Ui.TEXT, 16));
-        final TextView title = Ui.text(activity, Tr.t("Edit Layout"), 14, Ui.TEXT);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        head.addView(title, margins(dp(8), 0));
-        selection = Ui.text(activity, "", 12, Ui.TEXT);
-        selection.setTypeface(Ui.MEDIUM);
+        head.addView(new Look.Glyph(activity, Look.Glyph.MOVE, Look.GOLD, 1.75f), new LinearLayout.LayoutParams(dp(18), dp(18)));
+        final TextView title = Look.heading(activity, Tr.t("Edit Layout"), 16);
+        head.addView(title, margins(dp(10), 0));
+        selection = Look.bold(activity, "", 12, Look.GOLD_LIGHT);
+        selection.setSingleLine(true);
         selection.setPadding(dp(10), dp(3), dp(10), dp(3));
-        selection.setBackground(Ui.box(activity, Ui.ACTIVE, Ui.BORDER_STRONG, 10));
+        selection.setBackground(Look.box(activity, Look.PANEL_HI, Look.BORDER));
         head.addView(selection, margins(dp(10), 0));
-        final TextView hint = Ui.text(activity, Tr.t("Drag to move · Pinch to resize"), 11, Ui.MUTED);
+        final TextView hint = Look.text(activity, Tr.t("Drag to move · Pinch to resize"), 11, Look.MUTED);
         hint.setGravity(Gravity.END);
         hint.setSingleLine(true);
         hint.setEllipsize(android.text.TextUtils.TruncateAt.END);
         head.addView(hint, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         // Moves the panel between the top and the bottom, off whatever it covers.
         final TextView swap = chip("⇅", v -> place(!atBottom));
-        swap.setTextSize(15);
-        swap.setPadding(dp(10), dp(2), dp(10), dp(2));
+        swap.setTextSize(16);
+        swap.setMinWidth(dp(Look.TOUCH));
         swap.setContentDescription(Tr.t("Move panel"));
-        head.addView(swap, margins(dp(10), 0));
+        head.addView(swap, margins(dp(8), 0));
         panel.addView(head, Ui.matchWidth(0));
 
         // 2: size and opacity side by side.
@@ -95,8 +96,8 @@ final class LayoutEditor implements TouchControlsView.EditListener {
         sliders.addView(sliderGroup(Tr.t("Opacity"), opacity, opacityValue), second);
         panel.addView(sliders, Ui.matchWidth(dp(8)));
         // Only at 0%: the controls vanish in play, so say they still work and why they still show here.
-        invisibleNote = Ui.text(activity, Tr.t("0%: invisible while playing, but every control still works. "
-                + "Shown faintly here so you can arrange them."), 11, Ui.MUTED);
+        invisibleNote = Look.text(activity, Tr.t("0%: invisible while playing, but every control still works and "
+                + "the gear stays as a faint outline. Shown faintly here so you can arrange them."), 12, Look.MUTED);
         invisibleNote.setVisibility(View.GONE);
         panel.addView(invisibleNote, Ui.matchWidth(dp(4)));
         size.setOnSeekBarChangeListener(new Listener() {
@@ -118,27 +119,33 @@ final class LayoutEditor implements TouchControlsView.EditListener {
         // 3: stick mode and resets on the left, Cancel and Save on the right.
         final LinearLayout actions = new LinearLayout(activity);
         actions.setGravity(Gravity.CENTER_VERTICAL);
+        final Ui.FlowLayout chips = new Ui.FlowLayout(activity, dp(6));
         stickChip = chip("", v -> {
             touch.setFixedStick(!touch.fixedStick());
             refresh();
         });
-        actions.addView(stickChip);
+        chips.addView(stickChip);
         resetChip = chip(Tr.t("Reset Control"), v -> {
             final String key = touch.selected();
             if (key == null) return;
             touch.resetElement(key);
             refresh();
         });
-        actions.addView(resetChip, margins(dp(6), 0));
-        actions.addView(chip(Tr.t("Reset All"), v -> {
+        chips.addView(resetChip);
+        chips.addView(chip(Tr.t("Reset All"), v -> {
             touch.resetElement(null);
             touch.beginScaleAll();
             refresh();
-        }), margins(dp(6), 0));
-        actions.addView(new View(activity), new LinearLayout.LayoutParams(0, 1, 1f));
-        actions.addView(Ui.button(activity, 0, Tr.t("Cancel"), Ui.PLAIN, v -> cancel()));
-        actions.addView(Ui.button(activity, R.drawable.ic_save, Tr.t("Save"), Ui.PRIMARY, v -> save()), margins(dp(8), 0));
-        panel.addView(actions, Ui.matchWidth(dp(8)));
+        }));
+        actions.addView(chips, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final TextView cancelButton = Look.outline(activity, Tr.t("Cancel"), Look.TEXT2, Look.BORDER, v -> cancel());
+        cancelButton.setMinWidth(dp(88));
+        actions.addView(cancelButton, margins(dp(8), 0));
+        final TextView saveButton = Look.primary(activity, Tr.t("Save"), v -> save());
+        saveButton.setMinHeight(dp(Look.TOUCH));
+        saveButton.setMinWidth(dp(96));
+        actions.addView(saveButton, margins(dp(8), 0));
+        panel.addView(actions, Ui.matchWidth(dp(6)));
 
         root.addView(panel, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
@@ -159,7 +166,7 @@ final class LayoutEditor implements TouchControlsView.EditListener {
         touch.setFixedStick(savedFixed);
         touch.setEditMode(true);
         touch.beginScaleAll();
-        final int width = Math.min(dp(620), Math.round(activity.getResources().getDisplayMetrics().widthPixels * 0.72f));
+        final int width = Math.min(dp(680), Math.round(activity.getResources().getDisplayMetrics().widthPixels * 0.8f));
         panel.getLayoutParams().width = width;
         place(false);
         panel.setAlpha(1f);
@@ -267,24 +274,26 @@ final class LayoutEditor implements TouchControlsView.EditListener {
     private LinearLayout sliderGroup(String label, SeekBar bar, TextView value) {
         final LinearLayout row = new LinearLayout(activity);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        final TextView name = Ui.caption(activity, label);
+        final TextView name = Look.label(activity, label);
+        name.setPadding(0, 0, 0, 0);
         row.addView(name);
-        final LinearLayout.LayoutParams minus = new LinearLayout.LayoutParams(dp(30), dp(30));
-        minus.leftMargin = dp(8);
+        final LinearLayout.LayoutParams minus = new LinearLayout.LayoutParams(dp(40), dp(Look.TOUCH));
+        minus.leftMargin = dp(6);
         row.addView(stepButton("−", bar, -1), minus);
-        row.addView(bar, new LinearLayout.LayoutParams(0, dp(32), 1f));
-        row.addView(stepButton("+", bar, 1), new LinearLayout.LayoutParams(dp(30), dp(30)));
+        row.addView(bar, new LinearLayout.LayoutParams(0, dp(Look.TOUCH), 1f));
+        row.addView(stepButton("+", bar, 1), new LinearLayout.LayoutParams(dp(40), dp(Look.TOUCH)));
         row.addView(value, margins(dp(4), 0));
         return row;
     }
 
     /** A round − or + beside a slider: one step, for exact sizes without a steady finger. */
     private TextView stepButton(String sign, SeekBar bar, int direction) {
-        final TextView b = Ui.text(activity, sign, 16, Ui.TEXT);
+        final TextView b = Look.bold(activity, sign, 18, Look.TEXT2);
         b.setGravity(Gravity.CENTER);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setBackground(Ui.touchBox(activity, Ui.SURFACE, Ui.BORDER_STRONG, 15));
-        b.setLayoutParams(new LinearLayout.LayoutParams(dp(30), dp(30)));
+        b.setBackground(Look.touchInset(activity, Look.PANEL, Look.BORDER, 6));
+        b.setContentDescription(direction < 0 ? Tr.t("Less") : Tr.t("More"));
+        b.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(Look.TOUCH)));
+        Look.focusable(b, null);
         b.setOnClickListener(v -> {
             final int next = Math.max(0, Math.min(bar.getMax(), bar.getProgress() + direction));
             if (next == bar.getProgress()) return;
@@ -298,29 +307,22 @@ final class LayoutEditor implements TouchControlsView.EditListener {
     private SeekBar slider(int min, int max) {
         final SeekBar bar = new SeekBar(activity);
         bar.setMax((max - min) / STEP);
-        bar.setProgressTintList(ColorStateList.valueOf(Ui.TEXT));
-        bar.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
-        bar.setProgressBackgroundTintList(ColorStateList.valueOf(Ui.BORDER_STRONG));
+        bar.setProgressTintList(ColorStateList.valueOf(Look.GOLD));
+        bar.setThumbTintList(ColorStateList.valueOf(Look.GOLD_LIGHT));
+        bar.setProgressBackgroundTintList(ColorStateList.valueOf(Look.BORDER));
         return bar;
     }
 
     private TextView value() {
-        final TextView v = Ui.text(activity, "", 12, Ui.TEXT);
-        v.setTypeface(Ui.MONO);
+        final TextView v = Look.bold(activity, "", 13, Look.GOLD_LIGHT);
         v.setGravity(Gravity.END);
         v.setMinWidth(dp(40));
         return v;
     }
 
     private TextView chip(String label, View.OnClickListener onClick) {
-        final TextView chip = Ui.text(activity, label, 12, Ui.TEXT);
-        chip.setTypeface(Ui.MEDIUM);
-        chip.setGravity(Gravity.CENTER);
-        chip.setSingleLine(true);
-        chip.setPadding(dp(10), dp(7), dp(10), dp(7));
-        chip.setBackground(Ui.touchBox(activity, Ui.SURFACE, Ui.BORDER_STRONG, 8));
-        chip.setOnClickListener(onClick);
-        return chip;
+        // Drawn 36 dp tall, 48 to touch (Look.small).
+        return Look.small(activity, label, Look.TEXT2, Look.BORDER, onClick);
     }
 
     private LinearLayout.LayoutParams margins(int left, int top) {

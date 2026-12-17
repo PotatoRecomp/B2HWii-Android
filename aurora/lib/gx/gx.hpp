@@ -284,6 +284,10 @@ struct AttrArray {
   u8 stride;
   bool le = true;
   gfx::Range cachedRange;
+  // Basara: the bytes the cached upload holds (the size it was pushed at) and the guest write generation sampled
+  // before it was taken (BASARA_GX_ARRAY_SHRINK_KEEP, command_processor.cpp). Only meaningful while cachedRange is set.
+  u32 cachedBytes = 0;
+  u64 cachedGeneration = 0;
 };
 inline bool operator==(const AttrArray& lhs, const AttrArray& rhs) {
   return lhs.data == rhs.data && lhs.size == rhs.size && lhs.stride == rhs.stride && lhs.le == rhs.le;
@@ -434,6 +438,9 @@ struct GXState {
   u8 numTevStages = 0;
   u8 numTexGens = 0;
   bool stateDirty = true;
+  // Basara: a vertex array was rebound or invalidated since the last unmerged draw. Only draws that read the arrays
+  // from the GPU (vertex pulling) need a new draw for it; stateDirty covers everything else.
+  bool arraysDirty = false;
   // Bumped by the decoded register writes that feed populate_pipeline_config, and by nothing else.
   u32 pipelineStateGeneration = next_gx_state_epoch();
   std::array<u32, 0x100> bpRegCache = [] {

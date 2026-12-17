@@ -1,6 +1,7 @@
 #include <absl/container/flat_hash_set.h>
 #include <array>
 #include "command_processor.hpp"
+#include "decode_memo.hpp"
 #include "fill2d.hpp"
 #include "gx_thread.hpp"
 
@@ -310,6 +311,32 @@ static inline void mark_pipeline_state_dirty() noexcept {
     }                                                                                                                  \
   } while (0)
 
+// Basara: XF memory loads (matrices, lights) dirty the draw state only when they store new bits. Games load a draw's
+// matrices before every draw or display list whether or not they moved (a HUD's sprites, a model's parts sharing a
+// bone), and a load of the values already held kept the next draw out of a merge, as if the draw had moved. The XF
+// registers above 0x1000 already skip unchanged writes (handle_xf). Compared as bits, so the uniform block a merged
+// draw shares is exactly the one it would have built. BASARA_GX_XF_SAME_CLEAN (default on; =0 every load dirties the
+// draw state, as before). Read at the first XF load.
+static bool xf_same_clean() noexcept {
+  static const bool on = [] {
+    const char* v = std::getenv("BASARA_GX_XF_SAME_CLEAN");
+    const bool clean = v == nullptr || v[0] != '0';
+    Log.info("XF matrix and light loads {} (BASARA_GX_XF_SAME_CLEAN={})",
+             clean ? "of the values held leave the draw state clean" : "always dirty the draw state", clean ? 1 : 0);
+    return clean;
+  }();
+  return on;
+}
+
+// Stores `len` XF words at `dst` (contiguous floats); true when the draw state has to be dirtied for it.
+static bool store_xf_words(f32* dst, const u8* data, u32 len, bool bigEndian) noexcept {
+  std::array<f32, 16> words;
+  for (u32 i = 0; i < len; i++) {
+    words[i] = read_f32(data + i * 4, bigEndian);
+  }
+  return decode_memo::store_words(dst, words.data(), len) || !xf_same_clean();
+}
+
 static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
   if (addr < 0x78) {
     // Position matrices (0x0000 - 0x0077)
@@ -320,10 +347,9 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
     XF_REQUIRE(startOffset == 0 && len == 12, "XF: PosMtx sub-copy unsupported: offs={}, len={}", startOffset, len);
     auto& mtx = g_gxState.pnMtx[mtxIdx].pos;
     f32* flat = reinterpret_cast<f32*>(&mtx);
-    for (u32 i = 0; i < len; i++) {
-      flat[i] = read_f32(data + i * 4, bigEndian);
+    if (store_xf_words(flat, data, len, bigEndian)) {
+      g_gxState.stateDirty = true;
     }
-    g_gxState.stateDirty = true;
     return true;
   } else if (addr < 0x0F0) {
     // Texture matrices (0x078-0x0EF)
@@ -337,10 +363,9 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
     // Determine if 2x4 or 3x4 from count
     auto& mtx = g_gxState.texMtxs[mtxIdx];
     f32* flat = reinterpret_cast<f32*>(&mtx);
-    for (u32 i = 0; i < len; i++) {
-      flat[i] = read_f32(data + i * 4, bigEndian);
+    if (store_xf_words(flat, data, len, bigEndian)) {
+      g_gxState.stateDirty = true;
     }
-    g_gxState.stateDirty = true;
     return true;
   } else if (addr >= 0x400 && addr < 0x45A) {
     // Normal matrices (0x400-0x459)
@@ -352,15 +377,18 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
     XF_REQUIRE(startOffset == 0 && len == 9, "XF: NrmMtx sub-copy unsupported: offs={}, len={}", startOffset, len);
     auto& mtx = g_gxState.pnMtx[mtxIdx].nrm;
     f32* flat = reinterpret_cast<f32*>(&mtx);
+    bool changed = !xf_same_clean();
     for (u32 i = 0; i < len; i++) {
       u32 xfIdx = i;
       u32 row = xfIdx / 3;
       u32 col = xfIdx % 3;
       if (row < 3) {
-        flat[row * 4 + col] = read_f32(data + i * 4, bigEndian);
+        changed |= decode_memo::store_word(flat[row * 4 + col], read_f32(data + i * 4, bigEndian));
       }
     }
-    g_gxState.stateDirty = true;
+    if (changed) {
+      g_gxState.stateDirty = true;
+    }
     return true;
   } else if (addr >= 0x500 && addr < 0x5F0) {
     // Post-transform texture matrices (0x500-0x5EF)
@@ -371,10 +399,9 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
     XF_REQUIRE(startOffset == 0 && len == 12, "XF: PTTexMtx sub-copy unsupported: offs={}, len={}", startOffset, len);
     auto& mtx = g_gxState.ptTexMtxs[mtxIdx];
     f32* flat = reinterpret_cast<f32*>(&mtx);
-    for (u32 i = 0; i < len; i++) {
-      flat[startOffset + i] = read_f32(data + i * 4, bigEndian);
+    if (store_xf_words(flat + startOffset, data, len, bigEndian)) {
+      g_gxState.stateDirty = true;
     }
-    g_gxState.stateDirty = true;
     return true;
   } else if (addr >= 0x600 && addr < 0x680) {
     // Lights (0x600-0x67F) - 8 lights, 16 values each
@@ -385,6 +412,8 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
     XF_REQUIRE(startOffset + len <= 0x10,
                "XF: Light copy that crosses across light boundaries unsupported: offs={}, len={}", startOffset, len);
     auto& light = g_gxState.lights[lightIdx];
+    // Copied whole and compared as bytes after the stores below (xf_same_clean): unequal padding only dirties.
+    const auto before = light;
     for (u32 i = 0; i < len; i++) {
       u32 field = startOffset + i;
       f32 val = read_f32(data + i * 4, bigEndian);
@@ -433,8 +462,10 @@ static bool copy_xf_data(u32 addr, const u8* data, u32 len, bool bigEndian) {
         break; // padding (0-2)
       }
     }
-    g_gxState.preparedLightsDirty = true;
-    g_gxState.stateDirty = true;
+    if (!xf_same_clean() || std::memcmp(&before, &light, sizeof(light)) != 0) {
+      g_gxState.preparedLightsDirty = true;
+      g_gxState.stateDirty = true;
+    }
     return true;
   }
   return false;
@@ -573,12 +604,16 @@ static void handle_cp(u8 addr, u32 value, bool bigEndian);
 static void handle_xf(const u8* data, u32& pos, u32 size, bool bigEndian);
 static bool handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndian);
 static bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian);
+static inline void mark_arrays_dirty() noexcept;
 
 // NSMBW: time spent decoding GX commands (and waiting for the renderer lock first), and draws
 // decoded, for the runtime's BASARA_LOG_FPS breakdown.
-std::atomic<uint64_t> g_statProcessNanos{0}, g_statLockNanos{0}, g_statDraws{0};
+std::atomic<uint64_t> g_statLockNanos{0};
 std::atomic<uint64_t> g_statProcessTotalNanos{0};  // never reset: slow-frame breakdowns take deltas
 std::atomic<uint64_t> g_statDrawsTotal{0};          // never reset: the performance overlay takes deltas
+// What AuroraTakeGxStats last handed out of the two totals above: its "since the last call" figures are the totals'
+// deltas (they used to be two more counters, each added to beside its total).
+std::atomic<uint64_t> g_statTakenProcessNanos{0}, g_statTakenDraws{0};
 std::atomic<bool> g_statTimingForced{false};        // the performance overlay is showing
 thread_local int t_statDepth = 0;  // only the outermost of nested process()/raw draws counts
 // Timed on Windows always (the slow-frame log splits a frame into GX and the rest), elsewhere only
@@ -624,20 +659,56 @@ constexpr uint32_t kStatSampleEvery = 16;
 thread_local uint32_t t_statCalls = 0;
 thread_local bool t_statSampled = false;  // the current outermost call is being timed
 
+// While StatTiming() is on, the accounting itself was a cost the profiles measured: two atomic adds per draw for the
+// draw counters plus three per outermost call, and two more counter reads per call around the renderer lock. On the
+// Poco X6's pgo21 battle profile (FPS overlay on) the atomic adds alone were 1.9% of the game thread
+// (__aarch64_ldadd8_relax under fifo::process), at 20 ns a counter read. BASARA_GX_STAT_BATCH (default on; =0 as
+// before): draws are counted in a plain per-thread counter and added to the total once, when the outermost call
+// ends; the lock is tried first and its wait only timed when it was held (an uncontended lock waited for nothing).
+// The totals come out the same; a reader mid-call sees that call's draws only when it ends. Read at the first
+// timed call, after the runtime has applied env.txt.
+static bool StatBatch() {
+  static const bool on = [] {
+    const char* v = std::getenv("BASARA_GX_STAT_BATCH");
+    const bool batch = v == nullptr || v[0] != '0';
+    Log.info("GX stats: {} (BASARA_GX_STAT_BATCH={})",
+             batch ? "draws counted per call, lock timed only when held" : "one atomic add per draw", batch ? 1 : 0);
+    return batch;
+  }();
+  return on;
+}
+thread_local uint64_t t_statPendingDraws = 0;  // counted but not yet in g_statDrawsTotal (StatBatch)
+
+static inline void note_stat_draw() noexcept {
+  if (StatBatch()) LIKELY {
+    ++t_statPendingDraws;
+  } else {
+    g_statDrawsTotal.fetch_add(1, std::memory_order_relaxed);
+  }
+}
+
 struct ProcessTimer {
   uint64_t start = 0;
+  bool counted = false;  // took part in the depth count, so the destructor gives it back even if StatTiming() flipped
   ProcessTimer() {
-    if (StatTiming() && t_statDepth++ == 0) {
-      t_statSampled = ++t_statCalls % kStatSampleEvery == 0;
-      if (t_statSampled) start = stat_now_ns();
+    if (StatTiming()) {
+      counted = true;
+      if (t_statDepth++ == 0) {
+        t_statSampled = ++t_statCalls % kStatSampleEvery == 0;
+        if (t_statSampled) start = stat_now_ns();
+      }
     }
   }
   ~ProcessTimer() {
-    if (StatTiming() && --t_statDepth == 0 && t_statSampled) {
-      const uint64_t elapsed = (stat_now_ns() - start) * kStatSampleEvery;
-      g_statProcessTotalNanos.fetch_add(elapsed, std::memory_order_relaxed);
-      g_statProcessNanos.fetch_add(elapsed,
-                                   std::memory_order_relaxed);
+    if (counted && --t_statDepth == 0) {
+      if (t_statSampled) {
+        const uint64_t elapsed = (stat_now_ns() - start) * kStatSampleEvery;
+        g_statProcessTotalNanos.fetch_add(elapsed, std::memory_order_relaxed);
+      }
+      if (t_statPendingDraws != 0) {
+        g_statDrawsTotal.fetch_add(t_statPendingDraws, std::memory_order_relaxed);
+        t_statPendingDraws = 0;
+      }
     }
   }
 };
@@ -666,10 +737,14 @@ uint32_t process(const u8* data, u32 size, bool bigEndian) {
   ProcessTimer timer;
   // Everything decoded here mutates renderer state (GX state, the recorded command lists and the mapped staging buffers), so take the renderer GPU mutex once for the whole drain rather than once per draw command.
   const bool timeLock = StatTiming() && t_statDepth == 1 && t_statSampled;
-  const uint64_t lockStart = timeLock ? stat_now_ns() : 0;
-  std::lock_guard gpuLock(aurora::renderer_gpu_mutex());
-  if (timeLock) {
+  std::unique_lock<std::recursive_mutex> gpuLock(aurora::renderer_gpu_mutex(), std::defer_lock);
+  // StatBatch: a lock taken at the first try had no wait to time.
+  if (timeLock && !(StatBatch() && gpuLock.try_lock())) {
+    const uint64_t lockStart = stat_now_ns();
+    gpuLock.lock();
     g_statLockNanos.fetch_add((stat_now_ns() - lockStart) * kStatSampleEvery, std::memory_order_relaxed);
+  } else if (!gpuLock.owns_lock()) {
+    gpuLock.lock();
   }
   u32 pos = 0;
 
@@ -779,7 +854,7 @@ uint32_t process(const u8* data, u32 size, bool bigEndian) {
       // A merged draw retains its previous array uploads. Force a new draw so
       // handle_draw_unmerged observes the invalidation and uploads fresh data.
       // Pipeline configuration itself did not change.
-      g_gxState.stateDirty = true;
+      mark_arrays_dirty();
       break;
     }
 
@@ -2362,28 +2437,66 @@ static bool array_rebind_keeps_pipeline() {
   return keep;
 }
 
+// Basara: a rebind to the same base with a span no longer than its cached upload (decode_memo::ArrayRebind::Shrink)
+// keeps that upload and leaves the draw state clean, so the next draw neither copies the array again nor stays out of
+// a merge. The HLE binds maxIdx * stride + element bytes per display list, so consecutive lists of one mesh rebind
+// its arrays at every change of their largest index (about 1.1 million rebinds in 10 s of the Poco X6's pgo21 battle).
+// The kept upload holds the same bytes only if nothing wrote them since it was taken: it is kept only while the
+// array's guest write generation is the one sampled before the upload (the texture caches' rule), never for an
+// untracked range (the runtime's packed copies). A game that rewrites a vertex array without a cache flush and
+// without GXInvalidateVtxCache, between two lists, would show the older vertices, which a span change used to
+// pick up by chance: so BASARA_GX_ARRAY_SHRINK_KEEP is off by default (=1 turns it on). Read at the first rebind.
+static bool array_shrink_keep() {
+  static const bool on = [] {
+    const char* v = std::getenv("BASARA_GX_ARRAY_SHRINK_KEEP");
+    const bool keep = v != nullptr && v[0] == '1';
+    Log.info("Array rebinds to a shorter span {} their cached upload (BASARA_GX_ARRAY_SHRINK_KEEP={})",
+             keep ? "keep" : "drop", keep ? 1 : 0);
+    return keep;
+  }();
+  return on;
+}
+
+// A rebound or invalidated vertex array keeps the next draw out of a merge: with no vertex loader in the 1.0 renderer
+// every draw reads its arrays on the GPU (aurora's BASARA_GX_DECODED_MERGE has nothing to act on here).
+static inline void mark_arrays_dirty() noexcept { g_gxState.stateDirty = true; }
+
 // While StatTiming() is on (BASARA_LOG_FPS, the performance overlay): the memo's misses and the rebinds that kept
-// it, logged about every 10 s from the miss path, so a log shows what the memo saves.
-static std::atomic<uint64_t> g_statPipelineResolves{0}, g_statArrayKeeps{0};
+// it, logged about every 10 s from the miss path, so a log shows what the memo saves; and the rebinds by kind
+// (decode_memo::ArrayRebind), which tell what BASARA_GX_ARRAY_SHRINK_KEEP can save. Plain counters: the decode only
+// ever runs under the renderer lock (process(), submit_raw_draw), as the memo itself does. They were atomic adds,
+// one per rebind, 110,000 a second in a battle.
+static uint64_t g_statPipelineResolves = 0, g_statArrayKeeps = 0, g_statArrayShrinkKept = 0;
+static std::array<uint64_t, 5> g_statArrayRebinds{};  // by decode_memo::ArrayRebind
 static void note_pipeline_resolve() {
-  const uint64_t resolves = g_statPipelineResolves.fetch_add(1, std::memory_order_relaxed) + 1;
+  const uint64_t resolves = ++g_statPipelineResolves;
   if ((resolves & 1023u) != 0) {
     return;
   }
-  // Only ever reached under the FIFO lock, as the memo itself is.
-  static uint64_t lastNs = 0, lastResolves = 0, lastKeeps = 0;
+  static uint64_t lastNs = 0, lastResolves = 0, lastKeeps = 0, lastShrinkKept = 0;
+  static std::array<uint64_t, 5> lastRebinds{};
   const uint64_t now = stat_now_ns();
-  const uint64_t keeps = g_statArrayKeeps.load(std::memory_order_relaxed);
+  const uint64_t keeps = g_statArrayKeeps;
   if (lastNs != 0 && now - lastNs < 10'000'000'000ull) {
     return;
   }
   if (lastNs != 0) {
     Log.info("Pipeline memo: {} resolves the long way, {} array rebinds kept the memo, in {} ms",
              resolves - lastResolves, keeps - lastKeeps, (now - lastNs) / 1'000'000u);
+    using decode_memo::ArrayRebind;
+    const auto delta = [&](ArrayRebind kind) {
+      return g_statArrayRebinds[static_cast<size_t>(kind)] - lastRebinds[static_cast<size_t>(kind)];
+    };
+    Log.info("Array rebinds: {} same base shorter, {} same base longer, {} another array, {} byte order; {} kept "
+             "their upload",
+             delta(ArrayRebind::Shrink), delta(ArrayRebind::Grow), delta(ArrayRebind::NewBase),
+             delta(ArrayRebind::NewOrder), g_statArrayShrinkKept - lastShrinkKept);
   }
   lastNs = now;
   lastResolves = resolves;
   lastKeeps = keeps;
+  lastShrinkKept = g_statArrayShrinkKept;
+  lastRebinds = g_statArrayRebinds;
 }
 
 // Resolving a pipeline the long way costs a ~2.7KB zero-init, a full populate_pipeline_config, an XXH3 over the whole config and a memcmp against the hash-indexed slot -- roughly 11KB of memory traffic for a result that is almost always identical to the previous draw's.
@@ -2890,8 +3003,7 @@ bool submit_raw_draw(GXPrimitive prim, GXVtxFmt fmt, const uint8_t* vertices, ui
   // is executed thousands of times per frame; avoid an unconditional atomic RMW
   // on the ARM game thread when nobody reads the counter.
   if (StatTiming()) {
-    g_statDraws.fetch_add(1, std::memory_order_relaxed);
-    g_statDrawsTotal.fetch_add(1, std::memory_order_relaxed);
+    note_stat_draw();
   }
   if (vertices == nullptr || vtxCount == 0 || vertexBytes == 0) {
     return false;
@@ -3009,8 +3121,7 @@ static bool handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndi
   // is executed thousands of times per frame; avoid an unconditional atomic RMW
   // on the ARM game thread when nobody reads the counter.
   if (StatTiming()) {
-    g_statDraws.fetch_add(1, std::memory_order_relaxed);
-    g_statDrawsTotal.fetch_add(1, std::memory_order_relaxed);
+    note_stat_draw();
   }
   GXVtxFmt fmt = static_cast<GXVtxFmt>(cmd & CP_VAT_MASK);
   GXPrimitive prim = primitive_from_draw_cmd(cmd);
@@ -3185,9 +3296,15 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
     if (array.cachedRange.size > 0) {
       ranges.vaRanges[i - GX_VA_POS] = array.cachedRange;
     } else {
+      // BASARA_GX_ARRAY_SHRINK_KEEP: the generation is sampled before the bytes are read, so a write racing the copy
+      // can only make a later rebind upload again.
+      const u64 generation =
+          array_shrink_keep() ? guest_write_generation(array.data, array.size) : kGuestWriteUntracked;
       const auto range = gfx::push_storage(static_cast<const uint8_t*>(array.data), array.size);
       ranges.vaRanges[i - GX_VA_POS] = range;
       array.cachedRange = range;
+      array.cachedBytes = array.size;
+      array.cachedGeneration = generation;
     }
   }
 
@@ -3315,19 +3432,34 @@ bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
     auto& array = g_gxState.arrays[attrIdx];
     const auto newData = reinterpret_cast<void*>(arrayAddr);
     if (array.data != newData || array.size != arraySize || array.le != le) {
-      const bool orderChanged = array.le != le;
-      array.data = newData;
-      array.size = arraySize;
-      array.le = le;
-      // Only drop the cached upload when the backing array actually changes.
-      array.cachedRange = {};
-      // A new base or size leaves the pipeline as it was (array_rebind_keeps_pipeline); a new byte order does not.
-      if (orderChanged || !array_rebind_keeps_pipeline()) {
-        mark_pipeline_state_dirty();
-      } else {
-        g_gxState.stateDirty = true;
+      using decode_memo::ArrayRebind;
+      const ArrayRebind kind = decode_memo::classify_array_rebind(
+          array.data, array.size, array.le, newData, arraySize, le, array.cachedRange.size > 0 ? array.cachedBytes : 0);
+      if (StatTiming()) {
+        ++g_statArrayRebinds[static_cast<size_t>(kind)];
+      }
+      // BASARA_GX_ARRAY_SHRINK_KEEP: the cached upload already holds this shorter span, unwritten since it was taken.
+      if (kind == ArrayRebind::Shrink && array.cachedRange.size > 0 && array_shrink_keep() &&
+          guest_write_generation_matches(array.cachedGeneration,
+                                         guest_write_generation(array.data, array.cachedBytes))) {
+        array.size = arraySize;
         if (StatTiming()) {
-          g_statArrayKeeps.fetch_add(1, std::memory_order_relaxed);
+          ++g_statArrayShrinkKept;
+        }
+      } else {
+        array.data = newData;
+        array.size = arraySize;
+        array.le = le;
+        // Only drop the cached upload when the backing array actually changes.
+        array.cachedRange = {};
+        // A new base or size leaves the pipeline as it was (array_rebind_keeps_pipeline); a new byte order does not.
+        if (kind == ArrayRebind::NewOrder || !array_rebind_keeps_pipeline()) {
+          mark_pipeline_state_dirty();
+        } else {
+          mark_arrays_dirty();
+          if (StatTiming()) {
+            ++g_statArrayKeeps;
+          }
         }
       }
     }
@@ -3372,18 +3504,37 @@ bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
     pos += 1;
     CHECK(idx < MaxTluts, "invalid tlut slot {}", idx);
     auto& slot = g_gxState.loadedTluts[idx];
-    slot.data = reinterpret_cast<const void*>(read_u64(data + pos, bigEndian));
+    GXTlutObj_ next = slot;
+    next.data = reinterpret_cast<const void*>(read_u64(data + pos, bigEndian));
     pos += 8;
-    slot.format = static_cast<GXTlutFmt>(read_u32(data + pos, bigEndian));
+    next.format = static_cast<GXTlutFmt>(read_u32(data + pos, bigEndian));
     pos += 4;
-    slot.numEntries = read_u16(data + pos, bigEndian);
+    next.numEntries = read_u16(data + pos, bigEndian);
     pos += 2;
-    slot.tlutObjId = read_u32(data + pos, bigEndian);
+    next.tlutObjId = read_u32(data + pos, bigEndian);
     pos += 4;
-    slot.tlutDataVersion = read_u32(data + pos, bigEndian);
+    next.tlutDataVersion = read_u32(data + pos, bigEndian);
     pos += 4;
-    slot.set_no_cache(false); // Reset no-cache flag
-    g_gxState.stateDirty = true;
+    next.set_no_cache(false); // Reset no-cache flag
+    // A load of the palette the slot already holds (same buffer, object and data version) changes nothing a draw
+    // reads, as a texture object reloaded unchanged above: it leaves the draw state clean, so the next draw may merge.
+    // The version moves whenever the palette's bytes do (GXInitTlutObj digests them; the runtime re-inits a palette
+    // the guest wrote), and draws resolve their textures by slot, not by load. BASARA_GX_TLUT_SAME_CLEAN (default on;
+    // =0 every load dirties the draw state, as before). Read at the first palette load.
+    static const bool sameClean = [] {
+      const char* v = std::getenv("BASARA_GX_TLUT_SAME_CLEAN");
+      const bool on = v == nullptr || v[0] != '0';
+      Log.info("Palette loads {} (BASARA_GX_TLUT_SAME_CLEAN={})",
+               on ? "of the palette a slot holds leave the draw state clean" : "always dirty the draw state", on ? 1 : 0);
+      return on;
+    }();
+    const bool changed = !sameClean || next.data != slot.data || next.format != slot.format ||
+                         next.numEntries != slot.numEntries || next.tlutObjId != slot.tlutObjId ||
+                         next.tlutDataVersion != slot.tlutDataVersion || next.flags != slot.flags;
+    slot = next;
+    if (changed) {
+      g_gxState.stateDirty = true;
+    }
   } else if (subCmd == GX_LOAD_AURORA_DESTROY_TEXOBJ) {
     CHECK(pos + 4 <= size, "GX_LOAD_AURORA_DESTROY_TEXOBJ read overrun");
     evict_texture_object(read_u32(data + pos, bigEndian));
@@ -3564,9 +3715,16 @@ extern "C" void AuroraSetGxStatTiming(bool enabled) {
 }
 
 extern "C" void AuroraTakeGxStats(uint64_t* processNanos, uint64_t* lockNanos, uint64_t* draws) {
-  *processNanos = aurora::gx::fifo::g_statProcessNanos.exchange(0, std::memory_order_relaxed);
-  *lockNanos = aurora::gx::fifo::g_statLockNanos.exchange(0, std::memory_order_relaxed);
-  *draws = aurora::gx::fifo::g_statDraws.exchange(0, std::memory_order_relaxed);
+  namespace fx = aurora::gx::fifo;
+  // Deltas of the never-reset totals since the last call (one caller, the runtime's frame log).
+  const auto since = [](const std::atomic<uint64_t>& total, std::atomic<uint64_t>& taken) {
+    const uint64_t now = total.load(std::memory_order_relaxed);
+    const uint64_t before = taken.exchange(now, std::memory_order_relaxed);
+    return now > before ? now - before : 0;
+  };
+  *processNanos = since(fx::g_statProcessTotalNanos, fx::g_statTakenProcessNanos);
+  *lockNanos = fx::g_statLockNanos.exchange(0, std::memory_order_relaxed);
+  *draws = since(fx::g_statDrawsTotal, fx::g_statTakenDraws);
 }
 
 extern "C" void AuroraSetFill2DAspect(float screenAspect, float shapeAspect) {

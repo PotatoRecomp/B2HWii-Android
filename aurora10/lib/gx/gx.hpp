@@ -284,6 +284,10 @@ struct AttrArray {
   u8 stride;
   bool le = true;
   gfx::Range cachedRange;
+  // Basara: the bytes the cached upload holds (the size it was pushed at) and the guest write generation sampled
+  // before it was taken (BASARA_GX_ARRAY_SHRINK_KEEP, command_processor.cpp). Only meaningful while cachedRange is set.
+  u32 cachedBytes = 0;
+  u64 cachedGeneration = 0;
 };
 inline bool operator==(const AttrArray& lhs, const AttrArray& rhs) {
   return lhs.data == rhs.data && lhs.size == rhs.size && lhs.stride == rhs.stride && lhs.le == rhs.le;

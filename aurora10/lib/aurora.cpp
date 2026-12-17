@@ -944,6 +944,11 @@ struct PresentationJob {
   std::array<float, 4> pictureRect{};
   std::shared_ptr<PresentationImage> overlay;
   std::array<float, 4> overlayRect{};
+  // AURORA_FSR_IN_PRESENT (encode_presentation_lite): FSR's sharpening drawn by the presentation pass
+  // (fsr::present_pipeline) from `image`, the source-size picture (lite) or EASU's output at the
+  // picture's place size (Full); `fsrParams` holds that output size. Null: the plain bilinear picture.
+  wgpu::BindGroup fsrParams;
+  bool fsrSampled = false;
 };
 
 std::array<std::vector<std::shared_ptr<PresentationImage>>, gx::MaxInterpolatedFrames + 1>
@@ -951,9 +956,14 @@ std::array<std::vector<std::shared_ptr<PresentationImage>>, gx::MaxInterpolatedF
 // AURORA_PRESENT_LITE: source-size pictures and ImGui overlays of lite presentation jobs.
 std::vector<std::shared_ptr<PresentationImage>> g_litePictureImages;
 std::vector<std::shared_ptr<PresentationImage>> g_liteOverlayImages;
+// AURORA_FSR_IN_PRESENT: EASU outputs of FSR Full presentation jobs.
+std::vector<std::shared_ptr<PresentationImage>> g_fsrUpscaledImages;
+
+using PresentationImageFactory = webgpu::TextureWithSampler (*)(uint32_t width, uint32_t height);
 
 std::shared_ptr<PresentationImage> acquire_pooled_image(std::vector<std::shared_ptr<PresentationImage>>& pool,
-                                                        uint32_t width, uint32_t height) {
+                                                        uint32_t width, uint32_t height,
+                                                        PresentationImageFactory factory = nullptr) {
   // A use count of one means only the pool holds the image, so no job can be reading it. Idle
   // images from an older surface size are dropped here instead of leaking for the run.
   for (auto it = pool.begin(); it != pool.end();) {
@@ -973,7 +983,7 @@ std::shared_ptr<PresentationImage> acquire_pooled_image(std::vector<std::shared_
   }
 
   auto image = std::make_shared<PresentationImage>();
-  image->texture = webgpu::create_render_texture(width, height, false);
+  image->texture = factory != nullptr ? factory(width, height) : webgpu::create_render_texture(width, height, false);
   image->bindGroup = webgpu::create_copy_bind_group(image->texture);
   pool.emplace_back(image);
   return image;
@@ -1090,7 +1100,7 @@ bool present_presentation_job(const PresentationJob& job) {
           const float imageW = static_cast<float>(imageWidth);
           const float imageH = static_cast<float>(imageHeight);
           const auto drawRect = [&](const wgpu::RenderPipeline& pipeline, const wgpu::BindGroup& bindGroup,
-                                    const std::array<float, 4>& r) {
+                                    const std::array<float, 4>& r, const wgpu::BindGroup* params = nullptr) {
             const float x = r[0], y = r[1], w = r[2], h = r[3];
             float vx = 0.f, vy = 0.f, vw = 0.f, vh = 0.f;
             switch (rotation) {
@@ -1129,10 +1139,25 @@ bool present_presentation_job(const PresentationJob& job) {
             }
             pass.SetPipeline(pipeline);
             pass.SetBindGroup(0, bindGroup, 0, nullptr);
+            if (params != nullptr) {
+              pass.SetBindGroup(1, *params, 0, nullptr);
+            }
             pass.SetViewport(vx, vy, vw, vh, 0.f, 1.f);
             pass.Draw(3);
           };
-          drawRect(webgpu::surface_copy_pipeline(rotation), job.image->bindGroup, job.pictureRect);
+          // AURORA_FSR_IN_PRESENT: RCAS over texel loads wants one swapchain pixel per surface pixel; an
+          // image of another size (PowerVR's width rounded down to 32, AURORA_PRESENT_SCALE) takes the
+          // filtered taps, where the display-size pass used to be resampled by the copy instead.
+          const bool exactImage = swapAxes ? (imageW == surfaceH && imageH == surfaceW)
+                                           : (imageW == surfaceW && imageH == surfaceH);
+          const wgpu::RenderPipeline fsrPipeline =
+              job.fsrParams ? webgpu::fsr::present_pipeline(rotation, job.fsrSampled || !exactImage)
+                            : wgpu::RenderPipeline{};
+          if (fsrPipeline) {
+            drawRect(fsrPipeline, job.image->bindGroup, job.pictureRect, &job.fsrParams);
+          } else {
+            drawRect(webgpu::surface_copy_pipeline(rotation), job.image->bindGroup, job.pictureRect);
+          }
           if (job.overlay) {
             drawRect(webgpu::surface_overlay_pipeline(rotation), job.overlay->bindGroup, job.overlayRect);
           }
@@ -1584,13 +1609,22 @@ wgpu::BindGroup encode_presentation_snapshot(wgpu::CommandEncoder& encoder,
 // picture into its rectangle and lays the overlay over it. ImGui keeps the surface's pixel grid: the
 // overlay is drawn at surface resolution and placed on whole pixels. Copies are still needed, since
 // the presenter runs behind the frame worker, which overwrites the display copy and rebuilds ImGui's
-// draw data for the next frame meanwhile. False leaves the frame to the full-size snapshot: FSR or
-// SGSR on (their output pass is the snapshot), a picture no smaller than its place on the screen,
-// ImGui covering more than a quarter of the screen (PC's settings overlay) or drawn through callbacks.
+// draw data for the next frame meanwhile.
+// AURORA_FSR_IN_PRESENT: FSR goes the same way. Its output pass was the full-size snapshot (Poco X6,
+// Adreno 710 at 1600x720: "Interpolation snapshot" 1.3-3.9 ms, then the "Presentation copy pass"
+// 0.4-1.0 ms). Lite (RCAS over bilinear) now samples the source-size copy in the presentation pass;
+// Full still writes EASU's output at the picture's place size (it needs its 12 texel neighbourhood),
+// and RCAS reads that in the presentation pass. Same shader math, rotation done by the vertex stage.
+// False leaves the frame to the full-size snapshot: SGSR on (its output pass is the snapshot), a
+// picture no smaller than its place on the screen without FSR enlarging it, ImGui covering more than a
+// quarter of the screen (PC's settings overlay) or drawn through callbacks.
 bool encode_presentation_lite(wgpu::CommandEncoder& encoder, const webgpu::PresentSource& presentSource,
                               uint32_t surfaceWidth, uint32_t surfaceHeight, PresentationJob& job) {
   ZoneScoped;
-  if (!present_lite_enabled() || !presentSource.bindGroup || webgpu::fsr::mode() != webgpu::fsr::ModeOff) {
+  const int fsrMode = webgpu::fsr::mode();
+  const bool fsrOn = fsrMode != webgpu::fsr::ModeOff;
+  if (!presentSource.bindGroup || fsrMode == 3 ||
+      (fsrOn ? !webgpu::fsr::in_present_enabled() : !present_lite_enabled())) {
     return false;
   }
   const uint32_t sourceWidth = presentSource.size.width;
@@ -1606,10 +1640,18 @@ bool encode_presentation_lite(wgpu::CommandEncoder& encoder, const webgpu::Prese
   if (!(viewport.width >= 1.f) || !(viewport.height >= 1.f)) {
     return false;
   }
-  // The copy at the picture's size has to cost less than the snapshot it replaces: a picture as large
-  // as its place on screen (internal resolution at the screen's) gains nothing.
-  if (static_cast<double>(sourceWidth) * sourceHeight >= static_cast<double>(viewport.width) * viewport.height) {
-    return false;
+  bool fsrLite = false;
+  const bool fsr = fsrOn && webgpu::fsr::plan_present(presentSource.size, viewport, fsrLite);
+  if (!fsr) {
+    // FSR on without enlarging this picture draws it as the plain copy: the plain rules.
+    if (fsrOn && !present_lite_enabled()) {
+      return false;
+    }
+    // The copy at the picture's size has to cost less than the snapshot it replaces: a picture as large
+    // as its place on screen (internal resolution at the screen's) gains nothing.
+    if (static_cast<double>(sourceWidth) * sourceHeight >= static_cast<double>(viewport.width) * viewport.height) {
+      return false;
+    }
   }
   imgui::PixelRect overlay;
   if (!imgui::frame_draw_bounds(surfaceWidth, surfaceHeight, overlay)) {
@@ -1631,8 +1673,18 @@ bool encode_presentation_lite(wgpu::CommandEncoder& encoder, const webgpu::Prese
   // MetalFX left as the snapshot leaves it when it is off.
   upscale_presentation(encoder, presentSource, viewport, false);
 
-  auto picture = acquire_pooled_image(g_litePictureImages, sourceWidth, sourceHeight);
-  {
+  wgpu::BindGroup fsrParams;
+  const auto fsrWidth = static_cast<uint32_t>(std::lround(viewport.width));
+  const auto fsrHeight = static_cast<uint32_t>(std::lround(viewport.height));
+  if (fsr) {
+    fsrParams = webgpu::fsr::present_params(fsrWidth, fsrHeight);
+  }
+  std::shared_ptr<PresentationImage> picture;
+  if (fsr && !fsrLite) {
+    picture = acquire_pooled_image(g_fsrUpscaledImages, fsrWidth, fsrHeight, webgpu::fsr::create_present_target);
+    webgpu::fsr::encode_easu(encoder, presentSource.bindGroup, picture->texture.view, fsrParams);
+  } else {
+    picture = acquire_pooled_image(g_litePictureImages, sourceWidth, sourceHeight);
     const wgpu::RenderPassColorAttachment attachment{
         .view = picture->texture.view,
         .loadOp = wgpu::LoadOp::Clear,
@@ -1668,7 +1720,15 @@ bool encode_presentation_lite(wgpu::CommandEncoder& encoder, const webgpu::Prese
     pass.End();
   }
   static std::atomic<bool> s_logged{false};
-  if (!s_logged.exchange(true, std::memory_order_relaxed)) {
+  static std::atomic<int> s_loggedFsr{0};
+  if (fsr) {
+    const int kind = fsrLite ? 1 : 2;
+    if ((s_loggedFsr.fetch_or(kind, std::memory_order_relaxed) & kind) == 0) {
+      Log.info("Presentation: FSR1 {} {}x{} to {}x{} in the {}x{} surface, sharpened by the presentation pass, no "
+               "full-size snapshot (AURORA_FSR_IN_PRESENT=0 draws one)",
+               fsrLite ? "lite" : "EASU", sourceWidth, sourceHeight, fsrWidth, fsrHeight, surfaceWidth, surfaceHeight);
+    }
+  } else if (!s_logged.exchange(true, std::memory_order_relaxed)) {
     Log.info("Presentation: the {}x{} picture is scaled into the {}x{} surface by the presentation pass, no "
              "full-size snapshot (AURORA_PRESENT_LITE=0 draws one)",
              sourceWidth, sourceHeight, surfaceWidth, surfaceHeight);
@@ -1681,6 +1741,8 @@ bool encode_presentation_lite(wgpu::CommandEncoder& encoder, const webgpu::Prese
   job.overlay = std::move(overlayImage);
   job.overlayRect = {static_cast<float>(overlay.x), static_cast<float>(overlay.y), static_cast<float>(overlay.width),
                      static_cast<float>(overlay.height)};
+  job.fsrParams = std::move(fsrParams);
+  job.fsrSampled = fsrLite;
   return true;
 }
 #endif
@@ -1692,6 +1754,7 @@ void shutdown() noexcept {
   g_presentationImagePools = {};
   g_litePictureImages = {};
   g_liteOverlayImages = {};
+  g_fsrUpscaledImages = {};
   g_metalfxSlots = {};
   g_metalfxPendingOutput = nullptr;
   g_metalfxNextSlot = 0;

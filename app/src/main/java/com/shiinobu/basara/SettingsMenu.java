@@ -96,11 +96,22 @@ final class SettingsMenu {
         this.described = !inGame;
         this.onChanged = onChanged;
         this.settings = new AppSettings(activity);
-        // A gamepad on a row shows its whole description; the rows keep it to one line otherwise.
-        // (The observer of a view not on screen yet hands its listeners to the window's once it is.)
-        rows.getViewTreeObserver().addOnGlobalFocusChangeListener((before, now) -> {
+        // A gamepad on a row shows its whole description; the rows keep it to one line otherwise. Held only
+        // while the rows are on screen: the launcher's window outlives many settings pages.
+        final android.view.ViewTreeObserver.OnGlobalFocusChangeListener focus = (before, now) -> {
             describe(before, false);
             describe(now, true);
+        };
+        rows.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View v) {
+                v.getViewTreeObserver().addOnGlobalFocusChangeListener(focus);
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View v) {
+                v.getViewTreeObserver().removeOnGlobalFocusChangeListener(focus);
+            }
         });
     }
 

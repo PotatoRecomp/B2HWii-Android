@@ -27,8 +27,9 @@ import java.util.TreeSet;
  * from it. For players to see a pad work and to send a report: Copy puts the text on the clipboard, and
  * console.log carries the same pad lines ("[android] gamepads:", "joystick added:", "controller connected:").
  *
- * The sheet takes every gamepad key and stick move, so nothing reaches the game behind it; START held for a
- * second (or Back, or a tap on Close) closes it.
+ * The sheet takes every gamepad key and stick move. In the game (paused behind its menu) they are passed on
+ * to SDL as SDLActivity would, so the SDL part shows what the game will read; the game itself acts on nothing
+ * while it is paused. START held for a second (or Back, or a tap on Close) closes the sheet.
  */
 final class ControllerTest {
     private ControllerTest() {}
@@ -47,6 +48,7 @@ final class ControllerTest {
     }
 
     private void open(Activity activity) {
+        final boolean inGame = activity instanceof GameActivity;
         final TextView text = new TextView(activity);
         text.setTypeface(android.graphics.Typeface.MONOSPACE);
         text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
@@ -72,6 +74,7 @@ final class ControllerTest {
             final int id = event.getDeviceId();
             TreeSet<Integer> keys = held.get(id);
             if (keys == null) held.put(id, keys = new TreeSet<>());
+            if (inGame && event.getRepeatCount() == 0) toSdl(event);
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
                 keys.add(keyCode);
                 if (keyCode == KeyEvent.KEYCODE_BUTTON_START && event.getRepeatCount() == 0) {
@@ -86,6 +89,7 @@ final class ControllerTest {
             if (!fromPad(event.getDevice(), event.getSource()) || event.getActionMasked() != MotionEvent.ACTION_MOVE) {
                 return false;
             }
+            if (inGame) toSdl(event);
             final int id = event.getDeviceId();
             SparseArray<Float> values = axes.get(id);
             if (values == null) axes.put(id, values = new SparseArray<>());
@@ -110,9 +114,54 @@ final class ControllerTest {
             Toast.makeText(activity, Tr.t("Copied."), Toast.LENGTH_SHORT).show();
         });
         sheet.action(Tr.t("Close"), null, true, false, null);
-        sheet.onDismiss(() -> handler.removeCallbacks(refresh[0]));
+        sheet.onDismiss(() -> {
+            handler.removeCallbacks(refresh[0]);
+            // Keys still held as the sheet closes (START held to close it) let go in SDL too: their release
+            // goes to the menu behind, and the game would find them held when it carries on.
+            if (inGame) releaseHeld();
+        });
         sheet.show();
         handler.post(refresh[0]);
+    }
+
+    /** A pad's key, as SDLActivity hands it to SDL (an SDL joystick's only). */
+    private static void toSdl(KeyEvent event) {
+        final int id = event.getDeviceId();
+        if (!SDLControllerManager.isDeviceSDLJoystick(id)) return;
+        try {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                SDLControllerManager.onNativePadDown(id, event.getKeyCode());
+            } else if (event.getAction() == KeyEvent.ACTION_UP) {
+                SDLControllerManager.onNativePadUp(id, event.getKeyCode());
+            }
+        } catch (UnsatisfiedLinkError e) {
+            // no game loaded
+        }
+    }
+
+    private void releaseHeld() {
+        for (int i = 0; i < held.size(); ++i) {
+            final int id = held.keyAt(i);
+            if (!SDLControllerManager.isDeviceSDLJoystick(id)) continue;
+            for (int code : held.valueAt(i)) {
+                try {
+                    SDLControllerManager.onNativePadUp(id, code);
+                } catch (UnsatisfiedLinkError e) {
+                    return;
+                }
+            }
+            held.valueAt(i).clear();
+        }
+    }
+
+    /** A pad's sticks and hat, as SDLActivity hands them to SDL. */
+    private static void toSdl(MotionEvent event) {
+        if (!event.isFromSource(InputDevice.SOURCE_JOYSTICK)) return;
+        try {
+            SDLControllerManager.handleJoystickMotionEvent(event);
+        } catch (UnsatisfiedLinkError e) {
+            // no game loaded
+        }
     }
 
     private static boolean fromPad(InputDevice device, int source) {

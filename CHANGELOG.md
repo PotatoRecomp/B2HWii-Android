@@ -28,6 +28,7 @@ Everything since 1.2.1-hotfix:
 - Camera Distance and the Top-Down Camera stay through the heroes' skills (Keep Camera in Skills).
 - Proportional HUD (Display, off by default): the HUD, text and menus keep their shape on wide screens, enemy gauges and effects stay over their characters, and character select, Gaiden, the loot board and the gallery are laid out for it.
 - New start screen, settings and pause menu: START always in reach, settings as a list on a phone and two panes on a tablet, one-line help with ? for the rest, Save State and Record one tap away.
+- The launcher is landscape like the game, so the screen no longer turns on the way in and out of the game.
 - Touch controls: opacity down to 0% (invisible but still working; the menu button stays visible), and new default places on wide screens (d-pad and right stick in the side bands, the system buttons at the top centre).
 - Opened from RecompLauncher, the app leaves updates to it.
 
@@ -73,6 +74,7 @@ Semua perubahan sejak 1.2.1-hotfix:
 - Jarak Kamera dan Kamera Top-Down tetap saat skill hero (Kamera Tetap saat Skill).
 - HUD Proporsional (Tampilan, mati secara bawaan): HUD, teks dan menu tetap pada bentuknya di layar lebar, bar musuh dan efek tetap di atas karakternya, dan pilih karakter, Gaiden, papan rampasan serta galeri ditata untuknya.
 - Layar awal, pengaturan dan menu jeda baru: START selalu terjangkau, pengaturan berupa daftar di HP dan dua panel di tablet, bantuan satu baris dengan ? untuk sisanya, Simpan State dan Rekam sekali ketuk.
+- Launcher sekarang landscape seperti game, jadi layar tidak berputar lagi saat masuk dan keluar game.
 - Kontrol sentuh: opasitas sampai 0% (tak terlihat tapi tetap berfungsi; tombol menu tetap terlihat), dan posisi bawaan baru di layar lebar (d-pad dan stik kanan di pita samping, tombol sistem di tengah atas).
 - Bila dibuka dari RecompLauncher, aplikasi menyerahkan update kepadanya.
 

@@ -50,6 +50,7 @@ final class ReleaseNotes {
                     "Camera Distance and the Top-Down Camera stay through the heroes' skills (Keep Camera in Skills).",
                     "Proportional HUD (Display, off by default): the HUD, text and menus keep their shape on wide screens, enemy gauges and effects stay over their characters, and character select, Gaiden, the loot board and the gallery are laid out for it.",
                     "New start screen, settings and pause menu: START always in reach, settings as a list on a phone and two panes on a tablet, one-line help with ? for the rest, Save State and Record one tap away.",
+                    "The launcher is landscape like the game, so the screen no longer turns on the way in and out of the game.",
                     "Touch controls: opacity down to 0% (invisible but still working; the menu button stays visible), and new default places on wide screens (d-pad and right stick in the side bands, the system buttons at the top centre).",
                     "Opened from RecompLauncher, the app leaves updates to it.",
                 },

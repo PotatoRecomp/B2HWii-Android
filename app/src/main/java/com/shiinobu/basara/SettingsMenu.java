@@ -198,22 +198,34 @@ final class SettingsMenu {
     // --- sections --------------------------------------------------------------------------------
 
     /**
-     * The pause screen's Quick Settings: what a player changes mid-battle, each applied at once. The
-     * mockup's Volume has no Android setting yet (the game's mixer is only reachable from the desktop
-     * F10 bar), so Camera Distance takes its slider.
+     * The pause screen's Quick Settings: what a player changes mid-battle, each applied at once and each on
+     * one line (‹ value › or a switch), so five fit beside the actions on a 360 dp tall phone. The mockup's
+     * Volume has no Android setting yet (the game's mixer is only reachable from the desktop F10 bar).
      */
     private void showQuick() {
         final String[] distances = new String[AppSettings.CAMERA_DISTANCES.length];
         for (int i = 0; i < distances.length; ++i) distances[i] = AppSettings.cameraDistanceLabel(i);
-        sliderRow(Tr.t("Camera Distance"), null, distances, settings.cameraDistance(), true,
+        stepperRow(Tr.t("Camera Distance"), distances, settings.cameraDistance(), true,
                 which -> settings.setCameraDistance(which));
         final float[] scales = AppSettings.RESOLUTION_SCALES;
         final String[] labels = new String[scales.length];
         for (int i = 0; i < scales.length; ++i) labels[i] = AppSettings.resolutionLabel(scales[i]);
         stepperRow(Tr.t("Render Resolution"), labels, resolutionIndex(settings), true,
                 which -> settings.setResolutionScale(scales[which]));
-        heldToggle("show_fps", Tr.t("Performance Overlay"), null, settings.showFps(), on -> settings.setShowFps(on));
         toggleRow(Tr.t("30 FPS Lock"), null, settings.fpsLock30(), on -> settings.setFpsLock30(on));
+        heldToggle("show_fps", Tr.t("Performance Overlay"), null, settings.showFps(), on -> settings.setShowFps(on));
+        if (settings.touchControls()) {
+            // 0% too: the controls vanish but still work, and the gear stays as a faint outline.
+            final String[] opacities = {"0%", "20%", "40%", "60%", "80%", "100%"};
+            stepperRow(Tr.t("Touch Control Opacity"), opacities, opacityStep(settings), true,
+                    which -> settings.setTouchOpacity(which / 5f));
+        }
+    }
+
+    /** The stored touch opacity as one of the 0..100% steps of 20 (the editor's 5% steps go to the nearest). */
+    private static int opacityStep(AppSettings settings) {
+        final float stored = settings.touchOpacity();
+        return stored <= 0f ? 0 : Math.max(1, Math.min(5, Math.round(stored * 5f)));
     }
 
     private void showDisplay() {
@@ -1454,8 +1466,7 @@ final class SettingsMenu {
         // 0% is invisible controls that still work, for a memorised layout. The editor's 5% steps show as
         // the nearest step here, never as 0% unless they are 0%.
         final String[] opacities = {"0%", "20%", "40%", "60%", "80%", "100%"};
-        final float stored = settings.touchOpacity();
-        final int opacity = stored <= 0f ? 0 : Math.max(1, Math.min(5, Math.round(stored * 5f)));
+        final int opacity = opacityStep(settings);
         sliderRow(Tr.t("Touch Control Opacity"), Tr.t("How solid the controls look over the game. At 0% they are "
                         + "invisible but still work."), opacities, opacity,
                 settings.touchControls(), which -> settings.setTouchOpacity(which / 5f));
@@ -1947,7 +1958,7 @@ final class SettingsMenu {
             final int next = selected + side;
             final boolean can = enabled && next >= 0 && next < options.length;
             final android.widget.FrameLayout arrow = new android.widget.FrameLayout(activity);
-            arrow.setBackground(Look.touchInset(activity, Look.PANEL_HI, Look.BORDER, 2));
+            arrow.setBackground(Look.touchInset(activity, Look.PANEL_HI, Look.BORDER, 6));
             arrow.addView(new Look.Glyph(activity, side < 0 ? Look.Glyph.BACK : Look.Glyph.FORWARD, Look.TEXT2, 2.5f),
                     new android.widget.FrameLayout.LayoutParams(dp(14), dp(14), Gravity.CENTER));
             arrow.setContentDescription(side < 0 ? Tr.t("Less") : Tr.t("More"));
@@ -1958,12 +1969,12 @@ final class SettingsMenu {
                 final TextView value = Look.bold(activity, options[selected], 14, Look.GOLD_LIGHT);
                 value.setGravity(Gravity.CENTER);
                 value.setSingleLine(true);
-                value.setMinWidth(dp(112));
+                value.setMinWidth(dp(104));
                 value.setPadding(dp(6), 0, dp(6), 0);
                 control.addView(value, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
-                        dp(40)));
+                        dp(Look.TOUCH)));
             }
-            control.addView(arrow, new LinearLayout.LayoutParams(dp(36), dp(40)));
+            control.addView(arrow, new LinearLayout.LayoutParams(dp(44), dp(Look.TOUCH)));
         }
         if (enabled) {
             control.setContentDescription(title + ", " + options[selected]);

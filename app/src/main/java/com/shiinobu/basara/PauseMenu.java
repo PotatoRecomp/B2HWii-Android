@@ -152,12 +152,16 @@ final class PauseMenu {
 
     // --- the pause screen ------------------------------------------------------------------------
 
-    /** Pause.dc.html: the title, the actions down the left, Quick Settings beside them. */
+    /**
+     * The pause screen (docs-ui/DESIGN.md §4): the title; on the left a big Resume, the four one-tap
+     * actions in a 2 x 2 grid (Save State, Record, Settings, Edit Layout) and a quieter row with Restart,
+     * Leave LAN and Quit; Quick Settings beside them.
+     */
     private View pauseScreen(int widthDp) {
         final GameActivity a = game;
         final int side = compact ? 20 : 32;
         final Column page = new Column(a, dp(MAX_WIDTH_DP));
-        page.setPadding(dp(side), dp(compact ? 12 : 24), dp(side), dp(compact ? 12 : 24));
+        page.setPadding(dp(side), dp(compact ? 10 : 20), dp(side), dp(compact ? 10 : 20));
 
         final LinearLayout header = new LinearLayout(a);
         header.setGravity(Gravity.BOTTOM);
@@ -180,69 +184,84 @@ final class PauseMenu {
         final LinearLayout body = new LinearLayout(a);
         final LinearLayout.LayoutParams bodyParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        bodyParams.topMargin = dp(compact ? 10 : 14);
+        bodyParams.topMargin = dp(compact ? 8 : 14);
         page.addView(body, bodyParams);
 
         final LinearLayout actions = new LinearLayout(a);
         actions.setOrientation(LinearLayout.VERTICAL);
-        resume = action(Look.Glyph.PLAY, Look.GOLD_LIGHT, true, Tr.t("Resume"), "再開", v -> close());
-        addAction(actions, resume);
-        settingsButton = action(Look.Glyph.SLIDERS, Look.GOLD, false, Tr.t("Settings"), null,
-                v -> openSettings(menu.section(), false));
-        addAction(actions, settingsButton);
+        final int gap = compact ? 6 : 8;
+        resume = resumeButton();
+        actions.addView(resume, Ui.matchWidth(0));
+
+        final java.util.List<View> tiles = new java.util.ArrayList<>();
         if (states || game.saveStatesOffered(inSession)) {
             // Save states (experimental): straight to the Save State category's slots. While they are off the
-            // button offers to switch them on: the switch alone, low in Settings > System, went unfound (Poco).
-            addAction(actions, action(Look.Glyph.SAVE, Look.GOLD, false, Tr.t("Save State"), null, v -> {
-                if (states) {
-                    openSettings(SettingsMenu.STATES, false);
-                } else {
-                    offerSaveStates();
-                }
-            }));
+            // tile offers to switch them on: the switch alone, low in Settings > System, went unfound (Poco).
+            tiles.add(actionTile(Look.Glyph.SAVE, Look.GOLD, Tr.t("Save State"),
+                    states ? Tr.t("3 slots") : Tr.t("Off: tap to turn on"), v -> {
+                        if (states) openSettings(SettingsMenu.STATES, false);
+                        else offerSaveStates();
+                    }));
         }
         // The in-app recorder (GameRecorder): the menu closes and the recording starts, or the one running ends.
         final boolean recording = GameRecorder.recording();
-        addAction(actions, action(recording ? Look.Glyph.STOP : Look.Glyph.RECORD, recording ? Look.ERROR : Look.GOLD,
-                false, recording ? Tr.t("Stop Recording") : Tr.t("Record"), null, v -> {
+        final AppSettings settings = new AppSettings(a);
+        final int quality = Math.max(0, Math.min(GameRecorder.QUALITIES.length - 1, settings.recordQuality()));
+        tiles.add(actionTile(recording ? Look.Glyph.STOP : Look.Glyph.RECORD, recording ? Look.ERROR : Look.GOLD,
+                recording ? Tr.t("Stop Recording") : Tr.t("Record"),
+                recording ? Tr.t("Recording now") : GameRecorder.QUALITIES[quality][0] + "p · "
+                        + GameRecorder.QUALITIES[quality][1] + " FPS", v -> {
                     close();
                     game.toggleRecording();
                 }));
-        addAction(actions, action(Look.Glyph.MOVE, Look.GOLD, false, Tr.t("Edit Controls Layout"), null, v -> {
+        settingsButton = actionTile(Look.Glyph.SLIDERS, Look.GOLD, Tr.t("Settings"), Tr.t("Every setting"),
+                v -> openSettings(menu.section(), false));
+        tiles.add(settingsButton);
+        tiles.add(actionTile(Look.Glyph.MOVE, Look.GOLD, Tr.t("Edit Controls Layout"), Tr.t("Move, resize, opacity"), v -> {
             dialog.dismiss();
             game.startLayoutEdit();  // the editor keeps the game paused, and resumes it when it closes
         }));
-        final LinearLayout restart = action(Look.Glyph.RESTART, Look.GOLD, false, Tr.t("Restart Game"), null,
+        for (int i = 0; i < tiles.size(); i += 2) {
+            final View right = i + 1 < tiles.size() ? tiles.get(i + 1) : new View(a);
+            actions.addView(Look.equalRow(a, gap, tiles.get(i), right), Ui.matchWidth(dp(gap)));
+        }
+
+        // The rarer ones, quieter: Restart (with the settings that wait for it), Leave LAN, Quit.
+        final LinearLayout rare = new LinearLayout(a);
+        final LinearLayout restart = smallAction(Look.Glyph.RESTART, Look.GOLD, Tr.t("Restart"), Look.TEXT2, Look.BORDER,
                 v -> game.confirmRestart(null));
-        // How many settings wait for it, in gold (showPending).
         restartCount = Look.badge(a, "", 0xFF1B1300, Look.GOLD, Look.GOLD);
         final LinearLayout.LayoutParams countParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        countParams.leftMargin = dp(8);
+        countParams.leftMargin = dp(6);
         restart.addView(restartCount, countParams);
         restartButton = restart;
-        addAction(actions, restart);
+        addRare(rare, restart);
         if (inSession) {
-            addAction(actions, action(Look.Glyph.EXIT, Look.GOLD, false, Tr.t("Leave LAN"), null, v -> {
+            addRare(rare, smallAction(Look.Glyph.EXIT, Look.GOLD, Tr.t("Leave LAN"), Look.TEXT2, Look.BORDER, v -> {
                 close();
                 game.leaveSession();
             }));
         }
-        addAction(actions, action(Look.Glyph.POWER, Look.ERROR, false, Tr.t("Quit Game"), null,
-                v -> game.confirmQuit()));
+        final LinearLayout quit = smallAction(Look.Glyph.POWER, Look.ERROR, Tr.t("Quit"), Look.ERROR, Look.ERROR_EDGE,
+                v -> game.confirmQuit());
+        quit.setContentDescription(Tr.t("Quit Game"));
+        addRare(rare, quit);
+        actions.addView(rare, Ui.matchWidth(dp(compact ? 10 : 14)));
+
         // A short screen, a large font or a LAN game's extra button: the column scrolls rather than cuts.
         final ScrollView actionScroll = new ScrollView(a);
         actionScroll.setVerticalScrollBarEnabled(false);
         actionScroll.addView(actions);
         final int contentDp = Math.min(widthDp, MAX_WIDTH_DP) - 2 * side;
-        final int actionsDp = Math.max(220, Math.min(300, Math.round(contentDp * 0.36f)));
+        final int actionsDp = Math.max(280, Math.min(400, Math.round(contentDp * 0.46f)));
         body.addView(actionScroll, new LinearLayout.LayoutParams(dp(actionsDp), ViewGroup.LayoutParams.MATCH_PARENT));
 
         final LinearLayout panel = new LinearLayout(a);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackground(Look.box(a, 0xEB16110F, Look.BORDER));
-        final int inner = compact ? 14 : 20;
-        panel.setPadding(dp(inner), dp(compact ? 8 : 12), dp(inner), dp(compact ? 6 : 8));
+        final int inner = compact ? 12 : 18;
+        panel.setPadding(dp(inner), dp(compact ? 8 : 12), dp(inner), dp(compact ? 4 : 8));
         final LinearLayout panelHead = new LinearLayout(a);
         panelHead.setGravity(Gravity.CENTER_VERTICAL);
         panelHead.addView(Look.bold(a, Tr.t("Quick Settings"), 15, Look.WASHI),
@@ -254,40 +273,64 @@ final class PauseMenu {
         panel.addView(quickScroll, flushParams(dp(4)));
         final LinearLayout.LayoutParams panelParams = new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-        panelParams.leftMargin = dp(compact ? 20 : 28);
+        panelParams.leftMargin = dp(compact ? 16 : 24);
         body.addView(panel, panelParams);
         return page;
     }
 
-    /**
-     * One of the pause screen's actions: a line icon, the label, and Resume's kanji; Resume, the one to
-     * press, on crimson with a gold edge (its triangle filled).
-     */
-    private LinearLayout action(String glyph, int glyphColor, boolean primary, String label, String kanji,
-                                View.OnClickListener click) {
+    /** Resume: the big crimson button with the gold edge, its triangle filled, 再開 on the right. */
+    private LinearLayout resumeButton() {
         final LinearLayout button = new LinearLayout(game);
         button.setGravity(Gravity.CENTER_VERTICAL);
-        final int side = compact ? 12 : 16;
-        button.setPadding(dp(side), dp(4), dp(side), dp(4));
-        button.setMinimumHeight(dp(compact ? 40 : 44));
-        button.setBackground(Look.touch(game, primary ? Look.CRIMSON : Look.PANEL, primary ? Look.GOLD : Look.BORDER));
-        final Look.Glyph icon = new Look.Glyph(game, glyph, glyphColor, 1.75f);
-        if (primary) icon.filled();
-        button.addView(icon, new LinearLayout.LayoutParams(dp(18), dp(18)));
-        final TextView name = primary ? Look.bold(game, label, 15, Look.WASHI) : Look.text(game, label, 15, Look.WASHI);
+        button.setPadding(dp(18), dp(4), dp(16), dp(4));
+        button.setMinimumHeight(dp(compact ? 52 : 60));
+        button.setBackground(Look.touch(game, Look.CRIMSON, Look.GOLD));
+        button.addView(new Look.Glyph(game, Look.Glyph.PLAY, Look.GOLD_LIGHT, 1.75f).filled(),
+                new LinearLayout.LayoutParams(dp(20), dp(20)));
+        final TextView name = Look.bold(game, Tr.t("Resume"), compact ? 17 : 18, Look.WASHI);
+        name.setLetterSpacing(0.04f);
         name.setSingleLine(true);
         name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         final LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        nameParams.leftMargin = dp(12);
+        nameParams.leftMargin = dp(14);
         button.addView(name, nameParams);
-        if (kanji != null) button.addView(Look.kanji(game, kanji, 13, Look.GOLD_LIGHT, false));
+        button.addView(Look.kanji(game, "再開", 16, Look.GOLD_LIGHT, true));
+        button.setContentDescription(Tr.t("Resume"));
+        return Look.focusable(button, v -> close());
+    }
+
+    /** One of the grid's actions (Look.tile), a little shorter on a short screen. */
+    private LinearLayout actionTile(String glyph, int glyphColor, String label, String about, View.OnClickListener click) {
+        final LinearLayout tile = Look.tile(game, glyph, glyphColor, label, about, click);
+        tile.setMinimumHeight(dp(compact ? 52 : 60));
+        return tile;
+    }
+
+    /** A quiet outline button of the bottom row: a line icon and a short label, 48 dp tall. */
+    private LinearLayout smallAction(String glyph, int glyphColor, String label, int textColor, int edge,
+                                     View.OnClickListener click) {
+        final LinearLayout button = new LinearLayout(game);
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(dp(10), 0, dp(10), 0);
+        button.setMinimumHeight(dp(Look.TOUCH));
+        button.setBackground(Look.touch(game, android.graphics.Color.TRANSPARENT, edge));
+        button.addView(new Look.Glyph(game, glyph, glyphColor, 1.75f), new LinearLayout.LayoutParams(dp(16), dp(16)));
+        final TextView name = Look.bold(game, label, 13, textColor);
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        final LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nameParams.leftMargin = dp(8);
+        button.addView(name, nameParams);
         button.setContentDescription(label);
         return Look.focusable(button, click);
     }
 
-    private void addAction(LinearLayout actions, View action) {
-        actions.addView(action, Ui.matchWidth(actions.getChildCount() == 0 ? 0 : dp(compact ? 5 : 6)));
+    private void addRare(LinearLayout row, View button) {
+        final LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        if (row.getChildCount() > 0) params.leftMargin = dp(compact ? 6 : 8);
+        row.addView(button, params);
     }
 
     /** The pause screen, with `focus` taking the gamepad's ring (`ring`: also out of touch mode). */
@@ -328,7 +371,7 @@ final class PauseMenu {
         final LinearLayout nav = new LinearLayout(a);
         nav.setOrientation(LinearLayout.VERTICAL);
         nav.setBackgroundColor(Look.PANEL_LOW);
-        nav.setPadding(dp(12), dp(compact ? 10 : 16), dp(12), dp(compact ? 8 : 12));
+        nav.setPadding(dp(10), dp(compact ? 8 : 14), dp(10), dp(compact ? 8 : 12));
         final LinearLayout navHead = new LinearLayout(a);
         navHead.setGravity(Gravity.CENTER_VERTICAL);
         // Back to the pause screen by touch (B and the phone's Back do the same).
@@ -338,7 +381,7 @@ final class PauseMenu {
                 new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
         back.setContentDescription(Tr.t("Back"));
         Look.focusable(back, v -> showPause(settingsButton, false));
-        navHead.addView(back, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        navHead.addView(back, new LinearLayout.LayoutParams(dp(Look.TOUCH), dp(Look.TOUCH)));
         final TextView heading = Look.heading(a, Tr.t("Settings"), 18);
         heading.setSingleLine(true);
         heading.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -356,7 +399,7 @@ final class PauseMenu {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         tabsParams.topMargin = dp(compact ? 6 : 10);
         nav.addView(tabScroll, tabsParams);
-        final int navDp = Math.max(168, Math.min(210, Math.round(widthDp * 0.23f)));
+        final int navDp = Math.max(184, Math.min(240, Math.round(widthDp * 0.25f)));
         page.addView(nav, new LinearLayout.LayoutParams(dp(navDp), ViewGroup.LayoutParams.MATCH_PARENT));
         final View edge = new View(a);
         edge.setBackgroundColor(Look.BORDER);
@@ -434,30 +477,22 @@ final class PauseMenu {
         focus(chosenTab, ring);
     }
 
-    /** One category in the list: its kanji and name, the open one in crimson with a gold edge. */
+    /**
+     * One category in the list (Look.navRow, as the launcher's settings list): its kanji in a square and
+     * its name, the open one lit; 48 dp each, the list scrolls on a short screen.
+     */
     private View tab(int section, boolean open) {
-        final LinearLayout tab = new LinearLayout(game);
-        tab.setGravity(Gravity.CENTER_VERTICAL);
-        tab.setPadding(dp(10), dp(2), dp(10), dp(2));
-        // Eight fit a 2400 x 1080 phone's 393 dp (and 1600 x 720's 360) without scrolling.
-        tab.setMinimumHeight(dp(compact ? 34 : 36));
-        tab.setBackground(Look.touch(game, open ? Look.CRIMSON : Color.TRANSPARENT, open ? Look.GOLD : 0));
-        tab.addView(Look.kanji(game, SettingsPage.kanji(section), 12, open ? Look.GOLD_LIGHT : Look.GOLD_DIM, false),
-                new LinearLayout.LayoutParams(dp(28), ViewGroup.LayoutParams.WRAP_CONTENT));
         final String label = SettingsMenu.name(section);
-        final TextView name = open ? Look.bold(game, label, 13, Look.WASHI) : Look.text(game, label, 13, Look.TEXT2);
-        name.setSingleLine(true);
-        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        final LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        nameParams.leftMargin = dp(6);
-        tab.addView(name, nameParams);
-        tab.setContentDescription(label);
+        final LinearLayout tab = Look.navRow(game, SettingsPage.kanji(section), null, label, null, open, false, true,
+                v -> select(section));
+        if (SettingsMenu.risky(section) && !open) ((TextView) tab.getChildAt(0)).setTextColor(Look.ERROR);
         if (SettingsMenu.disabled(section)) {
             tab.setAlpha(0.4f);  // Cheats in a build without them: listed, greyed, never opened
-            return tab;
+            tab.setFocusable(false);
+            tab.setClickable(false);
+            tab.setOnClickListener(null);
         }
-        return Look.focusable(tab, v -> select(section));
+        return tab;
     }
 
     /** Opens `section`: its tab lit, its heading, its rows. */

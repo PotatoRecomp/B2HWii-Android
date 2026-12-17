@@ -1394,3 +1394,8 @@ low memory	memori tidak cukup
 signaled	dihentikan sinyal
 other	lainnya
 unknown	tidak diketahui
+3 slots	3 slot
+Off: tap to turn on	Mati: ketuk untuk menyalakan
+Recording now	Sedang merekam
+Every setting	Semua pengaturan
+Move, resize, opacity	Pindah, ukuran, transparansi

@@ -56,6 +56,12 @@ inline void StoreU16(uint8_t* p, uint32_t v) {
 inline uint32_t LoadU32(const uint8_t* p) {
     return (uint32_t{p[0]} << 24) | (uint32_t{p[1]} << 16) | (uint32_t{p[2]} << 8) | p[3];
 }
+inline void StoreU32(uint8_t* p, uint32_t v) {
+    p[0] = static_cast<uint8_t>(v >> 24);
+    p[1] = static_cast<uint8_t>(v >> 16);
+    p[2] = static_cast<uint8_t>(v >> 8);
+    p[3] = static_cast<uint8_t>(v);
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // IDCT
@@ -378,6 +384,278 @@ inline void YuvTileRow(const YuvTables& t, const uint8_t* const yRows[4], const 
 #endif
     (void)vector;
     YuvTileRowScalar(t, yRows, uRows, vRows, tiles, n);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Coefficient decoder (804232D4, a non-intra block)
+//
+// r3 the decoder context, r4 its block state (the context + 0x9C4). The bit reader lives at context + 0x980:
+// r0 the current word shifted past the bits used, r6 the next word, r7 the bits used of it, r8 the word after;
+// the next 32 bits are r0 | r6 >> (32 - r7) (r0 alone at r7 = 0), and taking n bits adds n to r7 and, at 32 or
+// more, moves r6 in (shifted by r7 - 32) and loads a new r6 from r8 (r8 += 4), else shifts r0 by n. Tables at
+// +0x990 (words: run | level << 8 | length << 16, run 0x40 the escape; first coefficients and the 9-bit codes),
+// +0x994..+0x9A8 (halfwords run | level << 8: the codes of 11, 13, 14, 15, 16 and 17 bits with their sign),
+// +0x9AC the scan (64 bytes: natural positions), +0x9B4 the IDCT prescale (64 s16). Block state: +0x1C the block
+// (s16[64], cleared first), +0x20 the quantizer matrix (64 bytes), +0x24 qscale; written: +0x0 run, +0x4 level,
+// +0x8 sign, +0xC length of the last code decoded through the tables (or the first), +0x10 the first coefficient's
+// natural position, +0x14 the last one's (negated at the end when it is not the first: the IDCT's AAN pattern).
+//
+// The first code: '1s' is run 0 level 1; anything else through the tables as above (an escape: 6-bit run, 8-bit
+// level, 0x00 or 0x80 followed by 8 more). Then a loop on the next byte: '10' ends the block; 0000 0000..0000 0011
+// the long codes through the halfword tables; 0000 01xx the escape; 0010 0xxx the word table; every other byte
+// starts with one of the 15 codes of B.14 short enough to fit a byte with its sign, which the guest has spelled out
+// in 82 jump-table cases (a case may take two or three codes, or codes and the end, from one byte: the same as
+// taking them one by one). Each coefficient: position += run + 1 (the first: position = run), natural position n =
+// scan[position], block[n] = ((((2*level + 1) * qscale * W[n]) >> 4) - 1 | 1, negated for a set sign) *
+// prescale[n] + 0x400 >> 11, every product 32-bit (mullw), every shift arithmetic (srawi), the store 16-bit.
+//
+// What the native decoder declines (the hook runs the translated function then, which does whatever the guest
+// does): a position past 63 (the guest reads past its scan table), a natural position outside 0..63, a table or
+// stream word outside plain RAM or in a range the decoder writes (the block and the block state's first 0x18
+// bytes: the guest would read its own stores), a bit count r7 above 31 at the start, a code length above 32 (a
+// garbage table's). It decodes into a CoefResult and stores nothing itself.
+
+inline uint32_t PpcSlw(uint32_t v, uint32_t n) { return (n & 32u) != 0 ? 0u : v << (n & 31u); }
+inline uint32_t PpcSrw(uint32_t v, uint32_t n) { return (n & 32u) != 0 ? 0u : v >> (n & 31u); }
+inline uint32_t Rotl32(uint32_t v, unsigned n) { return (v << n) | (v >> (32u - n)); }  // n in 1..31
+
+// For each byte that starts with one of B.14's codes short enough to fit it with its sign: run, level and the
+// length with the sign (len 0: the byte starts with something else).
+struct CoefShortCode {
+    uint8_t run, level, len;
+};
+struct CoefShortCodes {
+    CoefShortCode byByte[256];
+};
+inline constexpr CoefShortCodes MakeCoefShortCodes() {
+    struct Code {
+        uint8_t prefix, bits, run, level;  // the code without its sign, in its low `bits` bits
+    };
+    constexpr Code kCodes[] = {
+        {0b11, 2, 0, 1},       {0b011, 3, 1, 1},      {0b0100, 4, 0, 2},     {0b0101, 4, 2, 1},
+        {0b00101, 5, 0, 3},    {0b00111, 5, 3, 1},    {0b00110, 5, 4, 1},    {0b000110, 6, 1, 2},
+        {0b000111, 6, 5, 1},   {0b000101, 6, 6, 1},   {0b000100, 6, 7, 1},   {0b0000110, 7, 0, 4},
+        {0b0000100, 7, 2, 2},  {0b0000111, 7, 8, 1},  {0b0000101, 7, 9, 1},
+    };
+    CoefShortCodes t{};
+    for (unsigned b = 0; b < 256; ++b) {
+        for (const Code& c : kCodes) {
+            if ((b >> (8u - c.bits)) == c.prefix) {
+                t.byByte[b] = {c.run, c.level, static_cast<uint8_t>(c.bits + 1u)};
+            }
+        }
+    }
+    return t;
+}
+inline constexpr CoefShortCodes kCoefShortCodes = MakeCoefShortCodes();
+
+// Guest memory as the decoder may read it: plain RAM outside the two ranges it writes.
+struct CoefGuest {
+    uint8_t* flat = nullptr;
+    uint64_t writtenLo[2] = {}, writtenHi[2] = {};
+    bool Readable(uint32_t addr, uint32_t length) const {
+        if (!InPlainRam(addr, length)) return false;
+        const uint64_t a = addr, e = a + length;
+        for (int i = 0; i < 2; ++i) {
+            if (a < writtenHi[i] && writtenLo[i] < e) return false;
+        }
+        return true;
+    }
+};
+
+// The decoder's inputs, read by the hook from the context and the block state.
+struct CoefInput {
+    uint32_t r0 = 0, r6 = 0, r7 = 0, r8 = 0;  // context + 0x980..0x98C
+    uint32_t table[7] = {};                    // context + 0x990..0x9A8
+    const uint8_t* scan = nullptr;             // [context + 0x9AC], 64 bytes
+    const uint8_t* prescale = nullptr;         // [context + 0x9B4], 64 big-endian s16
+    const uint8_t* quant = nullptr;            // [block state + 0x20], 64 bytes
+    uint32_t qscale = 0;                       // block state + 0x24
+};
+
+// What the guest leaves: the block (cleared, then `count` stores of value[i] at natural position index[i], in
+// order), the block state's six words, the bit reader; r3 = field[5].
+struct CoefResult {
+    uint32_t count;
+    uint8_t index[64];
+    uint16_t value[64];
+    uint32_t field[6];  // block state + 0x0 run, 0x4 level, 0x8 sign, 0xC length, 0x10 first, 0x14 last/shape
+    uint32_t r0, r6, r7, r8;
+
+    void Block(uint8_t* block) const {  // the 128 bytes as the guest leaves them, big-endian
+        std::memset(block, 0, 128);
+        for (uint32_t i = 0; i < count; ++i) StoreU16(block + 2 * index[i], value[i]);
+    }
+};
+
+inline uint32_t LoadU32Fast(const uint8_t* p) {
+    uint32_t v;
+    std::memcpy(&v, p, 4);
+    return __builtin_bswap32(v);
+}
+inline int32_t LoadS16Fast(const uint8_t* p) {
+    uint16_t v;
+    std::memcpy(&v, p, 2);
+    return static_cast<int16_t>(__builtin_bswap16(v));
+}
+
+// The decoder proper. Everything it keeps is in locals (byte stores through pointers would otherwise make the
+// compiler reload members after each one). False: declined, `out` meaningless.
+inline bool DecodeNonIntraBlock(const CoefGuest& g, const CoefInput& in, CoefResult& out) {
+    uint32_t r0 = in.r0, r6 = in.r6, r7 = in.r7, r8 = in.r8;
+    if (r7 > 31u) return false;
+    uint8_t* const flat = g.flat;
+    const uint8_t* const scan = in.scan;
+    const uint8_t* const quant = in.quant;
+    const uint8_t* const prescale = in.prescale;
+    const uint32_t qscale = in.qscale;
+    // The stream words a block can need without a check each: a block is at most 64 codes of at most 28 bits and
+    // the end, under 58 words.
+    const uint32_t streamSafeEnd = g.Readable(r8, 64u * 4u) ? r8 + 64u * 4u : r8;
+    uint32_t f0 = 0, f1 = 0, f2 = 0, f3 = 0, last = 0;
+    uint32_t count = 0;
+
+    const auto peek = [&]() { return r7 == 0 ? r0 : (r0 | PpcSrw(r6, 32u - r7)); };
+    // With r7 at most 31 before each code (n at most 32), taking a byte's codes one by one moves the reader as the
+    // guest's cases do taking them at once; a longer length (only a garbage table has one) is declined.
+    const auto consume = [&](uint32_t n) {
+        if (n > 32u) return false;
+        r7 += n;
+        if (static_cast<int32_t>(r7) >= 32) {
+            r7 -= 32u;
+            r0 = PpcSlw(r6, r7);
+            if (r8 - in.r8 >= streamSafeEnd - in.r8 && !g.Readable(r8, 4)) return false;
+            r6 = LoadU32Fast(flat + r8);
+            r8 += 4u;
+        } else {
+            r0 = PpcSlw(r0, n);
+        }
+        return true;
+    };
+    // run | level << 8 (halfword, lhax) from table t at byte offset (v & ~1); the sign is v's low bit.
+    const auto halfTable = [&](int t, uint32_t v, uint32_t length) {
+        const uint32_t addr = in.table[t] + (v & ~1u);
+        if (!g.Readable(addr, 2)) return false;
+        const uint32_t h = static_cast<uint32_t>(LoadS16Fast(flat + addr));
+        f0 = h & 0xFFu;
+        f1 = static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(h >> 8)));
+        f2 = v & 1u;
+        f3 = length;
+        return true;
+    };
+    // 0000 01, a 6-bit run, an 8-bit level; 0x00 or 0x80 there takes 8 bits more. s: the next bits shifted past
+    // their first (a 0).
+    const auto escape = [&](uint32_t s) {
+        const uint32_t levelByte = (s >> 13) & 0xFFu;
+        int32_t level = static_cast<int8_t>(levelByte);
+        f0 = (s >> 21) & 0x3Fu;
+        f3 = 20;
+        if ((levelByte & 0x7Fu) == 0) {
+            f3 = 28;
+            level = static_cast<int32_t>((static_cast<uint32_t>(level) << 1) | ((s >> 5) & 0xFFu));
+        }
+        f2 = level < 0 ? 1u : 0u;
+        f1 = level < 0 ? 0u - static_cast<uint32_t>(level) : static_cast<uint32_t>(level);
+        return true;
+    };
+    // The word table at the seven bits after the leading 0. s as for escape.
+    const auto wordTable = [&](uint32_t s) {
+        const uint32_t addr = in.table[0] + ((s >> 23) & 0x1FCu);
+        if (!g.Readable(addr, 4)) return false;
+        const uint32_t entry = LoadU32Fast(flat + addr);
+        f0 = entry & 0xFFu;
+        if (f0 == 0x40u) return escape(s);
+        f3 = entry >> 16;
+        f1 = static_cast<uint32_t>(static_cast<int32_t>(static_cast<int8_t>(entry >> 8)));
+        f2 = PpcSrw(s, 33u - f3) & 1u;
+        return true;
+    };
+    // Nine zeros or more: 15, 16 or 17 bits. s as for escape.
+    const auto longZero = [&](uint32_t s) {
+        const uint32_t s8 = s << 8;
+        if (static_cast<int32_t>(s8) < 0) return halfTable(4, Rotl32(s8, 6) & 0x1Fu, 15);
+        const uint32_t s9 = s8 << 1;
+        if (static_cast<int32_t>(s9) < 0) return halfTable(5, Rotl32(s9, 6) & 0x1Fu, 16);
+        return halfTable(6, Rotl32(s9, 7) & 0x1Fu, 17);
+    };
+    // One coefficient at scan position `position`.
+    const auto store = [&](uint32_t position, uint32_t level, uint32_t sign) {
+        if (position > 63u) return false;
+        const int32_t n = static_cast<int8_t>(scan[position]);
+        if (static_cast<uint32_t>(n) > 63u) return false;
+        uint32_t v = (2u * level + 1u) * qscale * quant[n];
+        v = static_cast<uint32_t>(static_cast<int32_t>(v) >> 4);
+        v = (v - 1u) | 1u;
+        if (sign != 0) v = 0u - v;
+        v = v * static_cast<uint32_t>(LoadS16Fast(prescale + 2 * n)) + 0x400u;
+        out.index[count] = static_cast<uint8_t>(n);
+        out.value[count] = static_cast<uint16_t>(static_cast<int32_t>(v) >> 11);
+        ++count;
+        last = static_cast<uint32_t>(n);
+        return true;
+    };
+
+    // The first code.
+    const uint32_t first = peek();
+    if (static_cast<int32_t>(first) < 0) {
+        f0 = 0;
+        f1 = 1;
+        f2 = (first >> 30) & 1u;
+        f3 = 2;
+    } else {
+        const uint32_t s = first << 1;
+        const uint32_t b9 = s >> 24;  // the eight bits after the 0
+        bool ok;
+        if (b9 >= 8) ok = wordTable(s);
+        else if (b9 >= 4) ok = halfTable(1, s >> 22, 11);
+        else if (b9 >= 2) ok = halfTable(2, s >> 20, 13);
+        else if (b9 == 1) ok = halfTable(3, s >> 19, 14);
+        else ok = longZero(s);
+        if (!ok) return false;
+    }
+    if (!consume(f3)) return false;
+    uint32_t position = f0;
+    if (!store(position, f1, f2)) return false;
+    const uint32_t firstIndex = last;
+    // The rest, up to the end of the block.
+    for (;;) {
+        const uint32_t next = peek();
+        const uint32_t b = next >> 24;
+        if ((b >> 6) == 2u) {  // '10'
+            if (!consume(2)) return false;
+            break;
+        }
+        if (b >= 8u && (b >> 3) != 4u) {
+            const CoefShortCode c = kCoefShortCodes.byByte[b];
+            position += c.run + 1u;
+            if (!store(position, c.level, (next >> (32u - c.len)) & 1u) || !consume(c.len)) return false;
+            continue;
+        }
+        bool ok;
+        if ((b >> 3) == 4u) ok = wordTable(next << 1);
+        else if (b >= 4u) ok = escape(next << 1);
+        else if (b >= 2u) ok = halfTable(1, (next >> 21) & 0x3FFu, 11);
+        else if (b == 1u) ok = halfTable(2, (next >> 19) & 0xFFFu, 13);
+        else {
+            const uint32_t s = next << 1;
+            ok = (s >> 24) != 0 ? halfTable(3, s >> 19, 14) : longZero(s);
+        }
+        if (!ok || !consume(f3)) return false;
+        position += f0 + 1u;
+        if (!store(position, f1, f2)) return false;
+    }
+    out.count = count;
+    out.field[0] = f0;
+    out.field[1] = f1;
+    out.field[2] = f2;
+    out.field[3] = f3;
+    out.field[4] = firstIndex;
+    out.field[5] = last != firstIndex ? 0u - last : last;
+    out.r0 = r0;
+    out.r6 = r6;
+    out.r7 = r7;
+    out.r8 = r8;
+    return true;
 }
 
 }  // namespace BasaraMovieKernel
